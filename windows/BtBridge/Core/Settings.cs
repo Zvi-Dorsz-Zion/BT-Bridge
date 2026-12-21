@@ -78,6 +78,8 @@ public sealed class TrustedDevice
     public string Name { get; set; } = "";
     public string Address { get; set; } = "";
     public string Os { get; set; } = "";
+    /// <summary>Where it was last reached over Wi-Fi without Bluetooth ("192.168.1.7:28415"), or empty if it never was.</summary>
+    public string Wifi { get; set; } = "";
 }
 
 /// <summary>A folder or file on another device that the user saved for quick access.</summary>
@@ -99,6 +101,8 @@ public sealed class AppSettings
     public int ViewCleanupHours { get; set; } = 1;
     /// <summary>Reconnects by itself to known devices that are in range.</summary>
     public bool AutoReconnect { get; set; } = true;
+    /// <summary>"Wi-Fi only": Bluetooth is not used at all, neither for listening nor for connecting (PROTOCOL.md section 9).</summary>
+    public bool WifiOnly { get; set; }
     /// <summary>Lets known devices view and control this computer's screen.</summary>
     public bool AllowControl { get; set; } = true;
     /// <summary>"auto": join the phone's temporary hotspot when there is no shared network. "off": never.</summary>
@@ -275,8 +279,23 @@ public sealed class AppSettings
     {
         lock (Gate)
         {
+            // Over Wi-Fi the Bluetooth address isn't known: keep the one we have.
+            var old = Trusted.FirstOrDefault(t => t.Fp == fp);
+            if (address.Length == 0) address = old?.Address ?? "";
             Trusted.RemoveAll(t => t.Fp == fp || (address.Length > 0 && t.Address == address));
-            Trusted.Add(new TrustedDevice { Fp = fp, Pub = Crypto.B64(pub), Name = name, Address = address, Os = os });
+            Trusted.Add(new TrustedDevice { Fp = fp, Pub = Crypto.B64(pub), Name = name, Address = address, Os = os, Wifi = old?.Wifi ?? "" });
+        }
+        SaveQuietly();
+    }
+
+    /// <summary>Remembers where a known device was reached over Wi-Fi.</summary>
+    public void SetWifi(string fp, string at)
+    {
+        lock (Gate)
+        {
+            var t = Trusted.FirstOrDefault(x => x.Fp == fp);
+            if (t == null || t.Wifi == at) return;
+            t.Wifi = at;
         }
         SaveQuietly();
     }

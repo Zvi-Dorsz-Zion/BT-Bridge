@@ -39,6 +39,12 @@ public sealed class Lockout
     }
 }
 
+/// <summary>
+/// Only over Wi-Fi without Bluetooth: is this the device we meant? Gets its name and its (already proven) fingerprint.
+/// False = the user said no.
+/// </summary>
+public delegate bool ConfirmPeer(string peerName, string fp);
+
 /// <summary>PROTOCOL.md section 2.</summary>
 public static class Handshake
 {
@@ -47,12 +53,20 @@ public static class Handshake
     /// <summary>Optional features this side understands (PROTOCOL.md section 2, "caps").</summary>
     public static readonly string[] Caps = { "clip", "notif", "resume", "ring", "battery", "update", "log", "search", "window", "browser",
         // 0.5: the separate browser takes touches (a finger drag scrolls), and a double tap arrives as one double click.
-        "touch", "dbl", "tabs" };
+        "touch", "dbl", "tabs",
+        // 0.6: big answers may come over Wi-Fi and a request may be asked again; "delete" of files that were moved to the phone.
+        "bulk", "moved",
+        // The contents of files may go over a USB cable (PROTOCOL.md section 10).
+        "usb" };
 
     /// <summary>PBKDF2 rounds a peer may ask for: fewer would make a captured proof easy to crack, more would freeze us.</summary>
     public const int MinIter = 10_000, MaxIter = 5_000_000;
 
-    public static HandshakeResult Client(Stream s, Identity me, AppSettings st, string peerAddress, AskPassword ask)
+    /// <param name="confirm">
+    /// Given when the connection is opened over Wi-Fi. There is no Bluetooth pairing to vouch for the other side there, so it
+    /// must prove its identity before anything made from the password is sent to it (PROTOCOL.md section 9).
+    /// </param>
+    public static HandshakeResult Client(Stream s, Identity me, AppSettings st, string peerAddress, AskPassword ask, ConfirmPeer? confirm = null)
     {
         using var eph = ECDiffieHellman.Create(ECCurve.NamedCurves.nistP256);
         var c = Utf8(Hello(me, st, eph).ToJsonString());
@@ -77,6 +91,14 @@ public static class Handshake
         bool trustsMe = sh["trusted"]?.GetValue<bool>() == true;
         bool needPw = !(trustsMe && known != null);
         Log.Write($"handshake with {peerName} ({peerAddress}): they trust us={trustsMe}, we trust them={known != null}");
+        if (confirm != null)
+        {
+            if (sh["hs"] == null || !Verify(peerPub, HelloProof(c, B64(sh["eph"])), B64(sh["hs"])))
+                throw new AuthException("sig", "המכשיר השני לא הוכיח מי הוא, ולכן החיבור בוויפי הופסק");
+            if (needPw && sh["open"]?.GetValue<bool>() != true)
+                throw new AuthException("closed", "המכשיר השני לא מקבל עכשיו מכשירים חדשים בוויפי. פתח בו את \"חיבור בוויפי\" ונסה שוב.");
+            if (!confirm(peerName, fp)) throw new OperationCanceledException("בוטל");
+        }
         if (needPw && pwInfo["set"]?.GetValue<bool>() == false)
             throw new AuthException("nopassword", $"ב-\"{peerName}\" עוד לא נקבעה סיסמה. קבע סיסמה שם ונסה שוב.");
         int iter = pwInfo["iter"]?.GetValue<int>() ?? 0;
@@ -132,9 +154,12 @@ public static class Handshake
         throw new AuthException("password", "סיסמה שגויה");
     }
 
-    public static HandshakeResult Server(Stream s, Identity me, AppSettings st, string peerAddress, Lockout lockout)
+    /// <param name="first">The client's first message, when it was already read.</param>
+    /// <param name="wifiOpen">Null on Bluetooth. Over Wi-Fi: whether a device we don't know may connect now (PROTOCOL.md section 9).</param>
+    public static HandshakeResult Server(Stream s, Identity me, AppSettings st, string peerAddress, Lockout lockout,
+        byte[]? first = null, bool? wifiOpen = null)
     {
-        var c = Wire.Read(s);
+        var c = first ?? Wire.Read(s);
         var ch = ParseHello(c);
         var peerPub = B64(ch["id"]);
         var fp = Fingerprint(peerPub);
@@ -152,8 +177,17 @@ public static class Handshake
             ["set"] = st.HasPassword,
         };
         hello["trusted"] = trusted;
+        if (wifiOpen is { } open)
+        {
+            hello["open"] = open || trusted;
+            // Anyone on the network can ask: a device we are about to refuse doesn't get our name.
+            if (!open && !trusted) hello["name"] = "";
+            hello["hs"] = B64(me.Sign(HelloProof(c, B64(hello["eph"]))));
+        }
         var sBytes = Utf8(hello.ToJsonString());
         Wire.Write(s, sBytes);
+        if (wifiOpen == false && !trusted)
+            throw new AuthException("closed", $"מכשיר לא מוכר ({peerName}) ניסה להתחבר בוויפי כשהחלון לחיבור חדש סגור");
 
         var (codec, linkKey, th) = Derive(eph, B64(ch["eph"]), c, sBytes, client: false);
         for (int attempt = 0; attempt < 3; attempt++)
@@ -195,6 +229,9 @@ public static class Handshake
     }
 
     // ---------------------------------------------------------------- helpers
+
+    /// <summary>What the accepting side signs over Wi-Fi: this client's message (it holds a fresh nonce) and our one-time key.</summary>
+    private static byte[] HelloProof(byte[] clientHello, byte[] eph) => Concat(Utf8("btb-h"), Sha256(clientHello), eph);
 
     private static JsonObject Hello(Identity me, AppSettings st, ECDiffieHellman eph)
     {

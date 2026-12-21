@@ -106,7 +106,23 @@ class InteropTest {
         val inputs = CopyOnWriteArrayList<String>()
         val clips = CopyOnWriteArrayList<String>()
         val files = FileService({ store.deviceName }, "android", File("."), { emptyList() }, { inbox }, { _, f, _ -> received += f })
-        val wifi = WifiLinks({ sessions.filter { !it.closed } }, ::ips, WifiLinks::plainConnect).also { it.start() }
+        val wifi = WifiLinks({ sessions.filter { !it.closed } }, ::ips, WifiLinks::plainConnect, 0, ::hello).also { it.start() }
+
+        /** Like the app: a known computer that comes back over Wi-Fi without Bluetooth. */
+        private fun hello(sock: Socket, first: ByteArray) {
+            val hr = Handshake.server(sock.getInputStream(), sock.getOutputStream(), me, store, "android", "", Lockout(), first, wifiOpen = false)
+            addWifi(hr, false, sock)
+        }
+
+        /** Like the app: a connection over Wi-Fi without Bluetooth. */
+        fun addWifi(hr: HandshakeResult, initiator: Boolean, sock: Socket): Session {
+            sock.soTimeout = 0
+            val s = Session(hr, "", initiator, this, sock.inetAddress.hostAddress)
+            sessions += s
+            s.attach(Link(true, sock.getInputStream(), sock.getOutputStream(), sock, hr.codec))
+            wifi.announce(s)
+            return s
+        }
 
         fun add(hr: HandshakeResult, initiator: Boolean, sock: Socket): Session {
             val s = Session(hr, "AABBCCDDEE09", initiator, this)
@@ -224,6 +240,83 @@ class InteropTest {
     private fun assertEquals(expected: Int, actual: Int, tolerance: Int) =
         assertTrue("expected $expected±$tolerance, got $actual", kotlin.math.abs(expected - actual) <= tolerance)
 
+    /** PROTOCOL.md section 9: the whole connection over Wi-Fi, first from the phone and then back from the computer. */
+    @Test(timeout = 120_000)
+    fun wifiOnly_kotlinClient_thenWindowsClient() {
+        assumeTrue("INTEROP_EXE not set", exe != null)
+        val node = Node()
+        val state = Files.createTempDirectory("btb-cs").toFile()
+        val dir = Files.createTempDirectory("btb-srv").toFile()
+        File(dir, "from-windows.bin").writeBytes(pattern(3_000_000))
+        val p = ProcessBuilder(exe, "server", state.path).redirectErrorStream(true).start()
+        val winOut = CopyOnWriteArrayList<String>()
+        try {
+            val win = p.outputStream.bufferedWriter(Charsets.UTF_8)
+            Thread { p.inputStream.bufferedReader(Charsets.UTF_8).forEachLine { println("[win] $it"); winOut += it } }.apply { isDaemon = true }.start()
+            fun waitFor(what: String): String {
+                repeat(150) { winOut.firstOrNull { it.startsWith(what) }?.let { return it }; Thread.sleep(100) }
+                throw AssertionError("no '$what' from windows: $winOut")
+            }
+            fun tell(line: String) { win.write(line + "\n"); win.flush() }
+            val (_, portText, fp) = waitFor("WIFI-PORT").split(" ")
+
+            fun connect(ask: AskPassword, confirm: ConfirmPeer): Session {
+                val sock = Socket(InetAddress.getLoopbackAddress(), portText.toInt())
+                try {
+                    val hr = Handshake.client(sock.getInputStream(), sock.getOutputStream(), node.me, node.store, "android", "", ask, confirm)
+                    return node.addWifi(hr, true, sock)
+                } catch (e: Exception) { sock.close(); throw e }
+            }
+            val noPassword = AskPassword { _, _ -> throw AssertionError("password asked") }
+
+            // The window is closed: a phone that isn't known is refused before anyone is asked for a password.
+            val closed = runCatching { connect(noPassword) { _, _ -> true } }.exceptionOrNull()
+            assertEquals("closed", (closed as AuthException).code)
+
+            tell("OPEN"); waitFor("OPEN-DONE")
+            // The user says it isn't the same computer: nothing goes on.
+            assertTrue(runCatching { connect(noPassword) { _, _ -> false } }.isFailure)
+
+            var seen = ""
+            var asked = 0
+            val s = connect({ _, _ -> asked++; PasswordAnswer(password, true) }) { _, got -> seen = got; true }
+            assertEquals(fp, seen)
+            assertEquals(1, asked)
+            assertTrue("one link, over Wi-Fi", s.hasWifi && s.linkText == "וויפי")
+            val got = File(state, "got.bin")
+            RemoteFs.download(s, RemoteFs.join(s, dir.path, "from-windows.bin"), got, Transfer("got", false))
+            assertTrue(got.readBytes().contentEquals(pattern(3_000_000)))
+            RemoteFs.mkdir(s, RemoteFs.join(s, dir.path, "תיקייה"))
+            assertTrue("small requests work without Bluetooth", File(dir, "תיקייה").isDirectory)
+            s.close()
+            tell("CLOSE"); waitFor("CLOSE-DONE")
+            Thread.sleep(500)
+
+            // Known now: connects while the window is closed, without a password.
+            connect(noPassword) { _, _ -> true }.close()
+            Thread.sleep(500)
+
+            // And the computer comes back to the phone by itself, to the port the phone announced.
+            tell("RECONNECT")
+            assertEquals("RECONNECTED וויפי True", waitFor("RECONNECT"))
+            repeat(50) { if (node.sessions.none { !it.closed }) Thread.sleep(100) }
+            val back = node.sessions.last { !it.closed }
+            assertTrue(!back.initiator && RemoteFs.list(back, dir.path).items.any { it.name == "from-windows.bin" })
+            back.close()
+
+            // The phone forgot the computer, and refuses it.
+            node.store.forgetAll()
+            Thread.sleep(500)
+            winOut.removeAll { it.startsWith("RECONNECT") }
+            tell("RECONNECT")
+            assertTrue(waitFor("RECONNECT").startsWith("RECONNECT-FAIL"))
+        } finally {
+            runCatching { p.outputStream.close() }
+            p.waitFor(5, TimeUnit.SECONDS)
+            p.destroy()
+        }
+    }
+
     @Test(timeout = 300_000)
     fun windowsServer_kotlinClient() {
         assumeTrue("INTEROP_EXE not set", exe != null)
@@ -327,6 +420,24 @@ class InteropTest {
             assertTrue(File(dir, "שם-חדש").isDirectory)
             RemoteFs.delete(s, listOf(RemoteFs.join(s, dir.path, "שם-חדש")))
             assertTrue(!File(dir, "שם-חדש").exists())
+
+            // "Delete from the computer when done": a folder with a hidden file (which isn't listed) stays, an emptied one goes.
+            assertTrue("bulk and moved offered", s.has("bulk") && s.has("moved"))
+            val mv = File(dir, "להעברה").apply { mkdirs() }
+            val seen = File(mv, "גלוי.txt").apply { writeText("x") }
+            val hidden = File(mv, "מוסתר.txt").apply { writeText("x") }
+            Files.setAttribute(hidden.toPath(), "dos:hidden", true)
+            assertTrue("hidden file isn't listed", RemoteFs.list(s, mv.path).items.map { it.name } == listOf("גלוי.txt"))
+            assertTrue("folder with a hidden file stays", !RemoteFs.deleteMoved(s, listOf(seen.path, mv.path)))
+            assertTrue(!seen.exists() && hidden.exists())
+            val mv2 = File(dir, "להעברה 2").apply { File(this, "ריקה").mkdirs() }
+            val only = File(mv2, "קובץ.txt").apply { writeText("x") }
+            assertTrue("emptied folder goes", RemoteFs.deleteMoved(s, listOf(only.path, mv2.path)) && !mv2.exists())
+
+            // A long listing (it goes over Wi-Fi).
+            val many = File(dir, "הרבה").apply { mkdirs() }
+            repeat(400) { File(many, "קובץ מספר $it.txt").writeText("") }
+            assertEquals(400, RemoteFs.list(s, many.path).items.size)
 
             // "Send to device" into the computer's downloads folder.
             val inboxed = RemoteFs.upload(s, { upSrc.inputStream() }, upSrc.size.toLong(), 0, "מהטלפון/צילום.jpg", Transfer("inbox", true), inbox = true)

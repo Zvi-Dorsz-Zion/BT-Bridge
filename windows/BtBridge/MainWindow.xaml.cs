@@ -29,6 +29,9 @@ public sealed class DeviceItem
     public Session? Session { get; init; }
     public bool Trusted { get; init; }
     public bool Connecting { get; init; }
+    /// <summary>It was reached over Wi-Fi before, so it can be connected without Bluetooth.</summary>
+    public bool HasWifi { get; init; }
+    public bool CanConnect => Session == null && !Connecting && (Address != null || HasWifi);
     public bool IsHeader => false;
 
     public string Sub =>
@@ -164,16 +167,23 @@ public partial class MainWindow : Window
         {
             var addr = _paired.FirstOrDefault(p => p.Key == s.PeerAddress).Address;
             mine.Add(new DeviceItem { Key = s.PeerAddress.Length > 0 ? s.PeerAddress : s.PeerFp, Fp = s.PeerFp, Name = _b.DisplayName(s), Address = addr, Session = s, Trusted = true });
-            seen.Add(s.PeerAddress);
+            if (s.PeerAddress.Length > 0) seen.Add(s.PeerAddress);
+            seen.Add(s.PeerFp);
         }
-        foreach (var t in st.Trusted.Where(t => !seen.Contains(t.Address)))
+        // A device that only ever connected over Wi-Fi has no Bluetooth address: it is known by its fingerprint.
+        foreach (var t in st.Trusted.ToList().Where(t => !seen.Contains(t.Address) && !seen.Contains(t.Fp)))
         {
             var addr = _paired.FirstOrDefault(p => p.Key == t.Address).Address;
             if (addr == null && t.Address.Length == 12 && BluetoothAddress.TryParse(t.Address, out var parsed)) addr = parsed;
-            mine.Add(new DeviceItem { Key = t.Address, Fp = t.Fp, Name = st.NameFor(t.Fp, t.Name), Address = addr, Trusted = true, Connecting = _b.IsConnecting(t.Address) });
-            seen.Add(t.Address);
+            mine.Add(new DeviceItem
+            {
+                Key = t.Address.Length > 0 ? t.Address : t.Fp, Fp = t.Fp, Name = st.NameFor(t.Fp, t.Name), Address = addr, Trusted = true,
+                HasWifi = t.Wifi.Length > 0, Connecting = _b.IsConnecting(t.Address) || _b.IsConnecting(t.Fp),
+            });
+            if (t.Address.Length > 0) seen.Add(t.Address);
         }
-        var others = _paired.Where(p => !seen.Contains(p.Key))
+        // Paired devices that never connected can only be reached over Bluetooth.
+        var others = _paired.Where(p => !st.WifiOnly && !seen.Contains(p.Key))
             .Select(p => new DeviceItem { Key = p.Key, Name = st.NameFor(p.Key, p.Name), Address = p.Address, Connecting = _b.IsConnecting(p.Key) })
             .ToList();
 
@@ -215,7 +225,7 @@ public partial class MainWindow : Window
     {
         var d = Selected;
         if (d == null) { e.Handled = true; return; }
-        MenuConnect.IsEnabled = d is { Session: null, Address: not null, Connecting: false };
+        MenuConnect.IsEnabled = d.CanConnect;
         MenuDisconnect.IsEnabled = d.Session != null;
         MenuForget.IsEnabled = d.Trusted;
         MenuLog.IsEnabled = d.Session?.Has("log") == true;
@@ -224,7 +234,7 @@ public partial class MainWindow : Window
     private void ShowSelected()
     {
         var d = Selected;
-        ConnectBtn.IsEnabled = d is { Session: null, Connecting: false, Address: not null };
+        ConnectBtn.IsEnabled = d?.CanConnect == true;
         DisconnectBtn.IsEnabled = d?.Session != null;
         Toolbar.IsEnabled = PathBox.IsEnabled = SessionActions.IsEnabled = d?.Session != null;
         SessionActions.Visibility = d?.Session != null ? Visibility.Visible : Visibility.Collapsed;
@@ -238,7 +248,7 @@ public partial class MainWindow : Window
             HeaderText.Text = d?.Name ?? "";
             HeaderSub.Text = "";
             Placeholder.Text = d == null
-                ? "בחר מכשיר מהרשימה.\nאם הטלפון לא מופיע, לחץ \"חפש וצמד מכשיר חדש\"."
+                ? "בחר מכשיר מהרשימה.\nאם הטלפון לא מופיע, לחץ " + (_b.Settings.WifiOnly ? "\"חיבור בוויפי\"." : "\"חפש וצמד מכשיר חדש\".")
                 : d.Connecting ? "מתחבר…" : "לא מחובר.\nלחץ \"התחבר\", או לחיצה כפולה על המכשיר.";
             Placeholder.Visibility = Visibility.Visible;
             return;
@@ -280,8 +290,8 @@ public partial class MainWindow : Window
     private async Task ConnectSelected()
     {
         var d = Selected;
-        if (d?.Address == null || d.Session != null || _b.IsConnecting(d.Key)) return;
-        try { await _b.ConnectAsync(d.Address); }
+        if (d?.CanConnect != true || _b.IsConnecting(d.Key)) return;
+        try { await _b.ConnectKnownAsync(d.Address, d.Fp); }
         catch (OperationCanceledException) { }
         catch (Exception ex) { Err(ex, $"החיבור ל-\"{d.Name}\" נכשל."); }
         RenderDevices();
@@ -339,6 +349,19 @@ public partial class MainWindow : Window
     }
 
     private void NoAppSend_Click(object sender, RoutedEventArgs e) => new NoAppSendWindow { Owner = this }.Show();
+
+    private WifiConnectWindow? _wifiWindow;
+
+    private void WifiConnect_Click(object sender, RoutedEventArgs e)
+    {
+        if (_wifiWindow == null)
+        {
+            _wifiWindow = new WifiConnectWindow { Owner = this };
+            _wifiWindow.Closed += (_, _) => _wifiWindow = null;
+            _wifiWindow.Show();
+        }
+        else _wifiWindow.Activate();
+    }
 
     private async void PairNew_Click(object sender, RoutedEventArgs e)
     {
@@ -522,8 +545,11 @@ public partial class MainWindow : Window
         }));
     }
 
-    private Task MaybeFast(Session s, long bytes) =>
-        bytes > 5 * 1024 * 1024 ? _b.EnsureFastLinkAsync(s) : Task.CompletedTask;
+    /// <summary>Before something big: a fast way for it. A phone on a cable already has one.</summary>
+    private async Task MaybeFast(Session s, long bytes)
+    {
+        if (bytes > 5 * 1024 * 1024 && await UsbPhone.ForAsync(s, bytes) == null) await _b.EnsureFastLinkAsync(s);
+    }
 
     // ---------------------------------------------------------------- browsing
 

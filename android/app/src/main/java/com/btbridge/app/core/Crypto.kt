@@ -115,6 +115,12 @@ object Crypto {
         return "${d.substring(0, 4)}-${d.substring(4, 8)}-${d.substring(8)}"
     }
 
+    /** The whole fingerprint in digits, for comparing on a first connection over Wi-Fi: the short form is easier to imitate. */
+    fun fingerprintAllDigits(fp: String): String {
+        val v = fp.toULongOrNull(16) ?: return fp
+        return v.toString().padStart(20, '0').chunked(4).joinToString("-")
+    }
+
     fun ecdh(mine: PrivateKey, peerPub: ByteArray): ByteArray {
         val ka = KeyAgreement.getInstance("ECDH")
         ka.init(mine)

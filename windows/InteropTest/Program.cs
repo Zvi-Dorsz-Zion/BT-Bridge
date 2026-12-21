@@ -57,6 +57,8 @@ if (mode == "server")
     var l = new TcpListener(IPAddress.Loopback, 0);
     l.Start();
     Console.WriteLine("PORT " + ((IPEndPoint)l.LocalEndpoint).Port);
+    Console.WriteLine($"WIFI-PORT {bridge.Wifi.Port} {bridge.Me.Fp}");
+    bridge.Notice += n => Console.WriteLine("NOTICE " + n);
     _ = Task.Run(async () =>
     {
         while (true)
@@ -81,6 +83,23 @@ if (mode == "server")
         {
             foreach (var t in bridge.Settings.Trusted.ToList()) bridge.Settings.Forget(t.Fp);
             Console.WriteLine("FORGOT");
+        }
+        else if (line is "OPEN" or "CLOSE")
+        {
+            // The "connect over Wi-Fi" window.
+            bridge.AcceptNewOverWifi = line == "OPEN";
+            Console.WriteLine(line + "-DONE");
+        }
+        else if (line == "RECONNECT")
+        {
+            // Back to the phone where it was last reached, without Bluetooth.
+            var known = bridge.Settings.Trusted.Single();
+            try
+            {
+                var s = await bridge.ConnectKnownAsync(null, known.Fp, interactive: false);
+                Console.WriteLine($"RECONNECTED {s.LinkText} {s.Initiator}");
+            }
+            catch (Exception ex) { Console.WriteLine("RECONNECT-FAIL " + ex.Message); }
         }
         else if (line.StartsWith("CLIP "))
         {

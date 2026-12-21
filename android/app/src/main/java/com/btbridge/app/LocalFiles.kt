@@ -1,8 +1,10 @@
 package com.btbridge.app
 
 import android.content.ActivityNotFoundException
+import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.provider.DocumentsContract
@@ -98,6 +100,18 @@ object LocalFiles {
     /** Before Android 8.0 "unknown apps" is one switch for the whole phone, and the installer asks by itself. */
     fun canInstallApps(ctx: Context): Boolean = Build.VERSION.SDK_INT < 26 || ctx.packageManager.canRequestPackageInstalls()
 
+    /**
+     * Opens a file in another app. This app is also in "open with" (it sends the file to a computer), so when it is the
+     * only one that takes the file, the system's list is shown without it: opening a file must not end up sending it.
+     */
+    fun viewIntent(ctx: Context, uri: Uri, mime: String): Intent {
+        val i = Intent(Intent.ACTION_VIEW).setDataAndType(uri, mime).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        val takers = ctx.packageManager.queryIntentActivities(i, PackageManager.MATCH_DEFAULT_ONLY)
+        if (Build.VERSION.SDK_INT < 24 || takers.any { it.activityInfo.packageName != ctx.packageName }) return i
+        return Intent.createChooser(i, "פתח באמצעות").putExtra(Intent.EXTRA_EXCLUDE_COMPONENTS,
+            arrayOf(ComponentName(ctx, ShareActivity::class.java)))
+    }
+
     fun open(ctx: Context, f: File) {
         if (!f.exists()) {
             Toast.makeText(ctx, "הקובץ כבר נמחק. אפשר לפתוח אותו שוב מהסייר.", Toast.LENGTH_LONG).show()
@@ -114,8 +128,7 @@ object LocalFiles {
         }
         val mime = if (ext == "apk") "application/vnd.android.package-archive"
             else MimeTypeMap.getSingleton().getMimeTypeFromExtension(ext) ?: "*/*"
-        val i = Intent(Intent.ACTION_VIEW).setDataAndType(uri, mime)
-            .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
+        val i = viewIntent(ctx, uri, mime).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         try { ctx.startActivity(i) }
         catch (e: ActivityNotFoundException) { Toast.makeText(ctx, "אין אפליקציה שפותחת את הקובץ הזה", Toast.LENGTH_SHORT).show() }
     }

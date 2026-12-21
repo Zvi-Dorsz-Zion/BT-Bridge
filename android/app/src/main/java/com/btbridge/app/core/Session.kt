@@ -26,7 +26,9 @@ interface StreamSink {
 }
 
 /** One authenticated connection to another device, over one or two links. */
-class Session(hr: HandshakeResult, val peerAddress: String, val initiator: Boolean, private val handler: RequestHandler) {
+class Session(hr: HandshakeResult, val peerAddress: String, val initiator: Boolean, private val handler: RequestHandler,
+              /** The other side's address, when this connection was opened over Wi-Fi without Bluetooth (PROTOCOL.md section 9). */
+              val wifiAddress: String? = null) {
     val peerName = hr.peerName
     val peerOs = hr.peerOs
     val peerFp = hr.peerFp
@@ -63,6 +65,19 @@ class Session(hr: HandshakeResult, val peerAddress: String, val initiator: Boole
 
     private val cancelHandlers = ConcurrentHashMap<Int, () -> Unit>()
 
+    /** What [Usb] remembers about the cable to this computer (PROTOCOL.md section 10). */
+    val usbLock = Any()
+    @Volatile var usbUntil = 0L
+    @Volatile var usbRetryAt = 0L
+
+    /** A file that the other side is moving to or from the cable now: it reports how much is done. */
+    class UsbWork(private val progress: (Long) -> Unit) {
+        @Volatile var at = System.currentTimeMillis()
+            private set
+        fun report(done: Long) { at = System.currentTimeMillis(); progress(done) }
+    }
+    private val usbWork = ConcurrentHashMap<Int, UsbWork>()
+
     /** Last time a file or screen stream moved data (for closing an idle direct network). */
     @Volatile var lastDataActivity = System.currentTimeMillis()
         private set
@@ -80,12 +95,21 @@ class Session(hr: HandshakeResult, val peerAddress: String, val initiator: Boole
     }, 15, 15, TimeUnit.SECONDS)
 
     val hasWifi: Boolean get() = synchronized(gate) { wifi?.alive == true }
-    val linkText: String get() = if (hasWifi) "וויפי + בלוטוס" else "בלוטוס"
+    val linkText: String
+        get() = synchronized(gate) { if (wifi?.alive != true) "בלוטוס" else if (bt == null) "וויפי" else "וויפי + בלוטוס" }
 
     private fun control(): Link = synchronized(gate) { bt ?: wifi } ?: throw IOException("החיבור נסגר")
 
     val dataLink: Link
         get() = synchronized(gate) { wifi?.takeIf { it.alive } ?: bt } ?: throw IOException("החיבור נסגר")
+
+    /**
+     * Big control records (a long folder listing, search results, a long copied text) take the Wi-Fi link when there is
+     * one: they are heavy for Bluetooth. Small ones, among them every request that changes something, stay on Bluetooth,
+     * so a Wi-Fi link that just died can't lose them (PROTOCOL.md section 6, "bulk").
+     */
+    private fun linkFor(record: ByteArray): Link =
+        (if (record.size >= BULK_RECORD && has("bulk")) synchronized(gate) { wifi?.takeIf { it.alive } } else null) ?: control()
 
     fun attach(link: Link) {
         val old = synchronized(gate) {
@@ -142,7 +166,7 @@ class Session(hr: HandshakeResult, val peerAddress: String, val initiator: Boole
         try {
             control().send(Rec.json(Rec.REQ, rid, req))
             cancel?.onCancel { f.completeExceptionally(CancellationException("בוטל")) }
-            val res = try { f.get(timeoutSec, TimeUnit.SECONDS) }
+            val res = try { await(f, rid, req, timeoutSec) }
                 catch (e: TimeoutException) { throw IOException("אין תשובה מהמכשיר השני") }
                 catch (e: ExecutionException) { throw e.cause ?: e }
             throwIfError(res)
@@ -152,8 +176,27 @@ class Session(hr: HandshakeResult, val peerAddress: String, val initiator: Boole
         }
     }
 
-    fun reply(id: Int, o: JSONObject) = control().send(Rec.json(Rec.RES, id, o))
+    /**
+     * Waits for the answer. A big answer comes over Wi-Fi, and is lost when that link is already dead without anyone
+     * having noticed. A question that changes nothing is then asked once more, for an answer over Bluetooth.
+     */
+    private fun await(f: Promise<JSONObject>, id: Int, req: JSONObject, timeoutSec: Long): JSONObject {
+        val first = if (has("bulk") && hasWifi) againAfter(req.str("op")) else 0L
+        if (first <= 0 || first >= timeoutSec) return f.get(timeoutSec, TimeUnit.SECONDS)
+        try { return f.get(first, TimeUnit.SECONDS) } catch (_: TimeoutException) { }
+        Log.w("session $peerName: no answer to ${req.str("op")}, asking again")
+        control().send(Rec.json(Rec.REQ, id, JSONObject(req.toString()).put("again", true)))
+        return f.get(timeoutSec - first, TimeUnit.SECONDS)
+    }
+
+    /** [again]: the first answer got lost on Wi-Fi, so this one goes over Bluetooth whatever its size. */
+    fun reply(id: Int, o: JSONObject, again: Boolean = false) {
+        val r = Rec.json(Rec.RES, id, o)
+        (if (again) control() else linkFor(r)).send(r)
+    }
     fun sendEvent(o: JSONObject) = control().send(Rec.json(Rec.EVT, 0, o))
+    /** An event that may be long (copied text). */
+    fun sendBulkEvent(o: JSONObject) { val r = Rec.json(Rec.EVT, 0, o); linkFor(r).send(r) }
 
     /**
      * An event that should arrive fast (screen input and screen acks): on Wi-Fi when it is up, otherwise Bluetooth.
@@ -181,6 +224,27 @@ class Session(hr: HandshakeResult, val peerAddress: String, val initiator: Boole
     fun expectDone(id: Int): Promise<JSONObject> = Promise<JSONObject>().also { done[id] = it }
 
     fun forgetDone(id: Int) { done.remove(id) }
+
+    fun expectUsb(id: Int, progress: (Long) -> Unit): UsbWork = UsbWork(progress).also { usbWork[id] = it }
+    fun forgetUsb(id: Int) { usbWork.remove(id) }
+
+    /** Tells the other side how much of a cable transfer is done (PROTOCOL.md section 10). */
+    fun sendUsb(id: Int, bytes: Long) {
+        touchData()
+        sendEvent(JSONObject().put("ev", "usb").put("id", id).put("done", bytes))
+    }
+
+    /** The end of a stream whose contents went over the cable (or why they didn't). */
+    fun sendEnd(id: Int, o: JSONObject) = control().send(Rec.json(Rec.END, id, o))
+
+    /** Waits for the other side to finish with a file from the cable, as long as it keeps reporting. */
+    fun awaitUsbDone(f: Promise<JSONObject>, work: UsbWork): JSONObject {
+        while (true) {
+            try { return f.get(30, TimeUnit.SECONDS) }
+            catch (e: TimeoutException) { if (System.currentTimeMillis() - work.at > 120_000) throw IOException("אין תשובה מהמכשיר השני") }
+            catch (e: ExecutionException) { throw e.cause ?: e }
+        }
+    }
 
     /** Sends src as DATA records on the data link, then END on the same link. Blocking. */
     fun streamOut(id: Int, src: InputStream, progress: ((Int) -> Unit)?, cancel: CancelToken?) {
@@ -243,8 +307,18 @@ class Session(hr: HandshakeResult, val peerAddress: String, val initiator: Boole
                 sinks.remove(id)?.sink?.onFail("בוטל בצד השני")
                 cancelHandlers.remove(id)?.invoke()
             }
-            Rec.EVT -> try { handler.onEvent(this, Rec.parseJson(p)) } catch (e: Exception) { Log.w("event: ${e.message}") }
+            Rec.EVT -> try {
+                val ev = Rec.parseJson(p)
+                if (ev.str("ev") == "usb") usbProgress(ev.getInt("id"), ev.long("done")) else handler.onEvent(this, ev)
+            } catch (e: Exception) { Log.w("event: ${e.message}") }
         }
+    }
+
+    /** Nothing moves on the stream itself while its file is on the cable, so this is what keeps it alive. */
+    private fun usbProgress(id: Int, bytes: Long) {
+        touchData()
+        sinks[id]?.lastActivity = System.currentTimeMillis()
+        usbWork[id]?.report(bytes)
     }
 
     private fun handleRequest(id: Int, req: JSONObject) {
@@ -261,10 +335,22 @@ class Session(hr: HandshakeResult, val peerAddress: String, val initiator: Boole
         } catch (e: Exception) {
             JSONObject().put("err", "io").put("msg", Heb.of(e))
         }
-        if (res != null) runCatching { reply(id, res) }
+        if (res != null) runCatching { reply(id, res, again = req.bool("again") == true) }
     }
 
     companion object {
+        /** From this size a control record is "big" (PROTOCOL.md section 6). */
+        const val BULK_RECORD = 4096
+
+        /** Seconds to wait before asking again, or 0 for a request that must not be sent twice. A search takes up to 20 by itself. */
+        fun againAfter(op: String?): Long = when (op) {
+            "list", "info", "windows", "apps", "log" -> askAgainSec
+            "search" -> askAgainSec + 20
+            else -> 0
+        }
+        /** Settable for the tests. */
+        @Volatile var askAgainSec = 12L
+
         private val workers = Executors.newCachedThreadPool { r -> Thread(r, "bridge-worker").apply { isDaemon = true } }
         private val timer = Executors.newSingleThreadScheduledExecutor { r -> Thread(r, "session-timer").apply { isDaemon = true } }
 

@@ -15,6 +15,9 @@ import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.PackageManager
 import android.net.ConnectivityManager
+import android.net.Network
+import android.net.NetworkCapabilities
+import android.net.NetworkRequest
 import android.net.wifi.WifiManager
 import android.os.BatteryManager
 import android.os.Build
@@ -24,6 +27,8 @@ import android.os.Looper
 import android.os.StatFs
 import android.os.storage.StorageManager
 import com.btbridge.app.core.AskPassword
+import com.btbridge.app.core.AuthException
+import com.btbridge.app.core.ConfirmPeer
 import com.btbridge.app.core.Handshake
 import com.btbridge.app.core.HandshakeResult
 import com.btbridge.app.core.FileService
@@ -38,6 +43,9 @@ import com.btbridge.app.core.ScreenSource
 import com.btbridge.app.core.str
 import com.btbridge.app.core.Session
 import com.btbridge.app.core.Transfer
+import com.btbridge.app.core.Usb
+import com.btbridge.app.core.UsbStage
+import com.btbridge.app.core.WifiConnect
 import com.btbridge.app.core.WifiLinks
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -45,6 +53,8 @@ import kotlinx.coroutines.flow.update
 import androidx.core.content.ContextCompat
 import org.json.JSONObject
 import java.io.File
+import java.io.IOException
+import java.net.DatagramSocket
 import java.net.Inet4Address
 import java.net.InetAddress
 import java.net.InetSocketAddress
@@ -56,6 +66,9 @@ import com.btbridge.app.core.Promise
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
+
+/** A first connection over Wi-Fi to a typed address: the user compares [digits] with the computer's screen. */
+class IdentityRequest(val peerName: String, val digits: String, val answer: Promise<Boolean>)
 
 class PasswordRequest(val peerName: String, val wrongBefore: Boolean, val answer: Promise<PasswordAnswer?>)
 
@@ -85,17 +98,42 @@ class Bridge(private val ctx: Context) : RequestHandler {
         if (paths.isEmpty()) return
         android.media.MediaScannerConnection.scanFile(ctx, paths.toTypedArray(), null, null)
     }
-    val wifi = WifiLinks({ sessions.value }, ::localIps, ::connectTcp)
+
+    init {
+        Usb.stage = UsbStage({ Environment.getExternalStorageDirectory() }, ::usbState) { changed ->
+            // From Android 9 the computer sees the folder itself; before it, only what the media index knows.
+            if (Build.VERSION.SDK_INT < 28) mediaScan(changed)
+        }
+        Usb.hint = { notices.tryEmit(it) }
+        Usb.beforeFallback = ::ensureFastLink
+    }
+
+    /**
+     * "ready" when a computer is on the USB cable and can read files, "locked" when it is there but the phone is set to
+     * something else (charging only, for example), or "off". Android keeps this in a broadcast that stays available.
+     */
+    private fun usbState(): String {
+        val i = runCatching { ctx.applicationContext.registerReceiver(null, IntentFilter("android.hardware.usb.action.USB_STATE")) }.getOrNull()
+        if (i == null || !i.getBooleanExtra("connected", false)) return "off"
+        // "unlocked" exists from Android 6; before it, file transfer needs no approval.
+        val open = !i.hasExtra("unlocked") || i.getBooleanExtra("unlocked", false)
+        return if (open && i.getBooleanExtra("mtp", false)) "ready" else "locked"
+    }
+
+    val wifi = WifiLinks({ sessions.value }, ::localIps, ::connectTcp, WifiConnect.PORT, ::incomingWifi)
     private val lockout = Lockout()
     private val list = CopyOnWriteArrayList<Session>()
 
     val sessions = MutableStateFlow<List<Session>>(emptyList())
     val listenStatus = MutableStateFlow("מתחיל…")
     val passwordRequest = MutableStateFlow<PasswordRequest?>(null)
+    val identityRequest = MutableStateFlow<IdentityRequest?>(null)
     val transfers = MutableStateFlow<List<Transfer>>(emptyList())
     /** Bumped while transfers run, so the UI redraws progress. */
     val tick = MutableStateFlow(0L)
     val notices = MutableSharedFlow<String>(extraBufferCapacity = 8)
+    /** How many are waiting right now for a faster link ([ensureFastLink]); it can take half a minute. */
+    val findingFastLink = MutableStateFlow(0)
 
     private val bg = Executors.newCachedThreadPool { r -> Thread(r, "bridge-bg").apply { isDaemon = true } }
     private val transferExec = Executors.newSingleThreadExecutor { r -> Thread(r, "transfers").apply { isDaemon = true } }
@@ -124,6 +162,7 @@ class Bridge(private val ctx: Context) : RequestHandler {
         timer.scheduleAtFixedRate({ runCatching { holdWifiWhileBusy() } }, 2, 2, TimeUnit.SECONDS)
         timer.scheduleAtFixedRate({ runCatching { cleanShareCopies() } }, 20, 6 * 3600, TimeUnit.SECONDS)
         watchBattery()
+        watchWifi()
     }
 
     /** Copies of files shared from the gallery ("שלח למחשב"), each in its own folder; deleted after sending. */
@@ -138,6 +177,7 @@ class Bridge(private val ctx: Context) : RequestHandler {
 
     /** Deletes files that were opened only for viewing, after the time chosen in the settings. */
     private fun cleanViewFiles() {
+        Usb.stage?.clean()
         val root = File(ctx.cacheDir, "צפייה")
         val before = System.currentTimeMillis() - maxOf(1, store.viewCleanupHours) * 3_600_000L
         root.listFiles()?.forEach { d ->
@@ -158,6 +198,16 @@ class Bridge(private val ctx: Context) : RequestHandler {
      */
     fun ensureFastLink(s: Session) {
         if (s.hasWifi) return
+        findingFastLink.update { it + 1 }
+        try { findFastLink(s) } finally { findingFastLink.update { it - 1 } }
+    }
+
+    /** The same before big files. A phone on a cable already has a fast way for them (not for the screen). */
+    fun ensureFastFiles(s: Session) {
+        if (!Usb.usable(s, Long.MAX_VALUE)) ensureFastLink(s)
+    }
+
+    private fun findFastLink(s: Session) {
         wifi.refresh(s)
         repeat(12) { if (!s.hasWifi && !s.closed) Thread.sleep(250) }
         if (s.hasWifi || store.directMode == "off" || s.peerOs != "windows" || !DirectHotspot.supported) return
@@ -240,7 +290,7 @@ class Bridge(private val ctx: Context) : RequestHandler {
         if (!store.shareClipboard || text.isEmpty() || text.length > 200_000 || (!force && text == lastClip)) return false
         lastClip = text
         var sent = false
-        for (s in sessions.value) if (s.has("clip")) runCatching { s.sendEvent(JSONObject().put("ev", "clip").put("text", text)); sent = true }
+        for (s in sessions.value) if (s.has("clip")) runCatching { s.sendBulkEvent(JSONObject().put("ev", "clip").put("text", text)); sent = true }
         return sent
     }
 
@@ -329,6 +379,11 @@ class Bridge(private val ctx: Context) : RequestHandler {
         while (true) {
             var ss: BluetoothServerSocket? = null
             try {
+                if (store.wifiOnly) {
+                    listenStatus.value = "מוכן לחיבורים בוויפי"
+                    Thread.sleep(3000)
+                    continue
+                }
                 val a = adapter()
                 if (a == null || !a.isEnabled || !hasBtPermission()) {
                     listenStatus.value = when {
@@ -340,18 +395,45 @@ class Bridge(private val ctx: Context) : RequestHandler {
                     continue
                 }
                 ss = a.listenUsingRfcommWithServiceRecord("גשר בלוטוס", SERVICE_UUID)
+                btServer = ss
+                if (store.wifiOnly) { ss.close(); continue }
                 listenStatus.value = "מוכן לחיבורים בבלוטוס"
                 while (true) {
                     val sock = ss.accept()
                     bg.execute { incoming(sock) }
                 }
             } catch (e: Exception) {
-                Log.w("listen: ${e.message}")
                 runCatching { ss?.close() }
+                if (store.wifiOnly) continue // stopped on purpose
+                Log.w("listen: ${e.message}")
                 listenStatus.value = "הבלוטוס לא זמין. מנסה שוב…"
                 Thread.sleep(3000)
             }
         }
+    }
+
+    @Volatile private var btServer: BluetoothServerSocket? = null
+
+    /** After "Wi-Fi only" was turned on: stops listening on Bluetooth. Open connections stay as they are. */
+    fun applyWifiOnly() {
+        if (store.wifiOnly) bg.execute { runCatching { btServer?.close() } }
+    }
+
+    /**
+     * A computer that knows this phone came back over Wi-Fi without Bluetooth (PROTOCOL.md section 9). Devices we don't
+     * know are refused here: a first connection is always opened from the phone. The caller closes the socket on failure.
+     */
+    private fun incomingWifi(sock: Socket, first: ByteArray) {
+        sock.soTimeout = 20_000
+        val hr = Handshake.server(sock.getInputStream(), sock.getOutputStream(), me, store, "android", "", lockout, first, wifiOpen = false)
+        addWifiSession(hr, false, sock)
+        notices.tryEmit("${hr.peerName} התחבר בוויפי")
+    }
+
+    private fun addWifiSession(hr: HandshakeResult, initiator: Boolean, sock: Socket): Session {
+        sock.soTimeout = 0
+        return addSession(hr, store.findByFp(hr.peerFp)?.address ?: "", initiator,
+            Link(true, sock.getInputStream(), sock.getOutputStream(), sock, hr.codec), sock.inetAddress?.hostAddress)
     }
 
     private fun incoming(sock: BluetoothSocket) {
@@ -395,14 +477,125 @@ class Bridge(private val ctx: Context) : RequestHandler {
         }
     }
 
+    /**
+     * Connects to a device from the list: over Bluetooth, and when that isn't possible, over Wi-Fi. [fp] is empty for a
+     * paired device that never connected. Blocking.
+     */
+    fun connectTo(device: BluetoothDevice?, fp: String): Session {
+        if (fp.isNotEmpty()) sessionFor(fp)?.let { return it }
+        if (device != null && !store.wifiOnly && hasBtPermission() && adapter()?.isEnabled == true) {
+            try { return connect(device) } catch (e: Exception) {
+                // The other side answered and refused, or the user cancelled: Wi-Fi wouldn't change that.
+                if (fp.isEmpty() || e is AuthException || e is CancellationException) throw e
+                Log.w("bluetooth connect: ${e.message}, trying Wi-Fi")
+                return try { connectWifiKnown(fp) } catch (w: Exception) {
+                    Log.w("wifi connect: ${w.message}")
+                    throw if (w is AuthException || w is CancellationException) w else e
+                }
+            }
+        }
+        if (fp.isEmpty()) throw IOException("הבלוטוס כבוי או שאין לו הרשאה. אפשר להתחבר גם דרך \"התחבר בוויפי\".")
+        return connectWifiKnown(fp)
+    }
+
+    /** Over Wi-Fi, to a device we know: where it was last time, and if it isn't there, wherever the search finds it. Blocking. */
+    private fun connectWifiKnown(fp: String, interactive: Boolean = true): Session {
+        sessionFor(fp)?.let { return it }
+        val last = store.findByFp(fp)?.wifi?.let { WifiConnect.parseAddress(it) }
+        if (last != null) {
+            try { return connectWifi(WifiConnect.Target(last.ips, last.port, fp), interactive) }
+            catch (e: CancellationException) { throw e }
+            catch (e: Exception) { Log.w("wifi, last address: ${e.message}") }
+        }
+        val f = findComputers { it.fp == fp }.firstOrNull { it.fp == fp }
+            ?: throw IOException("המחשב לא נמצא ברשת. ודא ששני המכשירים באותה רשת וויפי, ושגשר בלוטוס פתוח במחשב.")
+        return connectWifi(WifiConnect.Target(listOf(f.ip), f.port, fp), interactive)
+    }
+
+    /**
+     * Opens a connection over Wi-Fi without Bluetooth (PROTOCOL.md section 9). Without a fingerprint in [t] (a typed
+     * address), a computer we don't know is shown to the user to compare. Blocking.
+     */
+    fun connectWifi(t: WifiConnect.Target, interactive: Boolean = true): Session {
+        t.fp?.let { fp -> sessionFor(fp)?.let { return it } }
+        val sock = t.ips.firstNotNullOfOrNull { ip ->
+            runCatching { connectTcp(ip, t.port, 2500) }.onFailure { Log.w("wifi connect to $ip: ${it.message}") }.getOrNull()
+        } ?: throw IOException("לא הצלחתי להגיע למחשב. ודא ששני המכשירים באותה רשת וויפי, שגשר בלוטוס פתוח במחשב, ושחומת האש של ווינדוס לא חוסמת אותו.")
+        try {
+            sock.tcpNoDelay = true
+            sock.soTimeout = 20_000
+            val hr = Handshake.client(sock.getInputStream(), sock.getOutputStream(), me, store, "android", "",
+                AskPassword { name, wrong -> if (interactive) askPassword(name, wrong) else null },
+                ConfirmPeer { name, fp ->
+                    when {
+                        t.fp != null -> if (t.fp == fp) true else throw AuthException("other", "בכתובת הזו נמצא מחשב אחר, ולכן לא התחברתי אליו")
+                        store.findByFp(fp) != null -> true
+                        else -> interactive && askIdentity(name, fp)
+                    }
+                })
+            return addWifiSession(hr, true, sock)
+        } catch (e: Exception) {
+            runCatching { sock.close() }
+            throw e
+        }
+    }
+
+    /** Computers on this network that have the program open. Blocking, about a second and a half. */
+    fun findComputers(enough: (WifiConnect.Found) -> Boolean = { false }): List<WifiConnect.Found> {
+        val socks = mutableListOf<Pair<DatagramSocket, InetAddress>>()
+        try {
+            for (ni in NetworkInterface.getNetworkInterfaces()) {
+                if (!ni.isUp || ni.isLoopback || isMobile(ni)) continue
+                for (ia in ni.interfaceAddresses) {
+                    val everyone = ia.broadcast ?: continue
+                    runCatching {
+                        val s = DatagramSocket()
+                        socks += Pair(s, everyone)
+                        s.broadcast = true
+                        if (Build.VERSION.SDK_INT >= 22) networkOf(ia.address)?.bindSocket(s)
+                    }.onFailure { Log.w("search on ${ni.name}: ${it.message}") }
+                }
+            }
+            return WifiConnect.find(socks, 1500, enough)
+        } finally {
+            socks.forEach { runCatching { it.first.close() } }
+        }
+    }
+
+    /**
+     * The phone joined a Wi-Fi network: goes back to the computers that were connected over Wi-Fi without Bluetooth.
+     * Bluetooth, when it is used, gets a chance to connect first.
+     */
+    private fun watchWifi() {
+        val cm = ctx.service<ConnectivityManager>() ?: return
+        val callback = object : ConnectivityManager.NetworkCallback() {
+            override fun onAvailable(network: Network) {
+                bg.execute {
+                    Thread.sleep(if (store.wifiOnly) 2000 else 15_000)
+                    for (t in store.trusted()) if (t.wifi.isNotEmpty() && sessionFor(t.fp) == null)
+                        runCatching { connectWifiKnown(t.fp, interactive = false) }.onFailure { Log.w("wifi reconnect: ${it.message}") }
+                }
+            }
+        }
+        runCatching {
+            cm.registerNetworkCallback(NetworkRequest.Builder().addTransportType(NetworkCapabilities.TRANSPORT_WIFI).build(), callback)
+        }.onFailure { Log.w("watch wifi: ${it.message}") }
+    }
+
+    private fun askIdentity(peerName: String, fp: String): Boolean {
+        val f = Promise<Boolean>()
+        identityRequest.value = IdentityRequest(peerName, com.btbridge.app.core.Crypto.fingerprintAllDigits(fp), f)
+        return try { f.get(2, TimeUnit.MINUTES) } catch (e: Exception) { false } finally { identityRequest.value = null }
+    }
+
     private fun askPassword(peerName: String, wrong: Boolean): PasswordAnswer? {
         val f = Promise<PasswordAnswer?>()
         passwordRequest.value = PasswordRequest(peerName, wrong, f)
         return try { f.get(3, TimeUnit.MINUTES) } catch (e: Exception) { null } finally { passwordRequest.value = null }
     }
 
-    private fun addSession(hr: HandshakeResult, addr: String, initiator: Boolean, link: Link): Session {
-        val s = Session(hr, addr, initiator, this)
+    private fun addSession(hr: HandshakeResult, addr: String, initiator: Boolean, link: Link, wifiAddress: String? = null): Session {
+        val s = Session(hr, addr, initiator, this, wifiAddress)
         val older = synchronized(list) {
             // Both sides connected at the same moment: keep the same connection the other side keeps (Session.keepOlder).
             val now = System.nanoTime() / 1_000_000
@@ -471,7 +664,13 @@ class Bridge(private val ctx: Context) : RequestHandler {
         if (com.btbridge.app.core.ScreenClient.onEvent(s, ev)) return
         when (ev.str("ev")) {
             "clip" -> receiveClipboard(ev.str("text") ?: "")
-            else -> wifi.onEvent(s, ev)
+            // The computer took a file from the transfer folder (PROTOCOL.md section 10).
+            "usb-free" -> Usb.stage?.remove(ev.str("name") ?: "")
+            else -> {
+                wifi.onEvent(s, ev)
+                val at = s.wifiAddress
+                if (at != null && ev.str("ev") == "net" && s.peerPort > 0) store.setWifi(s.peerFp, "$at:${s.peerPort}")
+            }
         }
     }
 
@@ -602,24 +801,33 @@ class Bridge(private val ctx: Context) : RequestHandler {
     private fun localIps(): List<String> {
         val out = mutableListOf<Pair<Int, String>>()
         for (ni in NetworkInterface.getNetworkInterfaces()) {
-            if (!ni.isUp || ni.isLoopback) continue
+            if (!ni.isUp || ni.isLoopback || isMobile(ni)) continue
             val n = ni.name.lowercase()
-            if (n.startsWith("rmnet") || n.startsWith("ccmni") || n.startsWith("dummy") || n.startsWith("tun")) continue
             val rank = if (n.startsWith("wlan") || n.startsWith("ap") || n.startsWith("swlan")) 0 else 1
             for (a in ni.inetAddresses) if (a is Inet4Address && !a.isLoopbackAddress) out += rank to a.hostAddress!!
         }
         return out.sortedBy { it.first }.map { it.second }.distinct()
     }
 
-    /** Opens a TCP socket on the network that actually contains [ip] (Wi-Fi without internet is not the default). */
-    private fun connectTcp(ip: String, port: Int, timeoutMs: Int): Socket {
-        val target = InetAddress.getByName(ip)
+    /** Mobile data and virtual interfaces: the computer is never there. */
+    private fun isMobile(ni: NetworkInterface): Boolean {
+        val n = ni.name.lowercase()
+        return n.startsWith("rmnet") || n.startsWith("ccmni") || n.startsWith("dummy") || n.startsWith("tun")
+    }
+
+    /** The network that actually contains [target] (Wi-Fi without internet is not the default). */
+    private fun networkOf(target: InetAddress): Network? {
         val cm = ctx.service<ConnectivityManager>()
         @Suppress("DEPRECATION")
-        val net = cm?.allNetworks?.firstOrNull { n ->
+        return cm?.allNetworks?.firstOrNull { n ->
             cm.getLinkProperties(n)?.linkAddresses?.any { la -> samePrefix(la.address, target, la.prefixLength) } == true
         }
-        val sock = net?.socketFactory?.createSocket() ?: Socket()
+    }
+
+    /** Opens a TCP socket on the network that contains [ip]. */
+    private fun connectTcp(ip: String, port: Int, timeoutMs: Int): Socket {
+        val target = InetAddress.getByName(ip)
+        val sock = networkOf(target)?.socketFactory?.createSocket() ?: Socket()
         sock.connect(InetSocketAddress(target, port), timeoutMs)
         return sock
     }

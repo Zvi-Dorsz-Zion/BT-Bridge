@@ -22,6 +22,11 @@ import kotlinx.coroutines.launch
 class BridgeService : Service() {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
     private var text = "מוכן לחיבורים"
+    /** The transfer shown in the notification now. */
+    private var progress: Progress? = null
+
+    /** [percent] is -1 while the size isn't known yet. */
+    private data class Progress(val text: String, val percent: Int)
 
     companion object {
         private const val ID = 1
@@ -76,6 +81,21 @@ class BridgeService : Service() {
             }
         }
         scope.launch {
+            var shownAt = 0L
+            b.tick.collect {
+                val p = b.transfers.value.firstOrNull { it.running }?.let { t ->
+                    val pct = if (t.total > 0) (t.percent * 100).toInt() else -1
+                    Progress((if (t.upload) "שולח: " else "מקבל: ") + t.name + (if (pct >= 0) " · $pct%" else ""), pct)
+                }
+                val now = android.os.SystemClock.elapsedRealtime()
+                // Once a second is enough (Android drops notifications that change too often); the end shows at once.
+                if (p == progress || (p != null && now - shownAt < 1000)) return@collect
+                progress = p
+                shownAt = now
+                nm.notify(ID, build(text))
+            }
+        }
+        scope.launch {
             var n = 100
             b.notices.collect { msg -> runCatching { nm.notify(n++, event(msg, openApp())) } }
         }
@@ -87,7 +107,7 @@ class BridgeService : Service() {
                     val uri = FileProvider.getUriForFile(this@BridgeService, "$packageName.files", file)
                     val mime = android.webkit.MimeTypeMap.getSingleton().getMimeTypeFromExtension(file.extension.lowercase()) ?: "*/*"
                     PendingIntent.getActivity(this@BridgeService, n,
-                        Intent(Intent.ACTION_VIEW).setDataAndType(uri, mime).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION),
+                        LocalFiles.viewIntent(this@BridgeService, uri, mime),
                         PI_IMMUTABLE)
                 }.getOrNull() ?: openApp()
                 val msg = if (r.update) "התקבל עדכון לגשר בלוטוס מ-${r.from}. הקש כדי להתקין." else "התקבל ${file.name} מ-${r.from}"
@@ -124,8 +144,9 @@ class BridgeService : Service() {
         return notificationBuilder(this, App.CHANNEL_SERVICE)
             .setSmallIcon(android.R.drawable.stat_sys_data_bluetooth)
             .setContentTitle("גשר בלוטוס")
-            .setContentText(text)
+            .setContentText(progress?.text ?: text)
             .setOngoing(true)
+            .apply { progress?.let { setProgress(100, maxOf(0, it.percent), it.percent < 0) } }
             .setContentIntent(openApp())
             .apply { if (App.bridge.store.shareClipboard) addAction(notificationAction("שלח את הלוח למחשב", clip)) }
             .build()

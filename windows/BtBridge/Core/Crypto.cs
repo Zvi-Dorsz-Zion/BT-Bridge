@@ -60,6 +60,13 @@ public static class Crypto
         return $"{d[..4]}-{d[4..8]}-{d[8..]}";
     }
 
+    /// <summary>The whole fingerprint in digits, for comparing on a first connection over Wi-Fi: the short form is easier to imitate.</summary>
+    public static string FingerprintAllDigits(string fp)
+    {
+        if (!ulong.TryParse(fp, System.Globalization.NumberStyles.HexNumber, null, out var v)) return fp;
+        return string.Join("-", v.ToString("D20").Chunk(4).Select(x => new string(x)));
+    }
+
     public static byte[] Ecdh(ECDiffieHellman mine, byte[] peerPub)
     {
         using var peer = ECDiffieHellman.Create(FromPublic(peerPub));

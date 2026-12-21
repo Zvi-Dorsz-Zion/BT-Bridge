@@ -22,6 +22,10 @@ class WifiLinks(
     private val sessions: () -> List<Session>,
     private val localIps: () -> List<String>,
     private val connect: (ip: String, port: Int, timeoutMs: Int) -> Socket,
+    /** The port to listen on (another one if it is taken); 0 = any. */
+    private val wantedPort: Int = 0,
+    /** A whole new connection without Bluetooth (PROTOCOL.md section 9), with its first message. Throws when it fails. */
+    private val onHello: ((Socket, ByteArray) -> Unit)? = null,
 ) {
     private var server: ServerSocket? = null
     private var port = 0
@@ -31,7 +35,10 @@ class WifiLinks(
 
     fun start() {
         try {
-            val ss = ServerSocket(0)
+            val ss = try { ServerSocket(wantedPort) } catch (e: java.io.IOException) {
+                Log.w("port $wantedPort is taken, using another one: ${e.message}")
+                ServerSocket(0)
+            }
             server = ss
             port = ss.localPort
             Thread({ acceptLoop(ss) }, "wifi-accept").apply { isDaemon = true }.start()
@@ -130,7 +137,10 @@ class WifiLinks(
             c.tcpNoDelay = true
             c.soTimeout = 5000
             val f = Wire.read(c.getInputStream())
-            if (f.size != 48) throw ProtocolException("wifi hello")
+            if (f.size != 48) {
+                (onHello ?: throw ProtocolException("wifi hello"))(c, f)
+                return
+            }
             val linkId = f.copyOfRange(0, 16)
             val mac = f.copyOfRange(16, 48)
             val s = sessions().firstOrNull { same(mac, hmac(it.linkKey, utf8("btb-wifi"), linkId)) }

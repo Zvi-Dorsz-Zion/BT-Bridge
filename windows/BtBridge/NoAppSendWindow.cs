@@ -230,7 +230,7 @@ public sealed class NoAppSendWindow : Window
         _qr.Source = MakeQr(url);
     }
 
-    private static BitmapSource MakeQr(string text)
+    internal static BitmapSource MakeQr(string text)
     {
         using var gen = new QRCoder.QRCodeGenerator();
         using var data = gen.CreateQrCode(text, QRCoder.QRCodeGenerator.ECCLevel.M);

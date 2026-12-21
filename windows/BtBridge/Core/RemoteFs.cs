@@ -84,6 +84,11 @@ public static class RemoteFs
         long expectSize = -1, long expectMtime = -1)
     {
         Directory.CreateDirectory(Path.GetDirectoryName(localPath)!);
+        if (await UsbPhone.ForAsync(s, expectSize, ct) is { } phone)
+        {
+            try { await DownloadUsbAsync(s, phone, remotePath, localPath, t, ct); return; }
+            catch (Exception ex) when (!ct.IsCancellationRequested && !s.Closed) { await UsbFailedAsync(s, t, expectSize, ex); }
+        }
         var part = localPath + ".btpart";
         long offset = t.Attempts > 0 && expectSize > 0 && File.Exists(part) ? new FileInfo(part).Length : 0;
         if (offset >= expectSize) offset = 0;
@@ -121,6 +126,98 @@ public static class RemoteFs
         await DownloadAsync(s, remotePath, localPath, t, ct);
     }
 
+    /// <summary>
+    /// The same download with the contents over the USB cable (PROTOCOL.md section 10): the phone puts a copy in its transfer
+    /// folder, and we take it from there. Always from the beginning, since the cable is fast.
+    /// </summary>
+    private static async Task DownloadUsbAsync(Session s, UsbPhone phone, string remotePath, string localPath, Transfer t, CancellationToken ct)
+    {
+        var part = localPath + ".btusb";
+        t.SetDone(0);
+        t.LinkKind = "כבל · הטלפון מכין את הקובץ";
+        var ready = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var id = s.NewId();
+        s.ExpectStream(id, new UsbSink(n => ready.TrySetResult(n), why => ready.TrySetException(new IOException(why))));
+        using var reg = ct.Register(() => s.Cancel(id));
+        string? name = null;
+        try
+        {
+            var res = await s.RequestAsync(new JsonObject { ["op"] = "read", ["path"] = remotePath, ["offset"] = 0, ["usb"] = true }, ct, id);
+            t.Total = res["size"]?.GetValue<long>() ?? 0;
+            var m = res["m"]?.GetValue<long>() ?? 0;
+            name = await ready.Task;
+            t.LinkKind = "כבל";
+            await phone.PullAsync(name, t.Total, part, n => { t.Add(n); s.TouchData(); }, ct);
+            File.Move(part, localPath, true);
+            if (m > 0) File.SetLastWriteTimeUtc(localPath, DateTimeOffset.FromUnixTimeMilliseconds(m).UtcDateTime);
+            // What an earlier try brought over the air isn't needed any more.
+            if (t.Attempts > 0) TryDelete(localPath + ".btpart");
+        }
+        finally
+        {
+            TryDelete(part);
+            if (name == null) s.Cancel(id);
+            else try { s.SendEvent(new JsonObject { ["ev"] = "usb-free", ["name"] = name }); } catch { }
+        }
+    }
+
+    /// <summary>The same upload with the contents over the USB cable: we put the file in the phone's transfer folder, and it moves it to its place.</summary>
+    private static async Task<string> UploadUsbAsync(Session s, UsbPhone phone, FileInfo fi, string remotePath, Transfer t, CancellationToken ct,
+        bool inbox, bool update)
+    {
+        t.SetDone(0);
+        t.LinkKind = "כבל";
+        var id = s.NewId();
+        var done = s.ExpectDone(id);
+        var work = s.ExpectUsb(id);
+        using var stop = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        s.ExpectCancel(id, () => { try { stop.Cancel(); } catch (ObjectDisposedException) { } });
+        bool ok = false;
+        try
+        {
+            await using var fs = new FileStream(fi.FullName, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete, 1 << 16);
+            long size = fs.Length;
+            t.Total = size;
+            var res = await s.RequestAsync(new JsonObject
+            {
+                ["op"] = "write",
+                ["path"] = remotePath,
+                ["size"] = size,
+                ["mtime"] = new DateTimeOffset(fi.LastWriteTimeUtc).ToUnixTimeMilliseconds(),
+                ["overwrite"] = false,
+                ["inbox"] = inbox,
+                ["update"] = update,
+                ["resume"] = t.Attempts > 0,
+                ["usb"] = true,
+            }, stop.Token, id);
+            var name = UsbPhone.NewName();
+            var tell = s.UsbReporter(id);
+            await phone.PushAsync(fs, size, name, n => { t.Add(n); tell(n); }, stop.Token);
+            s.SendEnd(id, new JsonObject { ["ok"] = true, ["usb"] = name });
+            var r = await Session.WaitUsbDone(done, work, ct);
+            Session.ThrowIfError(r);
+            ok = true;
+            return r["path"]?.GetValue<string>() ?? remotePath;
+        }
+        finally
+        {
+            s.ForgetCancel(id);
+            if (!ok) s.Cancel(id);
+            s.ForgetDone(id);
+            s.ForgetUsb(id);
+        }
+    }
+
+    /// <summary>The cable didn't work: said in the log, and the file goes the usual way from the beginning.</summary>
+    private static async Task UsbFailedAsync(Session s, Transfer t, long size, Exception ex)
+    {
+        Log.Write($"usb transfer {t.Name}: {ex.Message}, going on without the cable");
+        s.DropUsb();
+        t.SetDone(0);
+        t.LinkKind = "";
+        if (size > 5 * 1024 * 1024 && UsbPhone.BeforeFallback is { } before) await before(s);
+    }
+
     private sealed class FileChangedException() : IOException("הקובץ השתנה");
 
     private static void TryDelete(string p)
@@ -137,6 +234,11 @@ public static class RemoteFs
     {
         var fi = new FileInfo(localPath);
         t.Total = fi.Length;
+        if (await UsbPhone.ForAsync(s, fi.Length, ct) is { } phone)
+        {
+            try { return await UploadUsbAsync(s, phone, fi, remotePath, t, ct, inbox, update); }
+            catch (Exception ex) when (!ct.IsCancellationRequested && !s.Closed) { await UsbFailedAsync(s, t, fi.Length, ex); }
+        }
         bool resume = t.Attempts > 0 && s.Has("resume");
         t.Attempts++;
         t.SetDone(0);

@@ -42,7 +42,16 @@ public sealed class Bridge : IRequestHandler
 
     private readonly Lockout _lockout = new();
     private readonly List<Session> _sessions = new();
+    /// <summary>Devices being connected to now: by Bluetooth address, or by fingerprint over Wi-Fi.</summary>
     private readonly HashSet<string> _connecting = new();
+    private volatile BluetoothListener? _btListener;
+    private volatile bool _acceptNew;
+
+    /// <summary>
+    /// The "connect over Wi-Fi" window is open: a device we don't know may connect over the network too (it still needs
+    /// this computer's password). Otherwise only known devices can. Takes the place of the Bluetooth pairing.
+    /// </summary>
+    public bool AcceptNewOverWifi { get => _acceptNew; set => _acceptNew = value; }
 
     public Bridge()
     {
@@ -50,6 +59,8 @@ public sealed class Bridge : IRequestHandler
         Me = Identity.LoadOrCreate();
         Files = new FileService(() => Settings.DeviceName, () => Settings.DownloadDir, (s, p) => Received?.Invoke(s, p));
         Wifi = new WifiLinks(this);
+        UsbPhone.Hint = msg => Notice?.Invoke(msg);
+        UsbPhone.BeforeFallback = EnsureFastLinkAsync;
     }
 
     public bool IsConnecting(string address)
@@ -91,23 +102,27 @@ public sealed class Bridge : IRequestHandler
             {
                 if (Settings.AutoReconnect)
                 {
-                    List<InTheHand.Net.Sockets.BluetoothDeviceInfo> paired;
-                    using (var bc = new BluetoothClient()) paired = bc.PairedDevices.ToList();
+                    var paired = new List<InTheHand.Net.Sockets.BluetoothDeviceInfo>();
+                    if (!Settings.WifiOnly)
+                        // No Bluetooth on this computer (or it is off): devices known over Wi-Fi can still be reached.
+                        try { using var bc = new BluetoothClient(); paired = bc.PairedDevices.ToList(); }
+                        catch (Exception ex) { Log.Write("reconnect: " + ex.Message); }
                     foreach (var t in Settings.Trusted.ToList())
                     {
-                        if (t.Address.Length == 0 || SessionFor(t.Address) != null || IsConnecting(t.Address)) { next.Remove(t.Address); continue; }
-                        var dev = paired.FirstOrDefault(d => KeyOf(d.DeviceAddress) == t.Address);
-                        if (dev == null) continue;
-                        if (next.TryGetValue(t.Address, out var n) && DateTime.UtcNow < n.At) continue;
+                        bool connected = Sessions.Any(s => s.PeerFp == t.Fp || (t.Address.Length > 0 && s.PeerAddress == t.Address));
+                        if (connected || IsConnecting(t.Address) || IsConnecting(t.Fp)) { next.Remove(t.Fp); continue; }
+                        var dev = t.Address.Length == 0 ? null : paired.FirstOrDefault(d => KeyOf(d.DeviceAddress) == t.Address);
+                        if (dev == null && t.Wifi.Length == 0) continue;
+                        if (next.TryGetValue(t.Fp, out var n) && DateTime.UtcNow < n.At) continue;
                         try
                         {
-                            ConnectAsync(dev.DeviceAddress, interactive: false).GetAwaiter().GetResult();
-                            next.Remove(t.Address);
+                            ConnectKnownAsync(dev?.DeviceAddress, t.Fp, interactive: false).GetAwaiter().GetResult();
+                            next.Remove(t.Fp);
                         }
                         catch
                         {
-                            int delay = Math.Min(300, next.TryGetValue(t.Address, out var p) ? p.Delay * 2 : 30);
-                            next[t.Address] = (DateTime.UtcNow.AddSeconds(delay), delay);
+                            int delay = Math.Min(300, next.TryGetValue(t.Fp, out var p) ? p.Delay * 2 : 30);
+                            next[t.Fp] = (DateTime.UtcNow.AddSeconds(delay), delay);
                         }
                     }
                 }
@@ -126,11 +141,19 @@ public sealed class Bridge : IRequestHandler
     {
         while (true)
         {
+            if (Settings.WifiOnly)
+            {
+                SetStatus("מוכן לחיבורים בוויפי");
+                Thread.Sleep(1000);
+                continue;
+            }
             BluetoothListener? listener = null;
             try
             {
                 listener = new BluetoothListener(ServiceUuid) { ServiceName = "גשר בלוטוס" };
                 listener.Start();
+                _btListener = listener;
+                if (Settings.WifiOnly) { listener.Stop(); continue; }
                 SetStatus("מוכן לחיבורים בבלוטוס");
                 while (true)
                 {
@@ -140,12 +163,20 @@ public sealed class Bridge : IRequestHandler
             }
             catch (Exception ex)
             {
+                try { listener?.Stop(); } catch { }
+                if (Settings.WifiOnly) continue; // stopped on purpose
                 Log.Write("listen: " + ex.Message);
                 SetStatus("הבלוטוס לא זמין. מנסה שוב…");
-                try { listener?.Stop(); } catch { }
                 Thread.Sleep(5000);
             }
         }
+    }
+
+    /// <summary>After "Wi-Fi only" was turned on: stops listening on Bluetooth. Open connections stay as they are.</summary>
+    public void ApplyWifiOnly()
+    {
+        if (!Settings.WifiOnly) return; // the listening loop starts again by itself
+        try { _btListener?.Stop(); } catch (Exception ex) { Log.Write("stop listening: " + ex.Message); }
     }
 
     private void SetStatus(string s)
@@ -173,6 +204,26 @@ public sealed class Bridge : IRequestHandler
             try { c.Close(); } catch { }
         }
     }
+
+    /// <summary>
+    /// A connection opened over Wi-Fi without Bluetooth (PROTOCOL.md section 9). Its first message was already read.
+    /// Throws when it fails; the caller closes the socket.
+    /// </summary>
+    internal void IncomingWifi(TcpClient c, byte[] first)
+    {
+        bool done = false;
+        using var guard = new Timer(_ => { if (!Volatile.Read(ref done)) try { c.Close(); } catch { } }, null, 180_000, Timeout.Infinite);
+        var ip = (c.Client.RemoteEndPoint as IPEndPoint)?.Address.ToString();
+        var stream = c.GetStream();
+        stream.ReadTimeout = Timeout.Infinite;
+        var hr = Handshake.Server(stream, Me, Settings, "", _lockout, first, AcceptNewOverWifi);
+        Volatile.Write(ref done, true);
+        AddSession(hr, KnownAddress(hr.PeerFp), false, new Link(true, stream, c, hr.Codec), ip);
+        Notice?.Invoke($"{hr.PeerName} התחבר בוויפי");
+    }
+
+    /// <summary>The Bluetooth address of a known device, or "": over Wi-Fi the connection itself doesn't tell it.</summary>
+    private string KnownAddress(string fp) => Settings.FindByFp(fp)?.Address ?? "";
 
     private static string AddressOf(BluetoothClient client)
     {
@@ -231,6 +282,66 @@ public sealed class Bridge : IRequestHandler
             finally
             {
                 lock (_connecting) _connecting.Remove(addr);
+                SessionsChanged?.Invoke();
+            }
+        });
+    }
+
+    /// <summary>
+    /// Connects to a device from the list: over Bluetooth, and when that isn't possible, over Wi-Fi to the place where it was
+    /// last reached. <paramref name="fp"/> is empty for a paired device that never connected.
+    /// </summary>
+    public async Task<Session> ConnectKnownAsync(BluetoothAddress? address, string fp, bool interactive = true)
+    {
+        var at = Settings.FindByFp(fp)?.Wifi ?? "";
+        if (address != null && !Settings.WifiOnly)
+        {
+            try { return await ConnectAsync(address, interactive); }
+            // The other side answered and refused, or we are connecting already: Wi-Fi wouldn't change that.
+            catch (Exception ex) when (at.Length > 0 && ex is not (AuthException or OperationCanceledException or InvalidOperationException))
+            {
+                Log.Write("bluetooth connect: " + ex.Message + ", trying Wi-Fi");
+                try { return await ConnectWifiAsync(fp, at); }
+                catch (Exception wifi) { Log.Write("wifi connect: " + wifi.Message); }
+                throw;
+            }
+        }
+        if (at.Length == 0)
+            throw new IOException("המכשיר הזה עוד לא התחבר בוויפי. לחץ במחשב \"חיבור בוויפי\" והתחבר פעם אחת מהטלפון.");
+        return await ConnectWifiAsync(fp, at);
+    }
+
+    /// <summary>Never asks anything: only for a device that knows us, at the place where it was last reached.</summary>
+    private Task<Session> ConnectWifiAsync(string fp, string at)
+    {
+        lock (_connecting)
+            if (!_connecting.Add(fp)) return Task.FromException<Session>(new InvalidOperationException("כבר מתחבר"));
+        SessionsChanged?.Invoke();
+        return Task.Run(async () =>
+        {
+            TcpClient? c = null;
+            try
+            {
+                int colon = at.LastIndexOf(':');
+                var ip = at[..colon];
+                c = await WifiLinks.ConnectOne(ip, int.Parse(at[(colon + 1)..]), CancellationToken.None)
+                    ?? throw new IOException("המכשיר לא נמצא ברשת. ודא ששני המכשירים באותה רשת וויפי ושגשר בלוטוס פתוח בו, או התחבר מהטלפון.");
+                c.NoDelay = true;
+                var stream = c.GetStream();
+                stream.ReadTimeout = 20_000;
+                var hr = Handshake.Client(stream, Me, Settings, "", (_, _) => null,
+                    (_, peer) => peer == fp ? true : throw new AuthException("other", "בכתובת הזו נמצא עכשיו מכשיר אחר"));
+                stream.ReadTimeout = Timeout.Infinite;
+                return AddSession(hr, KnownAddress(fp), true, new Link(true, stream, c, hr.Codec), ip);
+            }
+            catch
+            {
+                c?.Dispose();
+                throw;
+            }
+            finally
+            {
+                lock (_connecting) _connecting.Remove(fp);
                 SessionsChanged?.Invoke();
             }
         });
@@ -299,7 +410,7 @@ public sealed class Bridge : IRequestHandler
         return string.CompareOrdinal(olderOpener, newOpener) < 0;
     }
 
-    private Session AddSession(HandshakeResult hr, string addr, bool initiator, Link link)
+    private Session AddSession(HandshakeResult hr, string addr, bool initiator, Link link, string? wifiAddress = null)
     {
         lock (_sessions)
         {
@@ -312,7 +423,7 @@ public sealed class Bridge : IRequestHandler
                 return twin;
             }
         }
-        var s = new Session(hr, addr, initiator, this);
+        var s = new Session(hr, addr, initiator, this) { WifiAddress = wifiAddress };
         List<Session> older;
         lock (_sessions)
         {
@@ -418,7 +529,7 @@ public sealed class Bridge : IRequestHandler
     {
         if (!Settings.ShareClipboard || text.Length == 0 || text.Length > MaxClip) return;
         foreach (var s in Sessions.Where(x => x.Has("clip")))
-            try { s.SendEvent(new JsonObject { ["ev"] = "clip", ["text"] = text }); } catch { }
+            try { s.SendBulkEvent(new JsonObject { ["ev"] = "clip", ["text"] = text }); } catch { }
     }
 
     public const int MaxClip = 200_000;
@@ -472,6 +583,8 @@ public sealed class WifiLinks(Bridge bridge)
 {
     private TcpListener? _listener;
     private int _port;
+    /// <summary>The port this computer accepts Wi-Fi connections on.</summary>
+    public int Port => _port;
     private Timer? _timer;
     private readonly HashSet<Session> _trying = new();
 
@@ -479,14 +592,51 @@ public sealed class WifiLinks(Bridge bridge)
     {
         try
         {
-            _listener = new TcpListener(IPAddress.Any, 0);
-            _listener.Start();
+            _listener = Listen();
             _port = ((IPEndPoint)_listener.LocalEndpoint).Port;
             _ = AcceptLoop(_listener);
         }
         catch (Exception ex) { Log.Write("tcp listen: " + ex.Message); }
+        _ = AnswerSearches();
         NetworkChange.NetworkAddressChanged += (_, _) => AnnounceAll();
         _timer = new Timer(_ => AnnounceAll(), null, 30_000, 30_000);
+    }
+
+    /// <summary>The known port, so a phone can connect to a typed address; another one when some program already has it.</summary>
+    private static TcpListener Listen()
+    {
+        try
+        {
+            var l = new TcpListener(IPAddress.Any, WifiConnect.Port);
+            l.Start();
+            return l;
+        }
+        catch (SocketException ex) { Log.Write($"port {WifiConnect.Port} is taken, using another one: {ex.Message}"); }
+        var other = new TcpListener(IPAddress.Any, 0);
+        other.Start();
+        return other;
+    }
+
+    /// <summary>Answers phones that look for this computer on the network (PROTOCOL.md section 9).</summary>
+    private async Task AnswerSearches()
+    {
+        UdpClient udp;
+        try { udp = new UdpClient(WifiConnect.Port, AddressFamily.InterNetwork); }
+        catch (Exception ex) { Log.Write("udp listen: " + ex.Message); return; }
+        while (true)
+        {
+            try
+            {
+                var q = await udp.ReceiveAsync();
+                if (!WifiConnect.IsSearch(q.Buffer)) continue;
+                // The name only while the user is connecting a new device; a known phone recognizes the fingerprint.
+                var a = WifiConnect.Answer(bridge.Me.Fp, _port, bridge.AcceptNewOverWifi ? bridge.Settings.DeviceName : null);
+                await udp.SendAsync(a, a.Length, q.RemoteEndPoint);
+            }
+            catch (ObjectDisposedException) { return; }
+            // For example "connection reset", which Windows reports here when a phone went away before the answer.
+            catch (Exception ex) { Log.Write("udp: " + ex.Message); await Task.Delay(500); }
+        }
     }
 
     private void AnnounceAll()
@@ -535,6 +685,7 @@ public sealed class WifiLinks(Bridge bridge)
             case "net":
                 s.PeerIps = ev["ips"]?.AsArray().Select(n => n!.GetValue<string>()).ToArray() ?? Array.Empty<string>();
                 s.PeerPort = ev["port"]?.GetValue<int>() ?? 0;
+                if (s.WifiAddress is { } at && s.PeerPort > 0) bridge.Settings.SetWifi(s.PeerFp, $"{at}:{s.PeerPort}");
                 if (s.Initiator && !s.HasWifi) _ = TryConnect(s, notifyFail: true);
                 break;
             case "net-fail":
@@ -586,7 +737,7 @@ public sealed class WifiLinks(Bridge bridge)
         finally { lock (_trying) _trying.Remove(s); }
     }
 
-    private static async Task<TcpClient?> ConnectOne(string ip, int port, CancellationToken ct)
+    internal static async Task<TcpClient?> ConnectOne(string ip, int port, CancellationToken ct)
     {
         var c = new TcpClient();
         try
@@ -662,7 +813,12 @@ public sealed class WifiLinks(Bridge bridge)
             var st = c.GetStream();
             st.ReadTimeout = 5000;
             var f = Wire.Read(st);
-            if (f.Length != 48) throw new ProtocolException("wifi hello");
+            if (f.Length != 48)
+            {
+                // Not an extra link of an open connection, but a whole new connection without Bluetooth.
+                bridge.IncomingWifi(c, f);
+                return;
+            }
             var linkId = f[..16];
             var mac = f[16..];
             var s = bridge.Sessions.FirstOrDefault(x => Same(mac, Hmac(x.LinkKey, Utf8("btb-wifi"), linkId)))

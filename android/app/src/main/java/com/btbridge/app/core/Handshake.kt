@@ -17,7 +17,8 @@ import java.security.KeyPair
 import java.security.interfaces.ECPublicKey
 import java.util.concurrent.CancellationException
 
-data class TrustedDevice(val fp: String, val pub: String, val name: String, val address: String, val os: String)
+/** [wifi] is where it was last reached over Wi-Fi without Bluetooth ("192.168.1.5:28415"), or empty if it never was. */
+data class TrustedDevice(val fp: String, val pub: String, val name: String, val address: String, val os: String, val wifi: String = "")
 
 /** Persistent settings and trust list. Android: SharedPreferences. Tests: in memory. */
 interface Store {
@@ -44,6 +45,14 @@ class PasswordAnswer(val password: String, val remember: Boolean)
 /** Asks the user for the other device's password. Returns null when cancelled. Called on a worker thread. */
 fun interface AskPassword {
     fun ask(peerName: String, wrongBefore: Boolean): PasswordAnswer?
+}
+
+/**
+ * Only over Wi-Fi without Bluetooth: is this the device we meant? Gets its name and its (already proven) fingerprint.
+ * False = the user said no.
+ */
+fun interface ConfirmPeer {
+    fun confirm(peerName: String, fp: String): Boolean
 }
 
 class HandshakeResult(
@@ -89,14 +98,22 @@ object Handshake {
     const val VERSION = 2
 
     /** Optional features this side understands (PROTOCOL.md section 2, "caps"). */
-    val CAPS = listOf("clip", "notif", "resume", "ring", "battery", "update", "log", "search", "launch", "notif-act")
+    val CAPS = listOf("clip", "notif", "resume", "ring", "battery", "update", "log", "search", "launch", "notif-act",
+        // 0.6: big answers may come over Wi-Fi, and a request may be asked again.
+        "bulk",
+        // The contents of files may go over a USB cable (PROTOCOL.md section 10).
+        "usb")
 
     /** PBKDF2 rounds a peer may ask for: fewer would make a captured proof easy to crack, more would freeze us. */
     const val MIN_ITER = 10_000
     const val MAX_ITER = 5_000_000
 
+    /**
+     * [confirm] is given when the connection is opened over Wi-Fi. There is no Bluetooth pairing to vouch for the other side
+     * there, so it must prove its identity before anything made from the password is sent to it (PROTOCOL.md section 9).
+     */
     fun client(input: InputStream, out: OutputStream, me: Identity, st: Store, os: String,
-               peerAddress: String, ask: AskPassword): HandshakeResult {
+               peerAddress: String, ask: AskPassword, confirm: ConfirmPeer? = null): HandshakeResult {
         val eph = Crypto.newKeyPair()
         val c = utf8(hello(me, st, eph, os).toString())
         Wire.write(out, c)
@@ -120,6 +137,14 @@ object Handshake {
         val trustsMe = sh.bool("trusted") == true
         val needPw = !(trustsMe && known != null)
         Log.w("handshake with $peerName ($peerAddress): they trust us=$trustsMe, we trust them=${known != null}")
+        if (confirm != null) {
+            val proof = sh.str("hs")?.let { unb64(it) }
+            if (proof == null || !Crypto.verify(peerPub, helloProof(c, unb64(sh.getString("eph"))), proof))
+                throw AuthException("sig", "המכשיר השני לא הוכיח מי הוא, ולכן החיבור בוויפי הופסק")
+            if (needPw && sh.bool("open") != true)
+                throw AuthException("closed", "המחשב לא מקבל עכשיו מכשירים חדשים בוויפי. פתח בו את \"חיבור בוויפי\" ונסה שוב.")
+            if (!confirm.confirm(peerName, fp)) throw CancellationException("בוטל")
+        }
         if (needPw && pwInfo.bool("set") == false)
             throw AuthException("nopassword", "ב-\"$peerName\" עוד לא נקבעה סיסמה. קבע סיסמה שם ונסה שוב.")
         val iter = pwInfo.optInt("iter")
@@ -167,9 +192,13 @@ object Handshake {
         throw AuthException("password", "סיסמה שגויה")
     }
 
+    /**
+     * [first] is the client's first message, when it was already read. [wifiOpen] is null on Bluetooth; over Wi-Fi it says
+     * whether a device we don't know may connect now (PROTOCOL.md section 9).
+     */
     fun server(input: InputStream, out: OutputStream, me: Identity, st: Store, os: String,
-               peerAddress: String, lockout: Lockout): HandshakeResult {
-        val c = Wire.read(input)
+               peerAddress: String, lockout: Lockout, first: ByteArray? = null, wifiOpen: Boolean? = null): HandshakeResult {
+        val c = first ?: Wire.read(input)
         val ch = parseHello(c)
         val peerPub = unb64(ch.getString("id"))
         val fp = Crypto.fingerprint(peerPub)
@@ -185,8 +214,15 @@ object Handshake {
                 .put("iter", st.pwIter)
                 .put("set", st.hasPassword))
             .put("trusted", trusted)
+        if (wifiOpen != null) {
+            hello.put("open", wifiOpen || trusted).put("hs", b64(me.sign(helloProof(c, unb64(hello.getString("eph"))))))
+            // Anyone on the network can ask: a device we are about to refuse doesn't get our name.
+            if (!wifiOpen && !trusted) hello.put("name", "")
+        }
         val s = utf8(hello.toString())
         Wire.write(out, s)
+        if (wifiOpen == false && !trusted)
+            throw AuthException("closed", "מכשיר לא מוכר ($peerName) ניסה להתחבר בוויפי, ולא התקבל")
 
         val (codec, linkKey, th) = derive(eph, unb64(ch.getString("eph")), c, s, client = false)
         repeat(3) {
@@ -225,6 +261,9 @@ object Handshake {
     }
 
     // ------------------------------------------------------------------ helpers
+
+    /** What the accepting side signs over Wi-Fi: this client's message (it holds a fresh nonce) and our one-time key. */
+    private fun helloProof(clientHello: ByteArray, eph: ByteArray) = concat(utf8("btb-h"), sha256(clientHello), eph)
 
     private fun hello(me: Identity, st: Store, eph: KeyPair, os: String) = JSONObject()
         .put("v", VERSION)

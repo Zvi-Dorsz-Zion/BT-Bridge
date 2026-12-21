@@ -55,6 +55,8 @@ class Transfer(val name: String, val upload: Boolean, val peerFp: String = "", v
     @Volatile var status = "ממתין"
     @Volatile var linkKind = ""
     @Volatile var active = true
+    /** Its turn came and it is moving data now (or about to), not only waiting in the queue. */
+    val running: Boolean get() = active && status == "מעביר…"
     @Volatile var resultPath: String? = null
     @Volatile var speed = 0L
     private var lastDone = 0L
@@ -124,6 +126,13 @@ object RemoteFs {
         s.request(JSONObject().put("op", "delete").put("paths", JSONArray(paths)), timeoutSec = 300)
     }
 
+    /**
+     * Removes from the other side what was just copied from it: only to its recycle bin, and a folder only when no file is
+     * left in it (PROTOCOL.md section 4, "delete" with "moved"). False when a folder stayed because it still has files.
+     */
+    fun deleteMoved(s: Session, paths: List<String>): Boolean =
+        s.request(JSONObject().put("op", "delete").put("moved", true).put("paths", JSONArray(paths)), timeoutSec = 300).bool("left") != true
+
     fun join(s: Session, dir: String, name: String): String {
         val sep = if (s.peerOs == "windows") '\\' else '/'
         return dir.trimEnd(sep) + sep + name
@@ -137,6 +146,10 @@ object RemoteFs {
      */
     fun download(s: Session, remotePath: String, local: File, t: Transfer, expectSize: Long = -1, expectMtime: Long = -1) {
         local.parentFile?.mkdirs()
+        if (Usb.usable(s, expectSize)) {
+            try { downloadUsb(s, remotePath, local, t); return }
+            catch (e: Exception) { usbFailed(s, t, expectSize, e) }
+        }
         val part = File(local.path + ".btpart")
         var offset = if (t.attempts > 0 && expectSize > 0 && part.isFile) part.length() else 0L
         if (offset >= expectSize) offset = 0
@@ -172,11 +185,84 @@ object RemoteFs {
     }
 
     /**
+     * The same download with the contents over the USB cable (PROTOCOL.md section 10): the computer puts the file in the
+     * transfer folder, and it is moved from there. Always from the beginning, since the cable is fast.
+     */
+    private fun downloadUsb(s: Session, remotePath: String, local: File, t: Transfer) {
+        val stage = Usb.stage ?: throw IOException("ההעברה בכבל לא זמינה")
+        t.setDone(0)
+        t.linkKind = "כבל"
+        val ready = Promise<String>()
+        val id = s.newId()
+        s.expectStream(id, UsbSink({ ready.complete(it) }, { ready.completeExceptionally(IOException(it)) }))
+        s.expectUsb(id) { stage.touch(); t.done.set(it) }
+        t.cancel.onCancel { s.cancel(id) }
+        var name: String? = null
+        try {
+            val res = s.request(JSONObject().put("op", "read").put("path", remotePath).put("offset", 0).put("usb", true), id = id, cancel = t.cancel)
+            t.total = res.long("size")
+            name = try { ready.get() } catch (e: ExecutionException) { throw e.cause ?: e }
+            stage.take(name, t.total, local, t.cancel) { }
+            val m = res.long("m")
+            if (m > 0) local.setLastModified(m)
+            // What an earlier try brought over the air isn't needed any more.
+            if (t.attempts > 0) File(local.path + ".btpart").delete()
+            t.done.set(t.total)
+            t.resultPath = local.path
+        } finally {
+            s.forgetUsb(id)
+            if (name == null) s.cancel(id) else stage.remove(name)
+        }
+    }
+
+    /** The same upload with the contents over the USB cable: a copy is put in the transfer folder, and the computer takes it. */
+    private fun uploadUsb(s: Session, open: () -> InputStream, size: Long, mtime: Long, remotePath: String, t: Transfer, inbox: Boolean): String {
+        val stage = Usb.stage ?: throw IOException("ההעברה בכבל לא זמינה")
+        t.setDone(0)
+        t.linkKind = "כבל · מכין את הקובץ"
+        val id = s.newId()
+        val done = s.expectDone(id)
+        val work = s.expectUsb(id) { stage.touch(); t.done.set(it) }
+        t.cancel.onCancel { s.cancel(id) }
+        var name: String? = null
+        var ok = false
+        try {
+            s.request(JSONObject().put("op", "write").put("path", remotePath).put("size", size).put("mtime", mtime)
+                .put("overwrite", false).put("inbox", inbox).put("resume", t.attempts > 0).put("usb", true), id = id, cancel = t.cancel)
+            name = open().use { stage.put(it, size, t.cancel) { n -> s.sendUsb(id, n) } }
+            t.linkKind = "כבל"
+            s.sendEnd(id, JSONObject().put("ok", true).put("usb", name))
+            val r = s.awaitUsbDone(done, work)
+            Session.throwIfError(r)
+            ok = true
+            t.done.set(size)
+            return (r.str("path") ?: remotePath).also { t.resultPath = it }
+        } finally {
+            if (!ok) s.cancel(id)
+            s.forgetDone(id)
+            s.forgetUsb(id)
+            name?.let { stage.remove(it) }
+        }
+    }
+
+    /** The cable didn't work: the file goes the usual way, unless the user cancelled or the whole connection is gone. */
+    private fun usbFailed(s: Session, t: Transfer, size: Long, e: Exception) {
+        if (t.cancel.isCancelled || s.closed) throw e
+        t.setDone(0)
+        t.linkKind = ""
+        Usb.failed(s, size, e)
+    }
+
+    /**
      * Returns the path the file got on the other side (renamed if the name was taken).
      * A retry of an interrupted upload asks the other side to keep its partial file and sends only the rest.
      */
     fun upload(s: Session, open: () -> InputStream, size: Long, mtime: Long, remotePath: String, t: Transfer, inbox: Boolean = false): String {
         t.total = size
+        if (Usb.usable(s, size)) {
+            try { return uploadUsb(s, open, size, mtime, remotePath, t, inbox) }
+            catch (e: Exception) { usbFailed(s, t, size, e) }
+        }
         val resume = t.attempts > 0 && s.has("resume")
         t.attempts++
         t.setDone(0)

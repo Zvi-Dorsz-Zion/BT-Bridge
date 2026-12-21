@@ -90,6 +90,11 @@ class AndroidStore(val ctx: Context) : Store {
         get() = prefs.getString("directMode", "auto") ?: "auto"
         set(v) { prefs.edit().putString("directMode", v).apply(); version.value++ }
 
+    /** "Wi-Fi only": Bluetooth is not used at all, neither for listening nor for connecting (PROTOCOL.md section 9). */
+    var wifiOnly: Boolean
+        get() = prefs.getBoolean("wifiOnly", false)
+        set(v) { prefs.edit().putBoolean("wifiOnly", v).apply(); version.value++ }
+
     /** Sort chosen for a folder of a device ("name|asc", "date|desc"...), or null for the usual order. */
     fun sortFor(fp: String, path: String): Pair<String, Boolean>? =
         prefs.getString("sort:$fp|$path", null)?.split('|')?.takeIf { it.size == 2 }?.let { it[0] to (it[1] == "desc") }
@@ -190,7 +195,7 @@ class AndroidStore(val ctx: Context) : Store {
         val arr = JSONArray(prefs.getString("trusted", "[]"))
         return (0 until arr.length()).map {
             val o = arr.getJSONObject(it)
-            TrustedDevice(o.getString("fp"), o.getString("pub"), o.getString("name"), o.optString("address"), o.optString("os"))
+            TrustedDevice(o.getString("fp"), o.getString("pub"), o.getString("name"), o.optString("address"), o.optString("os"), o.optString("wifi"))
         }
     }
 
@@ -198,7 +203,7 @@ class AndroidStore(val ctx: Context) : Store {
     private fun saveTrusted(list: List<TrustedDevice>) {
         val arr = JSONArray()
         list.forEach {
-            arr.put(JSONObject().put("fp", it.fp).put("pub", it.pub).put("name", it.name).put("address", it.address).put("os", it.os))
+            arr.put(JSONObject().put("fp", it.fp).put("pub", it.pub).put("name", it.name).put("address", it.address).put("os", it.os).put("wifi", it.wifi))
         }
         prefs.edit().putString("trusted", arr.toString()).apply()
         version.value++
@@ -210,8 +215,19 @@ class AndroidStore(val ctx: Context) : Store {
 
     @Synchronized
     override fun trust(fp: String, pub: ByteArray, name: String, address: String, os: String) {
-        val list = trusted().filterNot { it.fp == fp || (address.isNotEmpty() && it.address == address) }
-        saveTrusted(list + TrustedDevice(fp, Crypto.b64(pub), name, address, os))
+        // Over Wi-Fi the Bluetooth address isn't known: keep the one we have.
+        val old = findByFp(fp)
+        val at = address.ifEmpty { old?.address ?: "" }
+        val list = trusted().filterNot { it.fp == fp || (at.isNotEmpty() && it.address == at) }
+        saveTrusted(list + TrustedDevice(fp, Crypto.b64(pub), name, at, os, old?.wifi ?: ""))
+    }
+
+    /** Remembers where a known device was reached over Wi-Fi. */
+    @Synchronized
+    fun setWifi(fp: String, at: String) {
+        val list = trusted()
+        if (list.none { it.fp == fp && it.wifi != at }) return
+        saveTrusted(list.map { if (it.fp == fp) it.copy(wifi = at) else it })
     }
 
     @Synchronized

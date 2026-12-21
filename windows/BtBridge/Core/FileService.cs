@@ -133,6 +133,7 @@ public sealed class FileService(Func<string> deviceName, Func<string> inboxDir, 
             case "delete":
             {
                 var paths = req["paths"]!.AsArray().Select(n => n!.GetValue<string>()).Where(Exists).ToList();
+                if (req["moved"]?.GetValue<bool>() == true) return DeleteMoved(paths);
                 // USB sticks and network drives have no recycle bin: there Windows deletes for good.
                 bool recycled = paths.All(HasRecycleBin);
                 if (paths.Count > 0) Recycle(paths);
@@ -144,6 +145,14 @@ public sealed class FileService(Func<string> deviceName, Func<string> inboxDir, 
                 return await ReadAsync(s, id, req);
             case "write":
                 return Write(s, id, req);
+            case "usb":
+            {
+                // The phone is on a cable and asks whether it is plugged into this computer (PROTOCOL.md section 10).
+                await s.UsbGate.WaitAsync();
+                try { s.Usb ??= await UsbPhone.FindAsync(Str(req, "dir"), Str(req, "mark")); }
+                finally { s.UsbGate.Release(); }
+                return new JsonObject { ["ok"] = true, ["found"] = s.Usb != null };
+            }
             case "search":
                 return await Task.Run(() => Search(Str(req, "path"), Str(req, "q"), req["max"]?.GetValue<int>() ?? 500));
             default:
@@ -152,6 +161,36 @@ public sealed class FileService(Func<string> deviceName, Func<string> inboxDir, 
     }
 
     private static JsonObject Ok() => new() { ["ok"] = true };
+
+    /// <summary>
+    /// PROTOCOL.md section 4, "delete" with "moved": the other side copied these and wants them gone from here. Careful on
+    /// purpose, since nobody is asked again: only on a drive with a recycle bin, and a folder goes only when no file is
+    /// left in it (hidden files aren't listed, so the other side doesn't know that it didn't get them).
+    /// </summary>
+    private static JsonObject DeleteMoved(List<string> paths)
+    {
+        if (!paths.All(HasRecycleBin)) throw new RemoteException("norecycle", "בכונן הזה אין סל מיחזור");
+        var files = paths.Where(File.Exists).ToList();
+        if (files.Count > 0) Recycle(files);
+        var stuck = files.Where(File.Exists).ToList();
+        if (stuck.Count > 0) throw new RemoteException("io", "הקובץ פתוח או מוגן: " + string.Join(", ", stuck.Take(3).Select(Path.GetFileName)));
+        var dirs = paths.Where(Directory.Exists).ToList();
+        var empty = dirs.Where(NoFilesIn).ToList();
+        if (empty.Count > 0) Recycle(empty);
+        return new JsonObject { ["ok"] = true, ["recycled"] = true, ["left"] = dirs.Any(Directory.Exists) };
+    }
+
+    private static bool NoFilesIn(string dir)
+    {
+        try
+        {
+            // Everything counts, also hidden files and links; a folder that can't be read is not empty.
+            foreach (var e in new DirectoryInfo(dir).EnumerateFileSystemInfos("*", new EnumerationOptions { AttributesToSkip = 0, IgnoreInaccessible = false }))
+                if (e is not DirectoryInfo || (e.Attributes & FileAttributes.ReparsePoint) != 0 || !NoFilesIn(e.FullName)) return false;
+            return true;
+        }
+        catch (Exception ex) { Log.Write("moved folder: " + ex.Message); return false; }
+    }
 
     private static bool HasRecycleBin(string path)
     {
@@ -340,12 +379,80 @@ public sealed class FileService(Func<string> deviceName, Func<string> inboxDir, 
         var fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete, 1 << 16, true);
         await using (fs)
         {
+            if (req["usb"]?.GetValue<bool>() == true) { await ReadUsbAsync(s, id, fs, path); return null; }
             var offset = req["offset"]?.GetValue<long>() ?? 0;
             if (offset > 0) fs.Seek(offset, SeekOrigin.Begin);
             s.Reply(id, new JsonObject { ["ok"] = true, ["size"] = fs.Length, ["m"] = Ms(File.GetLastWriteTimeUtc(path)) });
             await s.StreamOutAsync(id, fs, null, CancellationToken.None);
         }
         return null;
+    }
+
+    private static UsbPhone Cable(Session s) => s.Usb ?? throw new RemoteException("usb", "הטלפון לא מחובר למחשב בכבל");
+
+    /// <summary>"read" with "usb" (PROTOCOL.md section 10): the file is written into the phone's transfer folder.</summary>
+    private static async Task ReadUsbAsync(Session s, uint id, FileStream fs, string path)
+    {
+        var phone = Cable(s);
+        long size = fs.Length;
+        using var stop = new CancellationTokenSource();
+        s.ExpectCancel(id, () => { try { stop.Cancel(); } catch (ObjectDisposedException) { } });
+        try
+        {
+            s.Reply(id, new JsonObject { ["ok"] = true, ["size"] = size, ["m"] = Ms(File.GetLastWriteTimeUtc(path)), ["usb"] = true });
+            JsonObject end;
+            try
+            {
+                var name = UsbPhone.NewName();
+                await phone.PushAsync(fs, size, name, s.UsbReporter(id), stop.Token);
+                end = new JsonObject { ["ok"] = true, ["usb"] = name };
+            }
+            catch (OperationCanceledException) { end = new JsonObject { ["err"] = "cancelled" }; }
+            catch (Exception ex)
+            {
+                Log.Write("usb, to the phone: " + ex.Message);
+                s.DropUsb();
+                end = new JsonObject { ["err"] = Heb.Of(ex) };
+            }
+            try { s.SendEnd(id, end); } catch { }
+        }
+        finally { s.ForgetCancel(id); }
+    }
+
+    /// <summary>"write" with "usb": the phone puts the file in its transfer folder, and says when it can be taken from there.</summary>
+    private JsonObject WriteUsb(Session s, uint id, string path, bool overwrite, bool inbox, long size, long mtime, bool resume)
+    {
+        var phone = Cable(s);
+        var stop = new CancellationTokenSource();
+        s.ExpectCancel(id, stop.Cancel);
+        async Task Take(string name)
+        {
+            var part = path + ".btusb";
+            try
+            {
+                await phone.PullAsync(name, size, part, s.UsbReporter(id), stop.Token);
+                File.Move(part, path, overwrite);
+                if (mtime > 0) File.SetLastWriteTimeUtc(path, DateTimeOffset.FromUnixTimeMilliseconds(mtime).UtcDateTime);
+                // What an earlier try of the same file brought over the air isn't needed any more.
+                if (resume) { TryDelete(path + ".btpart"); TryDelete(path + ".btpart.info"); }
+                s.SendDone(id, new JsonObject { ["ok"] = true, ["path"] = path });
+                if (inbox) onReceived?.Invoke(s, path);
+            }
+            catch (Exception ex)
+            {
+                TryDelete(part);
+                bool cancelled = stop.IsCancellationRequested;
+                if (!cancelled) { Log.Write("usb, from the phone: " + ex.Message); s.DropUsb(); }
+                try { s.SendDone(id, new JsonObject { ["err"] = cancelled ? "cancelled" : "usb", ["msg"] = cancelled ? "בוטל" : Heb.Of(ex) }); } catch { }
+            }
+            finally { s.ForgetCancel(id); }
+        }
+        s.ExpectStream(id, new UsbSink(name => _ = Task.Run(() => Take(name)), why =>
+        {
+            s.ForgetCancel(id);
+            try { s.SendDone(id, new JsonObject { ["err"] = "cancelled", ["msg"] = why }); } catch { }
+        }));
+        return new JsonObject { ["ok"] = true, ["path"] = path, ["have"] = 0, ["usb"] = true };
     }
 
     private JsonObject Write(Session s, uint id, JsonObject req)
@@ -364,6 +471,9 @@ public sealed class FileService(Func<string> deviceName, Func<string> inboxDir, 
         if (Exists(path) && !overwrite) path = UniquePath(path);
         if (Directory.Exists(path)) throw new RemoteException("exists", "קיימת תיקייה בשם הזה: " + path);
         Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+        if (req["usb"]?.GetValue<bool>() == true)
+            return WriteUsb(s, id, path, overwrite, inbox, req["size"]!.GetValue<long>(), req["mtime"]?.GetValue<long>() ?? 0,
+                req["resume"]?.GetValue<bool>() == true);
         var part = path + ".btpart";
         // Resume (PROTOCOL.md section 4): the target name is chosen the same way again, so an interrupted
         // upload finds its own partial file and only the rest is sent.

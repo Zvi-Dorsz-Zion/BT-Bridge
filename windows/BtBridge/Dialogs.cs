@@ -176,6 +176,11 @@ public sealed class SettingsWindow : DialogBase
     private readonly CheckBox _tray = new() { Content = "כשסוגרים את החלון, להמשיך לפעול ליד השעון", Margin = new Thickness(0, 10, 0, 0) };
     private readonly CheckBox _startup = new() { Content = "להפעיל יחד עם המחשב (מוסתר ליד השעון)", Margin = new Thickness(0, 6, 0, 0) };
     private readonly CheckBox _reconnect = new() { Content = "להתחבר לבד למכשירים מוכרים כשהם בטווח", Margin = new Thickness(0, 6, 0, 0) };
+    private readonly CheckBox _wifiOnly = new()
+    {
+        Content = "וויפי בלבד: לא להשתמש בבלוטוס (שני המכשירים צריכים להיות באותה רשת, והטלפון מתחבר בפעם הראשונה דרך \"חיבור בוויפי\")",
+        Margin = new Thickness(0, 6, 0, 0),
+    };
     private readonly CheckBox _control = new() { Content = "לאפשר למכשירים מוכרים לצפות במסך המחשב ולשלוט בו", Margin = new Thickness(0, 6, 0, 0) };
     private readonly CheckBox _direct = new()
     {
@@ -228,6 +233,9 @@ public sealed class SettingsWindow : DialogBase
         Body.Children.Add(_startup);
         _reconnect.IsChecked = st.AutoReconnect;
         Body.Children.Add(_reconnect);
+        _wifiOnly.IsChecked = st.WifiOnly;
+        _wifiOnly.Content = new TextBlock { Text = (string)_wifiOnly.Content, TextWrapping = TextWrapping.Wrap };
+        Body.Children.Add(_wifiOnly);
         _control.IsChecked = st.AllowControl;
         Body.Children.Add(_control);
         _direct.IsChecked = st.DirectMode != "off";
@@ -287,6 +295,7 @@ public sealed class SettingsWindow : DialogBase
         st.CloseToTray = _tray.IsChecked == true;
         st.ViewCleanupHours = CleanupChoices[Math.Max(0, _cleanup.SelectedIndex)].Hours;
         st.AutoReconnect = _reconnect.IsChecked == true;
+        st.WifiOnly = _wifiOnly.IsChecked == true;
         st.AllowControl = _control.IsChecked == true;
         st.DirectMode = _direct.IsChecked == true ? "auto" : "off";
         st.ShareClipboard = _clip.IsChecked == true;
@@ -294,6 +303,7 @@ public sealed class SettingsWindow : DialogBase
         bool sendToChanged = st.SendToMenu != (_sendTo.IsChecked == true);
         st.SendToMenu = _sendTo.IsChecked == true;
         st.Save();
+        App.Core.ApplyWifiOnly();
         if (sendToChanged) ShellSend.Sync(st.SendToMenu);
         if (!st.AllowControl) ScreenSource.StopAll();
         try { Startup.Enabled = _startup.IsChecked == true; }

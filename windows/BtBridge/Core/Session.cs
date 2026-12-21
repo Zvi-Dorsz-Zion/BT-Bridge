@@ -39,6 +39,9 @@ public sealed class Session
     public string[] PeerIps { get; set; } = Array.Empty<string>();
     public int PeerPort { get; set; }
 
+    /// <summary>The other side's address, when this connection was opened over Wi-Fi without Bluetooth (PROTOCOL.md section 9); otherwise null.</summary>
+    public string? WifiAddress { get; init; }
+
     /// <summary>The phone's battery (PROTOCOL.md section 5, "battery"), or -1 before it reported.</summary>
     public int Battery { get; set; } = -1;
     public bool Charging { get; set; }
@@ -66,6 +69,30 @@ public sealed class Session
     /// <summary>Last time a file or screen stream moved data (for closing an idle direct network).</summary>
     public long LastDataActivity => Interlocked.Read(ref _lastData);
     private long _lastData = Environment.TickCount64;
+    /// <summary>The cable to this phone (PROTOCOL.md section 10), once found; null when there is none.</summary>
+    public UsbPhone? Usb { get; set; }
+    /// <summary>One search for the cable at a time, and none before this moment (Environment.TickCount64).</summary>
+    public SemaphoreSlim UsbGate { get; } = new(1, 1);
+    public long UsbRetryAt { get; set; }
+    public bool UsbHinted { get; set; }
+
+    /// <summary>The cable didn't work: the next minute goes without it.</summary>
+    public void DropUsb()
+    {
+        var u = Usb;
+        Usb = null;
+        UsbRetryAt = Environment.TickCount64 + 60_000;
+        if (u != null) _ = Task.Run(u.Dispose);
+    }
+
+    /// <summary>A file that the other side is moving to or from the cable now: it reports how much is done.</summary>
+    public sealed class UsbWork(Action<long>? progress)
+    {
+        public long At = Environment.TickCount64;
+        public void Report(long done) { Interlocked.Exchange(ref At, Environment.TickCount64); progress?.Invoke(done); }
+    }
+    private readonly ConcurrentDictionary<uint, UsbWork> _usbWork = new();
+
     public bool HasActiveStreams => !_sinks.IsEmpty || !_outgoing.IsEmpty || !_cancelHandlers.IsEmpty;
 
     private sealed class SinkEntry(IStreamSink sink, bool sticky)
@@ -93,7 +120,10 @@ public sealed class Session
     }
 
     public bool HasWifi { get { lock (_gate) return _wifi is { Alive: true }; } }
-    public string LinkText => HasWifi ? "וויפי + בלוטוס" : "בלוטוס";
+    public string LinkText
+    {
+        get { lock (_gate) return _wifi is not { Alive: true } ? "בלוטוס" : _bt == null ? "וויפי" : "וויפי + בלוטוס"; }
+    }
 
     private Link Control
     {
@@ -104,6 +134,29 @@ public sealed class Session
     {
         get { lock (_gate) return _wifi is { Alive: true } w ? w : _bt ?? throw new IOException("החיבור נסגר"); }
     }
+
+    /// <summary>From this size a control record is "big" (PROTOCOL.md section 6).</summary>
+    public const int BulkRecord = 4096;
+
+    /// <summary>
+    /// Big control records (a long folder listing, search results, a long copied text) take the Wi-Fi link when there is
+    /// one: they are heavy for Bluetooth. Small ones, among them every request that changes something, stay on Bluetooth,
+    /// so a Wi-Fi link that just died can't lose them (PROTOCOL.md section 6, "bulk").
+    /// </summary>
+    private Link LinkFor(byte[] record)
+    {
+        if (record.Length >= BulkRecord && Has("bulk"))
+            lock (_gate) if (_wifi is { Alive: true } w) return w;
+        return Control;
+    }
+
+    /// <summary>Seconds to wait before asking again, or 0 for a request that must not be sent twice. A search takes up to 20 by itself.</summary>
+    private static int AgainAfter(string? op) => op switch
+    {
+        "list" or "info" or "windows" or "apps" or "log" => 12,
+        "search" => 32,
+        _ => 0,
+    };
 
     public void Attach(Link link)
     {
@@ -158,6 +211,7 @@ public sealed class Session
         foreach (var c in _outgoing.Values) c.Cancel();
         foreach (var e in _sinks.Values) e.Sink.OnFail("החיבור נסגר");
         _sinks.Clear();
+        DropUsb();
         Log.Write($"session {PeerName} closed");
         OnClosed?.Invoke(this);
     }
@@ -186,7 +240,23 @@ public sealed class Session
         try
         {
             Control.Send(Rec.Json(Rec.Req, rid, req));
-            var res = await tcs.Task.WaitAsync(TimeSpan.FromSeconds(timeoutSec), ct);
+            // A big answer comes over Wi-Fi, and is lost when that link is already dead without anyone having noticed.
+            // A question that changes nothing is then asked once more, for an answer over Bluetooth.
+            int first = Has("bulk") && HasWifi ? AgainAfter(req["op"]?.GetValue<string>()) : 0;
+            JsonObject? res = null;
+            if (first > 0 && first < timeoutSec)
+            {
+                try { res = await tcs.Task.WaitAsync(TimeSpan.FromSeconds(first), ct); }
+                catch (TimeoutException)
+                {
+                    Log.Write($"session {PeerName}: no answer to {req["op"]}, asking again");
+                    var again = req.DeepClone().AsObject();
+                    again["again"] = true;
+                    Control.Send(Rec.Json(Rec.Req, rid, again));
+                    timeoutSec -= first;
+                }
+            }
+            res ??= await tcs.Task.WaitAsync(TimeSpan.FromSeconds(timeoutSec), ct);
             ThrowIfError(res);
             return res;
         }
@@ -200,7 +270,20 @@ public sealed class Session
             throw new RemoteException(e.GetValue<string>(), o["msg"]?.GetValue<string>() ?? e.GetValue<string>());
     }
 
-    public void Reply(uint id, JsonObject o) => Control.Send(Rec.Json(Rec.Res, id, o));
+    /// <param name="again">The first answer got lost on Wi-Fi, so this one goes over Bluetooth whatever its size.</param>
+    public void Reply(uint id, JsonObject o, bool again = false)
+    {
+        var r = Rec.Json(Rec.Res, id, o);
+        (again ? Control : LinkFor(r)).Send(r);
+    }
+
+    /// <summary>An event that may be long (copied text).</summary>
+    public void SendBulkEvent(JsonObject o)
+    {
+        var r = Rec.Json(Rec.Evt, 0, o);
+        LinkFor(r).Send(r);
+    }
+
     public void SendEvent(JsonObject o) => Control.Send(Rec.Json(Rec.Evt, 0, o));
     public void SendDone(uint id, JsonObject o) => Control.Send(Rec.Json(Rec.Done, id, o));
 
@@ -228,6 +311,36 @@ public sealed class Session
     }
 
     public void ForgetDone(uint id) => _done.TryRemove(id, out _);
+
+    public UsbWork ExpectUsb(uint id, Action<long>? progress = null) => _usbWork[id] = new UsbWork(progress);
+    public void ForgetUsb(uint id) => _usbWork.TryRemove(id, out _);
+
+    /// <summary>Tells the other side how much of a cable transfer is done, about twice a second (PROTOCOL.md section 10).</summary>
+    public Action<int> UsbReporter(uint id)
+    {
+        long sum = 0, told = Environment.TickCount64;
+        return n =>
+        {
+            sum += n;
+            TouchData();
+            if (Environment.TickCount64 - told < 500) return;
+            told = Environment.TickCount64;
+            SendEvent(new JsonObject { ["ev"] = "usb", ["id"] = id, ["done"] = sum });
+        };
+    }
+
+    /// <summary>The end of a stream whose contents went over the cable (or why they didn't).</summary>
+    public void SendEnd(uint id, JsonObject o) => Control.Send(Rec.Json(Rec.End, id, o));
+
+    /// <summary>Waits for the other side to finish with a file from the cable, as long as it keeps reporting.</summary>
+    public static async Task<JsonObject> WaitUsbDone(Task<JsonObject> done, UsbWork work, CancellationToken ct)
+    {
+        while (true)
+        {
+            try { return await done.WaitAsync(TimeSpan.FromSeconds(30), ct); }
+            catch (TimeoutException) when (Environment.TickCount64 - Interlocked.Read(ref work.At) < 120_000) { }
+        }
+    }
 
     /// <summary>Sends src as DATA records on the data link, then END on the same link.</summary>
     public async Task StreamOutAsync(uint id, Stream src, Action<int>? progress, CancellationToken ct)
@@ -308,10 +421,23 @@ public sealed class Session
                 if (_cancelHandlers.TryRemove(id, out var ch)) ch();
                 break;
             case Rec.Evt:
-                try { _handler.OnEvent(this, Rec.ParseJson(body)); }
+                try
+                {
+                    var ev = Rec.ParseJson(body);
+                    if (ev["ev"]?.GetValue<string>() == "usb") UsbProgress(ev["id"]!.GetValue<uint>(), ev["done"]?.GetValue<long>() ?? 0);
+                    else _handler.OnEvent(this, ev);
+                }
                 catch (Exception ex) { Log.Write("event: " + ex.Message); }
                 break;
         }
+    }
+
+    /// <summary>Nothing moves on the stream itself while its file is on the cable, so this is what keeps it alive.</summary>
+    private void UsbProgress(uint id, long done)
+    {
+        TouchData();
+        if (_sinks.TryGetValue(id, out var e)) Interlocked.Exchange(ref e.LastActivity, Environment.TickCount64);
+        if (_usbWork.TryGetValue(id, out var w)) w.Report(done);
     }
 
     private async Task HandleRequest(uint id, JsonObject req)
@@ -326,7 +452,7 @@ public sealed class Session
         catch (Exception ex) { res = new JsonObject { ["err"] = "io", ["msg"] = Heb.Of(ex) }; }
         if (res != null)
         {
-            try { Reply(id, res); } catch { }
+            try { Reply(id, res, again: req["again"]?.GetValue<bool>() == true); } catch { }
         }
     }
 }

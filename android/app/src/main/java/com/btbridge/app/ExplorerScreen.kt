@@ -139,6 +139,9 @@ fun ExplorerScreen(s: Session, onBack: () -> Unit, onTransfers: () -> Unit, onRe
     var renaming by remember { mutableStateOf<RemoteItem?>(null) }
     var confirmDelete by remember { mutableStateOf(false) }
     var copyTarget by remember { mutableStateOf<List<RemoteItem>?>(null) }
+    /** "Delete from the computer when done", for the marked items only: it is off again for the next ones. */
+    var move by remember { mutableStateOf(false) }
+    LaunchedEffect(selected.isEmpty()) { if (selected.isEmpty()) move = false }
     /** "Mark several" mode: taps tick items instead of opening them, even before the first one is ticked. */
     var selecting by remember { mutableStateOf(false) }
     val inSelect = selecting || selected.isNotEmpty()
@@ -148,7 +151,6 @@ fun ExplorerScreen(s: Session, onBack: () -> Unit, onTransfers: () -> Unit, onRe
     var results by remember(s) { mutableStateOf<SearchResult?>(null) }
     var resultsFor by remember { mutableStateOf("") }
     var savedDialog by remember { mutableStateOf(false) }
-    val transfers by b.transfers.collectAsState()
     val sessions by b.sessions.collectAsState()
     val live = sessions.firstOrNull { it === s }
 
@@ -244,7 +246,7 @@ fun ExplorerScreen(s: Session, onBack: () -> Unit, onTransfers: () -> Unit, onRe
         if (uris.isEmpty()) return@rememberLauncherForActivityResult
         scope.launch(Dispatchers.IO) {
             val files = uris.mapNotNull { runCatching { LocalFiles.fromUri(ctx, it) }.getOrNull() }
-            if (files.sumOf { it.size } > BIG) b.ensureFastLink(s)
+            if (files.sumOf { it.size } > BIG) b.ensureFastFiles(s)
             files.forEach { f ->
                 b.queue(Transfer(f.name, upload = true, s.peerFp) { ss, t -> RemoteFs.upload(ss, f.open, f.size, f.mtime, f.name, t, inbox = true) })
             }
@@ -270,12 +272,19 @@ fun ExplorerScreen(s: Session, onBack: () -> Unit, onTransfers: () -> Unit, onRe
     val canEdit = inFolder || inResults
     var sortMenu by remember { mutableStateOf(false) }
 
+    val canMove = canEdit && s.has("moved")
+
+    fun startDownload(list: List<RemoteItem>, dest: File, what: String) {
+        val moved = if (move && canMove) refreshAfter(path) else null
+        Toast.makeText(ctx, what + (if (moved != null) ". בסיום יימחק מהמחשב." else ""), Toast.LENGTH_SHORT).show()
+        download(scope, s, list, dest, moved) { message = it }
+    }
+
     fun downloadChosen(dest: File, label: String) {
         val list = chosen
+        startDownload(list, dest, "יורד אל: $label")
         selected.clear()
         selecting = false
-        Toast.makeText(ctx, "יורד אל: $label", Toast.LENGTH_SHORT).show()
-        download(scope, s, list, dest) { message = it }
     }
 
     Scaffold(
@@ -351,7 +360,15 @@ fun ExplorerScreen(s: Session, onBack: () -> Unit, onTransfers: () -> Unit, onRe
         },
         bottomBar = {
             // With a selection, the actions are spelled out at the bottom, where the thumb is.
-            if (selected.isNotEmpty()) BottomAppBar {
+            if (selected.isNotEmpty()) Column {
+              if (canMove) Row(
+                  Modifier.fillMaxWidth().clickable { move = !move }.padding(horizontal = 8.dp),
+                  verticalAlignment = Alignment.CenterVertically,
+              ) {
+                  Checkbox(move, { move = it })
+                  Text("בהורדה או בהעתקה: מחק מהמחשב בסיום", style = MaterialTheme.typography.bodySmall)
+              }
+              BottomAppBar {
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
                     BarAction(Icons.Filled.Download, "הורד") { downloadChosen(b.store.downloadDir, b.store.downloadLabel) }
                     BarAction(Icons.Filled.ContentCopy, "העתק לטלפון") { copyTarget = chosen }
@@ -372,6 +389,7 @@ fun ExplorerScreen(s: Session, onBack: () -> Unit, onTransfers: () -> Unit, onRe
                     }
                     if (canEdit) BarAction(Icons.Filled.Delete, "מחק") { confirmDelete = true }
                 }
+              }
             }
         },
     ) { pad ->
@@ -419,8 +437,7 @@ fun ExplorerScreen(s: Session, onBack: () -> Unit, onTransfers: () -> Unit, onRe
                 }
             }
             if (loading) LinearProgressIndicator(Modifier.fillMaxWidth())
-            val active = transfers.firstOrNull { it.active && it.status == "מעביר…" }
-            if (active != null) Box(Modifier.clickable(onClick = onTransfers)) { TransferRow(active) }
+            ActiveTransferRow(onTransfers)
             if (!inSelect && !inResults && inFolder && items.any { !it.isDir })
                 Text("הקשה פותחת. לחיצה ארוכה (או \"בחר כמה פריטים\" בתפריט) מסמנת, ואז אפשר להוריד, להעתיק לתיקייה בטלפון, לשתף או לשמור.",
                     Modifier.padding(16.dp, 0.dp, 16.dp, 4.dp), style = MaterialTheme.typography.bodySmall,
@@ -525,10 +542,9 @@ fun ExplorerScreen(s: Session, onBack: () -> Unit, onTransfers: () -> Unit, onRe
     copyTarget?.let { list ->
         LocalFolderPicker(onDismiss = { copyTarget = null }) { dir ->
             copyTarget = null
+            startDownload(list, dir, "מעתיק אל: ${friendlyPath(dir.path)}")
             selected.removeAll(list.map { it.path })
             selecting = false
-            Toast.makeText(ctx, "מעתיק אל: ${friendlyPath(dir.path)}", Toast.LENGTH_SHORT).show()
-            download(scope, s, list, dir) { message = it }
         }
     }
     if (savedDialog) AlertDialog(
@@ -695,7 +711,7 @@ private fun mkdirQuiet(s: Session, path: String) {
 
 private fun uploadAll(s: Session, remoteDir: String, files: List<PickedFile>, after: (Boolean) -> Unit) {
     val b = App.bridge
-    if (files.sumOf { it.size } > BIG) b.ensureFastLink(s)
+    if (files.sumOf { it.size } > BIG) b.ensureFastFiles(s)
     files.forEachIndexed { idx, f ->
         val dir = if (f.relDir.isEmpty()) remoteDir else f.relDir.split('/').fold(remoteDir) { acc, p -> RemoteFs.join(s, acc, p) }
         val remote = RemoteFs.join(s, dir, f.name)
@@ -730,7 +746,7 @@ private fun fetch(peerFp: String, i: RemoteItem, local: File): Transfer =
             if (i.mtime > 0) local.setLastModified(i.mtime)
             t.resultPath = local.path
         } else {
-            if (i.size > BIG) App.bridge.ensureFastLink(ss)
+            if (i.size > BIG) App.bridge.ensureFastFiles(ss)
             RemoteFs.download(ss, i.path, local, t, i.size, i.mtime)
         }
         // So it shows up right away in "Downloads", the gallery and file managers (viewing copies are skipped).
@@ -749,15 +765,82 @@ private fun openRemote(s: Session, i: RemoteItem) {
     }
 }
 
-/** Downloads files and folders into [dest] (the downloads folder, or a folder the user chose on the phone). */
-private fun download(scope: CoroutineScope, s: Session, items: List<RemoteItem>, dest: File, onError: (String?) -> Unit) {
+/**
+ * Deletes on the computer what [t] (and the transfers before it) brought here, once the file is safely on the phone.
+ * What happened is added to the transfer's line, so a file that stayed on the computer is never a surprise.
+ */
+private fun deleteSource(t: Transfer, paths: List<String>) {
+    val b = App.bridge
+    val note = try {
+        val s = b.sessionFor(t.peerFp) ?: throw java.io.IOException("החיבור נותק")
+        val all = paths.chunked(500).map { RemoteFs.deleteMoved(s, it) }.all { it }
+        if (all) "נמחק מהמחשב" else "נמחק מהמחשב, חוץ מקבצים שלא הועתקו (למשל קבצים מוסתרים)"
+    } catch (e: Exception) {
+        "לא נמחק מהמחשב: ${com.btbridge.app.core.Heb.of(e)}"
+    }
+    t.status = "הושלם ✓ · $note"
+    b.tick.value++
+}
+
+/** The whole file is on the phone. */
+private fun arrivedWhole(t: Transfer): Boolean {
+    val f = t.resultPath?.let(::File) ?: return false
+    if (f.isFile && f.length() == t.total) return true
+    t.status = "הושלם ✓ · לא נמחק מהמחשב: הגודל בטלפון שונה"
+    App.bridge.tick.value++
+    return false
+}
+
+/**
+ * A folder that goes from the computer once every file in it is here. One that failed keeps the whole folder there;
+ * when it is continued later and succeeds, the folder goes then.
+ */
+private class FolderMove(private val root: RemoteItem, private val moved: (Boolean) -> Unit) {
+    private val files = ArrayList<String>()
+    private val waiting = HashSet<String>()
+    private var listed = false
+    private var last: Transfer? = null
+
+    @Synchronized fun expect(i: RemoteItem) { files += i.path; waiting += i.path }
+
+    fun arrived(t: Transfer, i: RemoteItem) {
+        if (!arrivedWhole(t)) return
+        val go = synchronized(this) { last = t; waiting.remove(i.path) && listed && waiting.isEmpty() }
+        if (go) finish(t)
+    }
+
+    /** All the files are known. An empty folder has nothing to wait for. */
+    fun allListed(s: Session) {
+        val (go, t) = synchronized(this) { listed = true; waiting.isEmpty() to last }
+        if (!go) return
+        if (t != null) finish(t) else { RemoteFs.deleteMoved(s, listOf(root.path)); moved(true) }
+    }
+
+    private fun finish(t: Transfer) {
+        deleteSource(t, files + root.path)
+        moved(true)
+    }
+}
+
+/**
+ * Downloads files and folders into [dest] (the downloads folder, or a folder the user chose on the phone).
+ * With [moved], each one is deleted from the computer after it arrived, and [moved] is called then.
+ */
+private fun download(scope: CoroutineScope, s: Session, items: List<RemoteItem>, dest: File, moved: ((Boolean) -> Unit)?, onError: (String?) -> Unit) {
     val b = App.bridge
     scope.launch(Dispatchers.IO) {
         try {
-            if (items.any { it.isDir } || items.sumOf { it.size } > BIG) b.ensureFastLink(s)
+            if (items.any { it.isDir } || items.sumOf { it.size } > BIG) b.ensureFastFiles(s)
             for (i in items) {
-                if (i.isDir) downloadFolder(s, i, LocalFiles.unique(File(dest, i.name)))
-                else b.queue(fetch(s.peerFp, i, LocalFiles.unique(File(dest, i.name))))
+                val local = LocalFiles.unique(File(dest, i.name))
+                if (i.isDir) {
+                    val whole = moved?.let { FolderMove(i, it) }
+                    downloadFolder(s, i, local, whole)
+                    whole?.allListed(s)
+                } else {
+                    val t = fetch(s.peerFp, i, local)
+                    b.queue(t, moved?.let { done -> { ok: Boolean -> if (ok && arrivedWhole(t)) { deleteSource(t, listOf(i.path)); done(true) } } })
+                }
             }
         } catch (e: Exception) {
             withContext(Dispatchers.Main) { onError(com.btbridge.app.core.Heb.of(e)) }
@@ -765,12 +848,16 @@ private fun download(scope: CoroutineScope, s: Session, items: List<RemoteItem>,
     }
 }
 
-private fun downloadFolder(s: Session, dir: RemoteItem, local: File) {
+private fun downloadFolder(s: Session, dir: RemoteItem, local: File, whole: FolderMove? = null) {
     val b = App.bridge
     local.mkdirs()
     for (i in RemoteFs.list(s, dir.path).items) {
-        if (i.isDir) downloadFolder(s, i, File(local, i.name))
-        else b.queue(fetch(s.peerFp, i, File(local, i.name)))
+        if (i.isDir) downloadFolder(s, i, File(local, i.name), whole)
+        else {
+            whole?.expect(i)
+            val t = fetch(s.peerFp, i, File(local, i.name))
+            b.queue(t, whole?.let { w -> { ok: Boolean -> if (ok) w.arrived(t, i) } })
+        }
     }
 }
 

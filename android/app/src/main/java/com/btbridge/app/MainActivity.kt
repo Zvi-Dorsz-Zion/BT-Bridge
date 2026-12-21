@@ -45,6 +45,7 @@ import androidx.compose.material.icons.filled.Computer
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.SwapVert
+import androidx.compose.material.icons.filled.Wifi
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
@@ -147,6 +148,7 @@ private sealed interface Screen {
     data object Transfers : Screen
     data object Settings : Screen
     data object Scan : Screen
+    data object WifiConnect : Screen
     data object NoAppSend : Screen
 }
 
@@ -164,7 +166,7 @@ private fun AppRoot(resumed: Int) {
     when (val s = screen) {
         Screen.Home -> HomeScreen(resumed, onOpen = { screen = Screen.Explorer(it.peerFp) },
             onTransfers = { screen = Screen.Transfers }, onSettings = { screen = Screen.Settings }, onScan = { screen = Screen.Scan },
-            onNoApp = { screen = Screen.NoAppSend })
+            onWifi = { screen = Screen.WifiConnect }, onNoApp = { screen = Screen.NoAppSend })
         is Screen.Explorer -> {
             val session = sessions.firstOrNull { it.peerFp == s.fp }
             if (session == null) LaunchedEffect(Unit) { screen = Screen.Home }
@@ -184,8 +186,10 @@ private fun AppRoot(resumed: Int) {
         Screen.Transfers -> TransfersScreen(onBack = { screen = Screen.Home })
         Screen.Settings -> SettingsScreen(resumed, onBack = { screen = Screen.Home })
         Screen.Scan -> ScanScreen(onBack = { screen = Screen.Home }, onConnected = { screen = Screen.Explorer(it.peerFp) })
+        Screen.WifiConnect -> WifiConnectScreen(onBack = { screen = Screen.Home }, onConnected = { screen = Screen.Explorer(it.peerFp) })
         Screen.NoAppSend -> NoAppSendScreen(onBack = { screen = Screen.Home })
     }
+    IdentityPrompt()
     PasswordPrompt()
 }
 
@@ -247,12 +251,35 @@ fun nearbyGranted(ctx: Context) = nearbyPermissions().all { granted(ctx, it) }
 
 // ---------------------------------------------------------------------- home
 
-private class DeviceRow(val key: String, val fp: String, val name: String, val device: BluetoothDevice?, val session: Session?, val trusted: Boolean)
+/** [key] is its Bluetooth address key, or its fingerprint when it only ever connected over Wi-Fi. */
+class DeviceRow(val key: String, val fp: String, val name: String, val device: BluetoothDevice?, val session: Session?, val trusted: Boolean)
+
+/** The devices to show: connected and known ones, and the other paired ones. */
+@SuppressLint("MissingPermission")
+fun deviceRows(b: Bridge): Pair<List<DeviceRow>, List<DeviceRow>> {
+    val mine = mutableListOf<DeviceRow>()
+    val seen = HashSet<String>()
+    val bonded = if (b.hasBtPermission()) runCatching { b.adapter()?.bondedDevices?.toList() }.getOrNull().orEmpty() else emptyList()
+    for (s in b.sessions.value) {
+        mine += DeviceRow(s.peerAddress.ifEmpty { s.peerFp }, s.peerFp, b.displayName(s), bonded.firstOrNull { Bridge.key(it.address) == s.peerAddress }, s, true)
+        seen += s.peerAddress
+        seen += s.peerFp
+    }
+    for (t in b.store.trusted()) if (t.fp !in seen && seen.add(t.address.ifEmpty { t.fp })) {
+        mine += DeviceRow(t.address.ifEmpty { t.fp }, t.fp, b.store.nameFor(t.fp, t.name), bonded.firstOrNull { Bridge.key(it.address) == t.address }, null, true)
+    }
+    // Paired devices that never connected can only be reached over Bluetooth.
+    val others = if (b.store.wifiOnly) emptyList() else bonded.mapNotNull { d ->
+        val k = Bridge.key(d.address)
+        if (seen.add(k)) DeviceRow(k, "", b.store.nameFor(k, d.name ?: k), d, null, false) else null
+    }
+    return mine to others
+}
 
 @OptIn(ExperimentalMaterial3Api::class)
 @SuppressLint("MissingPermission")
 @Composable
-private fun HomeScreen(resumed: Int, onOpen: (Session) -> Unit, onTransfers: () -> Unit, onSettings: () -> Unit, onScan: () -> Unit, onNoApp: () -> Unit) {
+private fun HomeScreen(resumed: Int, onOpen: (Session) -> Unit, onTransfers: () -> Unit, onSettings: () -> Unit, onScan: () -> Unit, onWifi: () -> Unit, onNoApp: () -> Unit) {
     val b = App.bridge
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -277,30 +304,14 @@ private fun HomeScreen(resumed: Int, onOpen: (Session) -> Unit, onTransfers: () 
         }
     }
 
-    val (mine, others) = remember(sessions, storeVersion, resumed, status) {
-        val mine = mutableListOf<DeviceRow>()
-        val seen = HashSet<String>()
-        val bonded = if (b.hasBtPermission()) runCatching { b.adapter()?.bondedDevices?.toList() }.getOrNull().orEmpty() else emptyList()
-        for (s in sessions) {
-            mine += DeviceRow(s.peerAddress, s.peerFp, b.displayName(s), bonded.firstOrNull { Bridge.key(it.address) == s.peerAddress }, s, true)
-            seen += s.peerAddress
-        }
-        for (t in b.store.trusted()) if (seen.add(t.address)) {
-            mine += DeviceRow(t.address, t.fp, b.store.nameFor(t.fp, t.name), bonded.firstOrNull { Bridge.key(it.address) == t.address }, null, true)
-        }
-        val others = bonded.mapNotNull { d ->
-            val k = Bridge.key(d.address)
-            if (seen.add(k)) DeviceRow(k, "", b.store.nameFor(k, d.name ?: k), d, null, false) else null
-        }
-        mine to others
-    }
+    val (mine, others) = remember(sessions, storeVersion, resumed, status) { deviceRows(b) }
 
     fun connect(r: DeviceRow) {
-        if (r.device == null || r.key in connecting) return
+        if ((r.device == null && r.fp.isEmpty()) || r.key in connecting) return
         connecting += r.key
         scope.launch {
             try {
-                val s = withContext(Dispatchers.IO) { b.connect(r.device) }
+                val s = withContext(Dispatchers.IO) { b.connectTo(r.device, r.fp) }
                 onOpen(s)
             } catch (e: java.util.concurrent.CancellationException) {
             } catch (e: Exception) {
@@ -357,10 +368,11 @@ private fun HomeScreen(resumed: Int, onOpen: (Session) -> Unit, onTransfers: () 
     }) { pad ->
         LazyColumn(Modifier.padding(pad).fillMaxSize()) {
             item { Text(status, Modifier.padding(16.dp, 4.dp), color = MaterialTheme.colorScheme.onSurfaceVariant) }
-            if (!b.hasBtPermission()) item {
+            val wifiOnly = b.store.wifiOnly
+            if (!wifiOnly && !b.hasBtPermission()) item {
                 Notice("צריך לאשר הרשאת בלוטוס.", "אשר") { btPermission.launch(arrayOf(Manifest.permission.BLUETOOTH_CONNECT)) }
             }
-            if (b.hasBtPermission() && b.adapter()?.isEnabled == false) item {
+            if (!wifiOnly && b.hasBtPermission() && b.adapter()?.isEnabled == false) item {
                 Notice("הבלוטוס כבוי.", "הדלק") { ctx.startActivity(Intent(BluetoothAdapter.ACTION_REQUEST_ENABLE)) }
             }
             if (!allFilesGranted()) item {
@@ -386,10 +398,17 @@ private fun HomeScreen(resumed: Int, onOpen: (Session) -> Unit, onTransfers: () 
                 if (show) items(others, key = { "o" + it.key }) { DeviceRowItem(it) }
             }
             item {
-                OutlinedButton(onClick = onScan, Modifier.padding(16.dp)) {
-                    Icon(Icons.AutoMirrored.Filled.BluetoothSearching, null)
-                    Spacer(Modifier.width(6.dp))
-                    Text("חפש וצמד מכשיר חדש")
+                Column(Modifier.padding(16.dp)) {
+                    if (!wifiOnly) OutlinedButton(onClick = onScan) {
+                        Icon(Icons.AutoMirrored.Filled.BluetoothSearching, null)
+                        Spacer(Modifier.width(6.dp))
+                        Text("חפש וצמד מכשיר חדש")
+                    }
+                    OutlinedButton(onClick = onWifi) {
+                        Icon(Icons.Filled.Wifi, null)
+                        Spacer(Modifier.width(6.dp))
+                        Text("התחבר בוויפי")
+                    }
                 }
             }
         }
@@ -401,7 +420,7 @@ private fun HomeScreen(resumed: Int, onOpen: (Session) -> Unit, onTransfers: () 
             title = { Text(r.name) },
             text = {
                 Column {
-                    if (r.session == null && r.device != null) TextButton(onClick = { menuFor = null; connect(r) }) { Text("התחבר") }
+                    if (r.session == null && (r.device != null || r.fp.isNotEmpty())) TextButton(onClick = { menuFor = null; connect(r) }) { Text("התחבר") }
                     if (r.session != null) TextButton(onClick = { r.session.close(); menuFor = null }) { Text("נתק") }
                     TextButton(onClick = { renaming = r; menuFor = null }) { Text("שנה כינוי") }
                     if (r.trusted) TextButton(onClick = {
@@ -454,7 +473,7 @@ private fun missingOptional(ctx: Context): List<String> {
 }
 
 @Composable
-private fun Notice(text: String, action: String, secondary: String? = null, onSecondary: () -> Unit = {}, onClick: () -> Unit) {
+fun Notice(text: String, action: String, secondary: String? = null, onSecondary: () -> Unit = {}, onClick: () -> Unit) {
     Card(Modifier.fillMaxWidth().padding(16.dp, 6.dp),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.secondaryContainer)) {
         Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -552,7 +571,7 @@ private fun unpair(ctx: Context, key: String) {
 @OptIn(ExperimentalMaterial3Api::class)
 @SuppressLint("MissingPermission")
 @Composable
-private fun ScanScreen(onBack: () -> Unit, onConnected: (Session) -> Unit) {
+fun ScanScreen(onBack: () -> Unit, onConnected: (Session) -> Unit) {
     val b = App.bridge
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -732,10 +751,33 @@ private fun TransfersScreen(onBack: () -> Unit) {
     }
 }
 
+/** The transfer that runs now, for screens that show only that one. Redrawn by itself, without the screen around it. */
+@Composable
+fun ActiveTransferRow(onClick: () -> Unit) {
+    val b = App.bridge
+    val list by b.transfers.collectAsState()
+    val finding by b.findingFastLink.collectAsState()
+    // A transfer's turn coming doesn't change the list itself, only the tick tells.
+    val tick by b.tick.collectAsState()
+    tick.let { }
+    val active = list.firstOrNull { it.running }
+    if (active != null) Box(Modifier.combinedClick(onClick = onClick, onLongClick = {})) { TransferRow(active) }
+    else if (finding > 0) Column(Modifier.fillMaxWidth().padding(16.dp, 8.dp)) {
+        Text("מחפש חיבור מהיר…", style = MaterialTheme.typography.bodySmall)
+        LinearProgressIndicator(Modifier.fillMaxWidth().padding(vertical = 4.dp))
+    }
+}
+
 @Composable
 fun TransferRow(t: Transfer) {
     val tick by App.bridge.tick.collectAsState()
     tick.let { }
+    val finding by App.bridge.findingFastLink.collectAsState()
+    // Looking for a faster link before the first byte: said so, instead of a bar that looks stuck at 0.
+    val waiting = finding > 0 && t.running && t.done.get() == 0L
+    // Read here, not inside the bar: the fields of a transfer are plain ones, so a bar that reads them by itself is
+    // never told that they changed, and is redrawn only by chance.
+    val percent = t.percent
     val ctx = LocalContext.current
     Column(Modifier.fillMaxWidth().padding(16.dp, 8.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -748,11 +790,14 @@ fun TransferRow(t: Transfer) {
                 TextButton(onClick = { LocalFiles.open(ctx, java.io.File(t.resultPath!!)) }) { Text("פתח") }
             }
         }
-        LinearProgressIndicator(progress = { t.percent }, modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp))
+        val barSize = Modifier.fillMaxWidth().padding(vertical = 4.dp)
+        // A moving bar while the size isn't known yet.
+        if (waiting || (t.running && t.total <= 0)) LinearProgressIndicator(barSize)
+        else LinearProgressIndicator(progress = { percent }, modifier = barSize)
         Text(
             "${Transfer.formatSize(t.done.get())} / ${Transfer.formatSize(t.total)}" +
                 (if (t.active && t.speed > 0) " · ${Transfer.formatSize(t.speed)}/ש'" else "") +
-                (if (t.linkKind.isNotEmpty()) " · ${t.linkKind}" else "") + " · ${t.status}",
+                (if (t.linkKind.isNotEmpty()) " · ${t.linkKind}" else "") + " · " + (if (waiting) "מחפש חיבור מהיר…" else t.status),
             style = MaterialTheme.typography.bodySmall,
         )
         // Where a downloaded file landed, so it can be found in the phone's file manager too.
@@ -863,6 +908,8 @@ private fun SettingsScreen(resumed: Int, onBack: () -> Unit) {
             Text("תיקיית הורדות: " + if (allFilesGranted()) "הורדות ← גשר בלוטוס" else "תיקייה פנימית של האפליקציה (אשר \"גישה לכל הקבצים\" כדי לשמור בהורדות)", style = MaterialTheme.typography.bodySmall)
 
             HorizontalDivider()
+            Toggle("וויפי בלבד", "לא להשתמש בבלוטוס. הטלפון והמחשב צריכים להיות באותה רשת. מחשב חדש מוסיפים במסך הראשי, ב\"התחבר בוויפי\".",
+                b.store.wifiOnly) { b.store.wifiOnly = it; b.applyWifiOnly() }
             Toggle("לאפשר שליטה בטלפון",
                 if (BridgeAccessibility.gesturesSupported) "מכשירים מוכרים יכולים לצפות במסך ולשלוט בו"
                 else "מכשירים מוכרים יכולים לצפות במסך. שליטה מהמחשב דורשת אנדרואיד 7 ומעלה.",

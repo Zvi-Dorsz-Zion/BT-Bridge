@@ -137,6 +137,7 @@ class FileService(
         }
         "read" -> { read(s, id, req); null }
         "write" -> write(s, id, req)
+        "usb" -> usb()
         "search" -> search(path(req, "path"), path(req, "q"), req.optInt("max", 500))
         else -> throw RemoteException("unknown", "פעולה לא מוכרת: $op")
     }
@@ -241,11 +242,76 @@ class FileService(
         val f = File(path(req, "path"))
         if (f.isDirectory) throw RemoteException("isdir", "זו תיקייה: ${f.path}")
         FileInputStream(f).use { input ->
+            if (req.bool("usb") == true) { readUsb(s, id, f, input); return }
             val offset = req.long("offset")
             if (offset > 0) input.channel.position(offset)
             s.reply(id, JSONObject().put("ok", true).put("size", f.length()).put("m", f.lastModified()))
             s.streamOut(id, input, null, null)
         }
+    }
+
+    /** The computer asks whether files can go over the cable, and how to recognize this phone there (PROTOCOL.md section 10). */
+    private fun usb(): JSONObject {
+        val stage = Usb.stage
+        val state = stage?.state?.invoke() ?: "off"
+        val res = ok().put("state", state)
+        if (stage != null && state == "ready") res.put("dir", UsbStage.DIR).put("mark", stage.mark())
+        return res
+    }
+
+    private fun usbStage() = Usb.stage ?: throw RemoteException("usb", "ההעברה בכבל לא זמינה")
+
+    /** "read" with "usb": a copy of the file is put in the transfer folder, and the computer takes it from there. */
+    private fun readUsb(s: Session, id: Int, f: File, input: FileInputStream) {
+        val stage = usbStage()
+        val size = f.length()
+        val cancel = CancelToken()
+        s.expectCancel(id) { cancel.cancel() }
+        try {
+            s.reply(id, JSONObject().put("ok", true).put("size", size).put("m", f.lastModified()).put("usb", true))
+            val end = try {
+                JSONObject().put("ok", true).put("usb", stage.put(input, size, cancel) { s.sendUsb(id, it) })
+            } catch (e: java.util.concurrent.CancellationException) {
+                JSONObject().put("err", "cancelled")
+            } catch (e: Exception) {
+                JSONObject().put("err", Heb.of(e))
+            }
+            runCatching { s.sendEnd(id, end) }
+        } finally {
+            s.forgetCancel(id)
+        }
+    }
+
+    /** "write" with "usb": the computer puts the file in the transfer folder, and it is moved from there to [target]. */
+    private fun writeUsb(s: Session, id: Int, req: JSONObject, target: File, inbox: Boolean): JSONObject {
+        val stage = usbStage()
+        val size = req.long("size")
+        val mtime = req.long("mtime")
+        stage.touch()
+        fun take(name: String) {
+            try {
+                stage.take(name, size, target, null) { s.sendUsb(id, it) }
+                if (mtime > 0) target.setLastModified(mtime)
+                // What an earlier try of the same file brought over the air isn't needed any more.
+                if (req.bool("resume") == true) File(target.path + ".btpart").delete()
+                changed(listOf(target))
+                s.sendDone(id, JSONObject().put("ok", true).put("path", target.path))
+                if (inbox) onReceived?.invoke(s, target, req.bool("update") == true)
+            } catch (e: Exception) {
+                Log.w("usb, from the computer: $e")
+                stage.remove(name)
+                runCatching { s.sendDone(id, JSONObject().put("err", "usb").put("msg", Heb.of(e))) }
+            }
+        }
+        s.expectUsb(id) { stage.touch() }
+        // On a thread of its own: moving to a memory card takes time, and the link must keep flowing.
+        s.expectStream(id, UsbSink(
+            whenReady = { name -> s.forgetUsb(id); Thread({ take(name) }, "usb-take").apply { isDaemon = true }.start() },
+            whenFail = { why ->
+                s.forgetUsb(id)
+                runCatching { s.sendDone(id, JSONObject().put("err", "cancelled").put("msg", why)) }
+            }))
+        return ok().put("path", target.path).put("have", 0).put("usb", true)
     }
 
     private fun write(s: Session, id: Int, req: JSONObject): JSONObject {
@@ -261,6 +327,7 @@ class FileService(
         if (target.exists() && !overwrite) target = uniqueFile(target)
         if (target.isDirectory) throw RemoteException("exists", "קיימת תיקייה בשם הזה: ${target.path}")
         target.parentFile?.mkdirs()
+        if (req.bool("usb") == true) return writeUsb(s, id, req, target, inbox)
         val part = File(target.path + ".btpart")
         // Resume (PROTOCOL.md section 4): the target name is chosen the same way again, so an interrupted
         // upload finds its own partial file and only the rest is sent.
