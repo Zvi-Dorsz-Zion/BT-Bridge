@@ -19,8 +19,11 @@ public sealed class BrowserHost
         Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "BtBridge", "דפדפן");
 
     /// <summary>Edge and Chrome must not open each other's profile: each has its own way to store logins.</summary>
-    public static string ProfileFor(string exe) =>
-        Path.GetFileName(exe).Equals("chrome.exe", StringComparison.OrdinalIgnoreCase) ? ProfileDir + " כרום" : ProfileDir;
+    public static string ProfileFor(string exe) => KindOf(exe) == "chrome" ? ProfileDir + " כרום" : ProfileDir;
+
+    /// <summary>"edge" or "chrome", as in the settings.</summary>
+    public static string KindOf(string exe) =>
+        Path.GetFileName(exe).Equals("chrome.exe", StringComparison.OrdinalIgnoreCase) ? "chrome" : "edge";
 
     /// <summary>The running browsers, by profile.</summary>
     private static readonly Dictionary<string, BrowserHost> Hosts = new(StringComparer.OrdinalIgnoreCase);
@@ -29,6 +32,8 @@ public sealed class BrowserHost
     private static readonly List<Task> Closing = new();
 
     private readonly string _profile;
+    /// <summary>"edge" or "chrome".</summary>
+    public string Kind { get; }
     private readonly Process _proc;
     /// <summary>The browser's real process: Edge hands over to another process right after it starts, and ours ends.</summary>
     private Process? _main;
@@ -44,14 +49,15 @@ public sealed class BrowserHost
     private readonly List<BrowserConn> _conns = new();
     private readonly List<Action<string, JsonObject>> _listeners = new();
 
-    /// <summary>The browser ended by itself (crashed, or was closed from outside), not because everyone left.</summary>
+    /// <summary>The browser ended while it was in use: it crashed, was closed from outside, or moves to a window.</summary>
     public event Action? Ended;
 
     public bool Alive => _alive;
 
-    private BrowserHost(string profile, Process proc, int port)
+    private BrowserHost(string profile, string exe, Process proc, int port)
     {
         _profile = profile;
+        Kind = KindOf(exe);
         _proc = proc;
         _port = port;
     }
@@ -91,6 +97,13 @@ public sealed class BrowserHost
             }
             // It is closing now (or died): it lets go of the profile, with the user's logins, only when it has ended.
             if (h != null) await h.CloseAsync().ConfigureAwait(false);
+            // Open in a window (see OpenWindowAsync): a browser without a window can't share the profile with it. A window
+            // that was closed just now gets a moment to let go.
+            for (int i = 0; IsHeld(profile); i++)
+            {
+                if (i == 20) throw new RemoteException("busy", "הדפדפן הנפרד פתוח עכשיו בחלון במחשב. סגור את החלון שם ונסה שוב.");
+                await Task.Delay(100).ConfigureAwait(false);
+            }
             h = await StartIn(profile, exe, downloadDir).ConfigureAwait(false);
             lock (Hosts) Hosts[profile] = h;
             return h;
@@ -115,6 +128,125 @@ public sealed class BrowserHost
             if (--_users > 0) return _closing != null;
         CloseAsync();
         return true;
+    }
+
+    // ---------------------------------------------------------------- in a window, for the account
+
+    /// <summary>
+    /// Opens the separate browser in an ordinary window on this computer, where the user signs in to their account by
+    /// themselves (the browser's own sync then brings the bookmarks, history and passwords), or saves a new password.
+    /// Without the control interface: sites refuse a sign-in in a browser that a program controls. Whoever is viewing is
+    /// disconnected first, since only one browser can use the profile. When it is already open, it gets one more window.
+    /// </summary>
+    public static async Task OpenWindowAsync(string exe)
+    {
+        var profile = ProfileFor(exe);
+        await StartGate.WaitAsync().ConfigureAwait(false);
+        try
+        {
+            BrowserHost? h;
+            lock (Hosts) Hosts.TryGetValue(profile, out h);
+            if (h != null)
+            {
+                h.RaiseEnded();
+                await h.CloseAsync().ConfigureAwait(false);
+            }
+            Directory.CreateDirectory(profile);
+            // Left behind by a power cut: with it gone, the file's return says that the window is open.
+            if (!IsHeld(profile)) try { File.Delete(LockFile(profile)); } catch { }
+            // Not tied to this program (unlike StartIn): closing this program must not cut the user off in the middle.
+            using var p = Process.Start(new ProcessStartInfo(exe)
+            {
+                UseShellExecute = false,
+                ArgumentList =
+                {
+                    $"--user-data-dir={profile}", "--no-first-run", "--no-default-browser-check",
+                    // Closing the window must end the browser, or it would keep holding the profile.
+                    "--disable-background-mode",
+                },
+            }) ?? throw new IOException("הדפדפן לא נפתח");
+            for (int i = 0; !IsHeld(profile); i++)
+            {
+                if (i == 150) throw new IOException("הדפדפן לא נפתח");
+                await Task.Delay(100).ConfigureAwait(false);
+            }
+        }
+        finally { StartGate.Release(); }
+    }
+
+    /// <summary>The window of <see cref="OpenWindowAsync"/> is still open.</summary>
+    public static bool IsWindowOpen(string exe)
+    {
+        var profile = ProfileFor(exe);
+        if (StartGate.CurrentCount == 0) return false; // one is just opening, and holds the profile too
+        lock (Hosts) if (Hosts.ContainsKey(profile)) return false;
+        return IsHeld(profile);
+    }
+
+    /// <summary>Someone is using this browser now (without a window).</summary>
+    public static bool IsUsed(string exe)
+    {
+        BrowserHost? h;
+        lock (Hosts) Hosts.TryGetValue(ProfileFor(exe), out h);
+        if (h == null) return false;
+        lock (h._gate) return h._alive && h._closing == null;
+    }
+
+    /// <summary>The account this browser is signed in to (its address), or null. Shown only on this computer.</summary>
+    public static string? AccountOf(string exe)
+    {
+        try
+        {
+            var f = Path.Combine(ProfileFor(exe), "Local State");
+            if (!File.Exists(f)) return null;
+            using var s = new FileStream(f, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+            var name = JsonNode.Parse(s)?["profile"]?["info_cache"]?["Default"]?["user_name"]?.GetValue<string>();
+            return string.IsNullOrWhiteSpace(name) ? null : name;
+        }
+        catch (Exception ex) { Log.Write("browser account: " + ex.Message); return null; }
+    }
+
+    /// <summary>The browser holds this file open for as long as it uses the profile, and it is deleted when it ends.</summary>
+    private static string LockFile(string profile) => Path.Combine(profile, "lockfile");
+
+    private static bool IsHeld(string profile)
+    {
+        var f = LockFile(profile);
+        if (!File.Exists(f)) return false;
+        try
+        {
+            using var s = new FileStream(f, FileMode.Open, FileAccess.Write, FileShare.ReadWrite | FileShare.Delete);
+            return false;
+        }
+        catch (FileNotFoundException) { return false; } // it ended just now
+        catch (DirectoryNotFoundException) { return false; }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return true; }
+    }
+
+    // ---------------------------------------------------------------- tabs that were closed
+
+    /// <summary>A tab that was closed, for "recent tabs". Kept only until this program ends; the history has the rest.</summary>
+    public sealed record ClosedTab(string Url, string Title, DateTimeOffset At);
+
+    private const int MaxClosed = 25;
+    private static readonly Dictionary<string, List<ClosedTab>> Closed = new(StringComparer.OrdinalIgnoreCase);
+
+    internal void RememberClosed(string url, string title)
+    {
+        if (!BrowserPages.IsWeb(url)) return;
+        lock (Closed)
+        {
+            if (!Closed.TryGetValue(_profile, out var l)) Closed[_profile] = l = new List<ClosedTab>();
+            l.RemoveAll(x => x.Url == url);
+            l.Insert(0, new ClosedTab(url, title, DateTimeOffset.Now));
+            if (l.Count > MaxClosed) l.RemoveRange(MaxClosed, l.Count - MaxClosed);
+        }
+    }
+
+    /// <summary>The newest first.</summary>
+    public static List<ClosedTab> ClosedTabs(string exe)
+    {
+        lock (Closed) return Closed.TryGetValue(ProfileFor(exe), out var l) ? l.ToList() : new List<ClosedTab>();
     }
 
     // ---------------------------------------------------------------- opening
@@ -173,7 +305,7 @@ public sealed class BrowserHost
                 if (page == null) await Task.Delay(200).ConfigureAwait(false);
             }
             if (page == null) throw new IOException("לא נמצא דף בדפדפן");
-            h = new BrowserHost(profileDir, proc, port);
+            h = new BrowserHost(profileDir, exe, proc, port);
             var ver = JsonNode.Parse(await http.GetStringAsync($"http://127.0.0.1:{port}/json/version").ConfigureAwait(false)) as JsonObject
                 ?? throw new IOException("הדפדפן לא ענה");
             h._browser = new BrowserConn("", h._cts.Token, h.OnEvent, h.OnConnectionEnd);
@@ -183,6 +315,7 @@ public sealed class BrowserHost
             await h.FindMainProcess().ConfigureAwait(false);
             await h._browser.Call("Target.setDiscoverTargets", new JsonObject { ["discover"] = true }).ConfigureAwait(false);
             await h._browser.Call("Browser.setDownloadBehavior", Downloads(downloadDir)).ConfigureAwait(false);
+            await h.CloseRestored().ConfigureAwait(false);
             return h;
         }
         catch
@@ -192,6 +325,36 @@ public sealed class BrowserHost
             try { proc.Kill(true); } catch { }
             throw;
         }
+    }
+
+    /// <summary>
+    /// "Continue where you left off" (a setting that also arrives with the account) opens the last tabs again. Here they
+    /// would keep running with nobody to see or close them. Only the empty page stays: nobody has a tab yet.
+    /// </summary>
+    private async Task CloseRestored()
+    {
+        try
+        {
+            var r = await _browser.Call("Target.getTargets").ConfigureAwait(false);
+            var pages = (r["targetInfos"] as JsonArray)?.OfType<JsonObject>()
+                .Where(x => x["type"]?.GetValue<string>() == "page" && x["subtype"] == null).ToList() ?? new();
+            var keep = pages.FirstOrDefault(x => x["url"]?.GetValue<string>() == "about:blank") ?? pages.FirstOrDefault();
+            foreach (var x in pages)
+                if (x != keep && x["targetId"]?.GetValue<string>() is { } id) CloseTarget(id);
+        }
+        catch (Exception ex) { Log.Write("browser restored tabs: " + ex.Message); }
+    }
+
+    /// <summary>
+    /// A site that opened by itself: a restored tab that came late, or the welcome page of an extension that arrived with
+    /// the account. Our own tabs open empty, and a tab opened by a page has an opener, so this one belongs to nobody.
+    /// </summary>
+    private void CloseOrphan(JsonObject info)
+    {
+        if (info["type"]?.GetValue<string>() != "page" || info["subtype"] != null || info["openerId"] != null) return;
+        if (info["targetId"]?.GetValue<string>() is not { } id || !BrowserPages.IsWeb(info["url"]?.GetValue<string>())) return;
+        lock (_conns) if (_conns.Any(c => c.Id == id)) return;
+        CloseTarget(id);
     }
 
     private async Task FindMainProcess()
@@ -258,6 +421,7 @@ public sealed class BrowserHost
 
     private void OnEvent(BrowserConn self, string method, JsonObject p)
     {
+        if (method == "Target.targetCreated" && p["targetInfo"] is JsonObject info) CloseOrphan(info);
         Action<string, JsonObject>[] all;
         lock (_listeners) all = _listeners.ToArray();
         foreach (var on in all)
@@ -271,6 +435,11 @@ public sealed class BrowserHost
         lock (_gate) if (_closing != null) return;
         if (_cts.IsCancellationRequested) return;
         Log.Write("browser: ended by itself");
+        RaiseEnded();
+    }
+
+    private void RaiseEnded()
+    {
         foreach (var on in Ended?.GetInvocationList() ?? Array.Empty<Delegate>())
             try { ((Action)on)(); }
             catch (Exception ex) { Log.Write("browser ended: " + ex.Message); }
@@ -317,7 +486,7 @@ public sealed class BrowserHost
         if (_main != null)
             try { return _main.WaitForExit(ms); } catch { }
         // The real process isn't known: the browser holds this file for as long as it uses the profile.
-        var file = Path.Combine(_profile, "lockfile");
+        var file = LockFile(_profile);
         for (long end = Environment.TickCount64 + ms; File.Exists(file); Thread.Sleep(50))
             if (Environment.TickCount64 > end) return false;
         return true;

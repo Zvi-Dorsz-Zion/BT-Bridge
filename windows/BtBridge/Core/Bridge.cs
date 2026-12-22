@@ -518,6 +518,11 @@ public sealed class Bridge : IRequestHandler
             }
             case "windows":
                 return new JsonObject { ["ok"] = true, ["items"] = AppWindows.List(), ["browser"] = BrowserHost.FindBrowser(Settings.Browser) != null };
+            case "pages" or "bookmark":
+                if (!Settings.AllowControl)
+                    throw new RemoteException("denied", "השליטה במחשב הזה כבויה בהגדרות של גשר בלוטוס במחשב");
+                // The browser this device is looking at, also when the setting was changed meanwhile.
+                return await BrowserPages.HandleAsync(ScreenSource.BrowserOf(s)?.Kind ?? Settings.Browser, Settings.DownloadDir, req);
             case "direct":
                 throw new RemoteException("unsupported", "רשת ישירה נפתחת רק בטלפון");
             case "ring":

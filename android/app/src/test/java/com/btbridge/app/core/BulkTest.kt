@@ -77,8 +77,9 @@ class BulkTest {
 
     @Test
     fun requestsThatChangeSomethingAreNeverSentTwice() {
-        for (op in listOf("delete", "rename", "mkdir", "write", "read", "launch", "notif-reply", "ring", "screen-open", "direct"))
+        for (op in listOf("delete", "rename", "mkdir", "write", "read", "launch", "notif-reply", "ring", "screen-open", "direct", "bookmark"))
             assertEquals(op, 0L, Session.againAfter(op))
         assertTrue(Session.againAfter("list") > 0)
+        assertTrue(Session.againAfter("pages") > 0)
     }
 }

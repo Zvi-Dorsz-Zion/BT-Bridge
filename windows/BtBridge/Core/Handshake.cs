@@ -57,7 +57,9 @@ public static class Handshake
         // 0.6: big answers may come over Wi-Fi and a request may be asked again; "delete" of files that were moved to the phone.
         "bulk", "moved",
         // The contents of files may go over a USB cable (PROTOCOL.md section 10).
-        "usb" };
+        "usb",
+        // 0.7: the bookmarks, history and recent tabs of the separate browser ("pages", "bookmark").
+        "pages" };
 
     /// <summary>PBKDF2 rounds a peer may ask for: fewer would make a captured proof easy to crack, more would freeze us.</summary>
     public const int MinIter = 10_000, MaxIter = 5_000_000;

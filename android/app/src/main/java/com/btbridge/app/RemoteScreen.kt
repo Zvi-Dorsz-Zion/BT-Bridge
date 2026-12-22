@@ -37,6 +37,7 @@ import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.foundation.clickable
 import androidx.compose.material.icons.filled.Tab
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Bookmarks
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.DesktopWindows
 import androidx.compose.material.icons.filled.ExpandLess
@@ -149,6 +150,11 @@ fun RemoteScreen(s: Session, target: RemoteTarget?, onClose: () -> Unit) {
     var status by remember { mutableStateOf(if (target == null) "מתחבר למסך המחשב…" else "פותח את ${target.title}…") }
     /** The separate browser's page, and how taps reach the program ("uia" / "window"). */
     var pageUrl by remember { mutableStateOf("") }
+    var pageTitle by remember { mutableStateOf("") }
+    /** The bookmarks, history and recent tabs are shown over the page. */
+    var pages by remember { mutableStateOf(false) }
+    /** Picked there when nothing was behind the picture any more: the browser opens again with this address. */
+    var openNext by remember { mutableStateOf<String?>(null) }
     var address by remember { mutableStateOf("") }
     var addressFocused by remember { mutableStateOf(false) }
     /** The separate browser's tabs, as the computer reports them. */
@@ -225,7 +231,10 @@ fun RemoteScreen(s: Session, target: RemoteTarget?, onClose: () -> Unit) {
         client.onInfo = { ev ->
             main.post {
                 // The address the user is typing is not replaced under their fingers.
-                ev.optString("url").takeIf { it.isNotEmpty() }?.let { if (pageUrl != it) { pageUrl = it; if (!addressFocused) address = it } }
+                ev.optString("url").takeIf { it.isNotEmpty() }?.let {
+                    pageTitle = ev.optString("title")
+                    if (pageUrl != it) { pageUrl = it; if (!addressFocused) address = it }
+                }
                 ev.optString("mode").takeIf { it.isNotEmpty() }?.let { mode = it }
                 ev.optJSONArray("tabs")?.let { arr ->
                     tabs = (0 until arr.length()).map { i ->
@@ -284,6 +293,13 @@ fun RemoteScreen(s: Session, target: RemoteTarget?, onClose: () -> Unit) {
         snapshotFlow { tabs.isNotEmpty() || version > 0 }.first { it }
         if (!Links.pending.compareAndSet(l, null)) return@LaunchedEffect
         client.input(if (fresh || !s.has("tabs") || tabs.size >= 12) "navigate" else "tab-new", extra = { put("url", l.url) })
+    }
+
+    LaunchedEffect(client) {
+        val url = openNext ?: return@LaunchedEffect
+        snapshotFlow { tabs.isNotEmpty() || version > 0 }.first { it }
+        openNext = null
+        client.input("navigate", extra = { put("url", url) })
     }
 
     /** Screen point → frame pixel. */
@@ -392,6 +408,11 @@ fun RemoteScreen(s: Session, target: RemoteTarget?, onClose: () -> Unit) {
                             }
                         }
                     }
+                    if (isBrowser && s.has("pages")) IconButton(onClick = {
+                        keyboard = false
+                        focusManager.clearFocus()
+                        pages = true
+                    }) { Icon(Icons.Filled.Bookmarks, "סימניות והיסטוריה", tint = Color.White) }
                     IconButton(onClick = {
                         // The phone keyboard was closed some other way: one tap opens it again.
                         val v = keysHolder.view
@@ -743,5 +764,17 @@ fun RemoteScreen(s: Session, target: RemoteTarget?, onClose: () -> Unit) {
             onKey = { k, mods -> key(k, mods) },
             onHidden = { keyboard = false },
         )
+
+        if (pages) BrowserPagesScreen(s, pageUrl, pageTitle, onOpen = { url, newTab ->
+            pages = false
+            if (over === client) {
+                openNext = url
+                tabs = emptyList()
+                version = 0
+                bitmap = null
+                status = "פותח את ${target?.title}…"
+                reopen++
+            } else client.input(if (newTab && s.has("tabs") && tabs.size < 12) "tab-new" else "navigate", extra = { put("url", url) })
+        }, onClose = { pages = false })
     }
 }

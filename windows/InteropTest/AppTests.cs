@@ -225,6 +225,7 @@ static class AppTests
         fails += await RunBrowserKeepsLogin(prefer);
         fails += await RunBrowserTabs(prefer);
         fails += await RunBrowserShared(prefer);
+        fails += await RunBrowserPages(prefer);
         fails += await RunBrowserTouch(prefer);
         fails += await RunBrowserShrunk(prefer, touch: true);
         fails += await RunBrowserShrunk(prefer, touch: false);
@@ -490,6 +491,130 @@ static class AppTests
             a?.Dispose();
             z?.Dispose();
             back?.Dispose();
+            site.Stop();
+        }
+        BrowserHost.WaitClosed(TimeSpan.FromSeconds(15));
+        return fails;
+    }
+
+    /// <summary>
+    /// Bookmarks, history and recent tabs (0.7), tabs restored from the last time, and a profile that a window holds.
+    /// </summary>
+    private static async Task<int> RunBrowserPages(string prefer)
+    {
+        var site = new System.Net.Sockets.TcpListener(System.Net.IPAddress.Loopback, 0);
+        site.Start();
+        int port = ((System.Net.IPEndPoint)site.LocalEndpoint).Port;
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                while (true)
+                {
+                    using var c = await site.AcceptTcpClientAsync();
+                    var st = c.GetStream();
+                    await st.ReadAsync(new byte[8192]);
+                    var body = System.Text.Encoding.UTF8.GetBytes("<meta charset=utf-8><title>דף ניסיון</title>x");
+                    await st.WriteAsync(System.Text.Encoding.ASCII.GetBytes("HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: " + body.Length + "\r\nConnection: close\r\n\r\n"));
+                    await st.WriteAsync(body);
+                }
+            }
+            catch { }
+        });
+        var home = $"http://127.0.0.1:{port}/";
+        // The mark is new in every run: the test profile stays from one run to the next.
+        var mark = "m" + DateTime.Now.Ticks;
+        var url = home + mark + "?a=1&b='\"100%_";
+        var dir = Path.Combine(Path.GetTempPath(), "btb-browser-test");
+        var exe = BrowserHost.FindBrowser(prefer)!;
+        int fails = 0;
+        void Check(string name, bool ok) { Console.WriteLine($"{name} {(ok ? "ok" : "FAILED")}"); if (!ok) fails++; }
+        bool Wait(Func<bool> f, int tenths = 80) { for (int i = 0; i < tenths && !f(); i++) Thread.Sleep(100); return f(); }
+        static string Read(Func<Task<string>> f) { try { return f().Result; } catch { return ""; } }
+        Task<JsonObject> Ask(JsonObject q) => BrowserPages.HandleAsync(prefer, dir, q);
+        static IEnumerable<JsonObject> All(JsonNode? items) => (items as JsonArray ?? new()).OfType<JsonObject>()
+            .SelectMany(x => x["items"] is JsonNode inner ? All(inner) : new[] { x });
+        RemoteBrowser? b = null;
+        try
+        {
+            b = await RemoteBrowser.StartAsync(prefer, dir, home, 400, 700, withTabs: true);
+            JsonArray tabs = new();
+            b.TabsChanged += t => tabs = t;
+            var mon = b.Monitors()[0];
+            b.Input(new JsonObject { ["t"] = "tab-new", ["url"] = url }, mon, 0, 0, false);
+            Wait(() => Read(() => b.Eval("location.href")).Contains(mark) && tabs.Count == 2);
+            var full = Read(() => b.Eval("location.href"));
+
+            var add = new JsonObject { ["op"] = "bookmark", ["url"] = full, ["title"] = "סימנייה \"עם\" 'גרשיים' " + mark };
+            var one = await Ask(add);
+            var two = await Ask(add);
+            Check("PAGES-ADD", one["had"]!.GetValue<bool>() == false && two["had"]!.GetValue<bool>());
+            var tree = await Ask(new JsonObject { ["op"] = "pages", ["what"] = "bookmarks" });
+            var found = All(tree["items"]).Where(x => x["url"]?.GetValue<string>() == full).ToList();
+            Check("PAGES-BOOKMARKS", found.Count == 1 && found[0]["title"]!.GetValue<string>().EndsWith("'גרשיים' " + mark));
+            string id = found[0]["id"]!.GetValue<string>();
+            bool refused = false;
+            try { await Ask(new JsonObject { ["op"] = "bookmark", ["remove"] = id, ["url"] = home }); } catch (RemoteException) { refused = true; }
+            await Ask(new JsonObject { ["op"] = "bookmark", ["remove"] = id, ["url"] = full });
+            tree = await Ask(new JsonObject { ["op"] = "pages", ["what"] = "bookmarks" });
+            Check("PAGES-REMOVE", refused && !All(tree["items"]).Any(x => x["url"]?.GetValue<string>() == full));
+            refused = false;
+            try { await Ask(new JsonObject { ["op"] = "bookmark", ["url"] = "file:///C:/Windows/win.ini", ["title"] = "x" }); } catch (RemoteException) { refused = true; }
+            Check("PAGES-WEB-ONLY", refused);
+            b.PushTabs(force: true);
+            Check("PAGES-VIEWER-UNTOUCHED", Wait(() => tabs.Count == 2) && Read(() => b.Eval("location.href")) == full);
+
+            // The browser writes a visit to its file within some seconds.
+            JsonObject Visits(string q) => Ask(new JsonObject { ["op"] = "pages", ["what"] = "history", ["q"] = q }).Result;
+            Check("PAGES-HISTORY", Wait(() => Visits(mark)["items"]!.AsArray().Count == 1, 200));
+            var visit = Visits(mark + " ניסיון")["items"]!.AsArray().FirstOrDefault();
+            Check("PAGES-HISTORY-ITEM", visit?["title"]?.GetValue<string>() == "דף ניסיון" && visit["url"]!.GetValue<string>() == full
+                && Math.Abs(visit["at"]!.GetValue<long>() - DateTimeOffset.Now.ToUnixTimeMilliseconds()) < 120_000);
+            // "%" and "_" are letters to look for, not wildcards.
+            Check("PAGES-HISTORY-WILD", Visits(mark + " a%b")["items"]!.AsArray().Count == 0 && Visits(mark.Replace('m', '_'))["items"]!.AsArray().Count == 0);
+            Check("PAGES-HISTORY-WEB", Visits("")["items"]!.AsArray().All(x => BrowserPages.IsWeb(x!["url"]!.GetValue<string>())));
+
+            var active = tabs.OfType<JsonNode>().First(t => t["active"]!.GetValue<bool>())["id"]!.GetValue<string>();
+            b.Input(new JsonObject { ["t"] = "tab-close", ["tab"] = active }, mon, 0, 0, false);
+            Wait(() => tabs.Count == 1);
+            var recent = await Ask(new JsonObject { ["op"] = "pages", ["what"] = "recent" });
+            Check("PAGES-RECENT", recent["closed"]!.AsArray().FirstOrDefault()?["url"]?.GetValue<string>() == full && recent["devices"] is JsonArray);
+
+            // "Continue where you left off": the tabs of the last time must not come back to run with nobody to see them.
+            string pref(int v) => $"new Promise(function(r){{chrome.settingsPrivate.setPref('session.restore_on_startup',{v},'',function(x){{r(String(x))}})}})";
+            using (var set = await BackgroundTab.OpenAsync(prefer, dir, "chrome://settings/")) Check("PAGES-RESTORE-SET", await set.Eval(pref(1)) == "true");
+            b.Input(new JsonObject { ["t"] = "navigate", ["url"] = full }, mon, 0, 0, false);
+            Wait(() => Read(() => b.Eval("location.href")) == full);
+            b.Dispose();
+            BrowserHost.WaitClosed(TimeSpan.FromSeconds(15));
+            using (var again = await BackgroundTab.OpenAsync(prefer, dir, "about:blank"))
+            {
+                Thread.Sleep(3000);
+                int devPort = int.Parse(File.ReadLines(Path.Combine(BrowserHost.ProfileFor(exe), "DevToolsActivePort")).First());
+                using var http = new HttpClient();
+                var open = JsonNode.Parse(await http.GetStringAsync($"http://127.0.0.1:{devPort}/json/list"))!.AsArray()
+                    .Where(x => x!["type"]!.GetValue<string>() == "page").Select(x => x!["url"]!.GetValue<string>()).ToList();
+                Check("PAGES-NOT-RESTORED", open.All(x => !BrowserPages.IsWeb(x)));
+            }
+            using (var set = await BackgroundTab.OpenAsync(prefer, dir, "chrome://settings/")) await set.Eval(pref(5));
+            BrowserHost.WaitClosed(TimeSpan.FromSeconds(15));
+
+            // A window holds the profile (here: only its file, opened the way the browser does): refused, with an explanation.
+            var lockFile = Path.Combine(BrowserHost.ProfileFor(exe), "lockfile");
+            using (new FileStream(lockFile, FileMode.Create, FileAccess.Write, FileShare.Read, 1, FileOptions.DeleteOnClose))
+            {
+                string code = "";
+                try { (await RemoteBrowser.StartAsync(prefer, dir, home, 400, 700)).Dispose(); } catch (RemoteException ex) { code = ex.Code; }
+                Check("PAGES-WINDOW-BUSY", code == "busy" && BrowserHost.IsWindowOpen(exe));
+                // The history needs only the file.
+                Check("PAGES-HISTORY-ALONE", Visits(mark)["items"]!.AsArray().Count == 1);
+            }
+            Check("PAGES-WINDOW-CLOSED", !BrowserHost.IsWindowOpen(exe));
+        }
+        catch (Exception ex) { Console.WriteLine("PAGES FAILED " + ex.Message); fails++; }
+        finally
+        {
+            b?.Dispose();
             site.Stop();
         }
         BrowserHost.WaitClosed(TimeSpan.FromSeconds(15));

@@ -261,6 +261,9 @@ public sealed class SettingsWindow : DialogBase
         var pw = new Button { Content = "שינוי הסיסמה של המחשב…", HorizontalAlignment = HorizontalAlignment.Left, Margin = new Thickness(0, 12, 0, 0) };
         pw.Click += (_, _) => new SetPasswordWindow(false) { Owner = this }.ShowDialog();
         Body.Children.Add(pw);
+        var browser = new Button { Content = "הדפדפן הנפרד: חשבון ובחירת דפדפן…", HorizontalAlignment = HorizontalAlignment.Left, Margin = new Thickness(0, 6, 0, 0) };
+        browser.Click += (_, _) => new SeparateBrowserWindow { Owner = this }.ShowDialog();
+        Body.Children.Add(browser);
 
         Body.Children.Add(Text("מכשירים מוכרים (מתחברים בלי סיסמה)", bold: true, top: 14));
         Body.Children.Add(_trusted);

@@ -43,6 +43,9 @@ public sealed class RemoteBrowser : IScreenGrabber, IInputSink, IDisposable
 
     public bool Alive => _host.Alive;
 
+    /// <summary>"edge" or "chrome".</summary>
+    public string Kind => _host.Kind;
+
     public string Url { get; private set; } = "";
 
     private RemoteBrowser(BrowserHost host, string home, bool withTabs, int vw, int vh, bool touch)
@@ -142,6 +145,12 @@ public sealed class RemoteBrowser : IScreenGrabber, IInputSink, IDisposable
         // The viewer always has a tab to show: a fresh one comes first.
         if (last) await NewTab(null).ConfigureAwait(false);
         _host.CloseTarget(id);
+    }
+
+    /// <summary>For "recent tabs". The first page isn't worth going back to.</summary>
+    private void RememberClosed(BrowserConn c)
+    {
+        if (c.Url.TrimEnd('/') != ToAddress(_home).TrimEnd('/')) _host.RememberClosed(c.Url, c.Title);
     }
 
     private void SelectTab(string id)
@@ -262,6 +271,7 @@ public sealed class RemoteBrowser : IScreenGrabber, IInputSink, IDisposable
                     if (gone == _active && _tabs.Count > 0 && !_disposed) next = _tabs[Math.Min(at, _tabs.Count - 1)];
                 }
                 _host.Forget(gone);
+                if (!_disposed) RememberClosed(gone); // when the viewer leaves, Dispose does it
                 if (next != null) Select(next);
                 else if (none)
                 {
@@ -520,6 +530,7 @@ public sealed class RemoteBrowser : IScreenGrabber, IInputSink, IDisposable
             mine = _tabs.ToArray();
         }
         _host.Ended -= OnHostEnded;
+        foreach (var c in mine) RememberClosed(c);
         if (_host.Leave())
         {
             _host.Unlisten(OnBrowserEvent);

@@ -113,7 +113,7 @@ public sealed class AppSettings
     public bool ShowPhoneNotifications { get; set; } = true;
     /// <summary>"Send to → גשר בלוטוס" in File Explorer's right-click menu.</summary>
     public bool SendToMenu { get; set; } = true;
-    /// <summary>Which browser the other device controls as "a separate browser": "edge" or "chrome" (the other one if it is missing).</summary>
+    /// <summary>Which browser the other device controls as "a separate browser": "edge" or "chrome" (the other one if it is missing). Google's account sync exists only in Chrome.</summary>
     public string Browser { get; set; } = "edge";
     /// <summary>The page the separate browser opens with.</summary>
     public string BrowserHome { get; set; } = "https://www.google.com";

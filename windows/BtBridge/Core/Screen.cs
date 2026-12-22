@@ -216,6 +216,10 @@ public sealed class ScreenSource
         try { Session.SendEvent(o); } catch { }
     }
 
+    /// <summary>The separate browser this device is viewing now, if any.</summary>
+    public static RemoteBrowser? BrowserOf(Session s) =>
+        Active.Values.Where(x => x.Session == s).Select(x => x.Owned).OfType<RemoteBrowser>().FirstOrDefault();
+
     public static void StopAll(Session? s = null)
     {
         foreach (var src in Active.Values)
