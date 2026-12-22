@@ -54,6 +54,9 @@ public sealed class Session
     /// <summary>The Wi-Fi link dropped while Bluetooth is still up.</summary>
     public event Action<Session>? WifiLost;
 
+    /// <summary>The computer's internet for the phone's own browser screen (PROTOCOL.md section 11). Set before the first link.</summary>
+    public NetRelay? Net { get; set; }
+
     private readonly IRequestHandler _handler;
     private readonly object _gate = new();
     private Link? _bt, _wifi;
@@ -183,6 +186,7 @@ public sealed class Session
             if (_wifi == link) { _wifi = null; wifiLost = true; }
             dead = _bt == null && _wifi == null;
         }
+        Net?.LinkClosed(link);
         foreach (var (id, e) in _sinks)
             if (dead || (e.Sticky && e.Link == link))
                 if (_sinks.TryRemove(id, out var gone)) gone.Sink.OnFail("החיבור נותק");
@@ -211,6 +215,7 @@ public sealed class Session
         foreach (var c in _outgoing.Values) c.Cancel();
         foreach (var e in _sinks.Values) e.Sink.OnFail("החיבור נסגר");
         _sinks.Clear();
+        Net?.StopAll();
         DropUsb();
         Log.Write($"session {PeerName} closed");
         OnClosed?.Invoke(this);
@@ -419,6 +424,9 @@ public sealed class Session
                 if (_outgoing.TryGetValue(id, out var c)) c.Cancel();
                 if (_sinks.TryRemove(id, out var cs)) cs.Sink.OnFail("בוטל בצד השני");
                 if (_cancelHandlers.TryRemove(id, out var ch)) ch();
+                break;
+            case Rec.Net:
+                Net?.OnRecord(link, id, body);
                 break;
             case Rec.Evt:
                 try

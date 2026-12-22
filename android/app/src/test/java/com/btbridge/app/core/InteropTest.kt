@@ -317,6 +317,120 @@ class InteropTest {
         }
     }
 
+    /** A site for the test: "/big" sends [big] bytes, "/count" answers how many bytes were posted, anything else what was asked. */
+    private class Site(private val big: ByteArray) : java.io.Closeable {
+        private val ss = ServerSocket(0, 64, InetAddress.getLoopbackAddress())
+        val port = ss.localPort
+        init {
+            Thread { while (true) { val c = runCatching { ss.accept() }.getOrNull() ?: break; Thread { runCatching { c.use(::serve) } }.start() } }
+                .apply { isDaemon = true }.start()
+        }
+
+        private fun serve(c: Socket) {
+            val input = c.getInputStream().buffered()
+            val head = StringBuilder()
+            while (!head.endsWith("\r\n\r\n")) head.append(input.read().also { if (it < 0) return }.toChar())
+            var left = Regex("Content-Length: (\\d+)").find(head)?.groupValues?.get(1)?.toInt() ?: 0
+            var count = 0
+            val buf = ByteArray(8192)
+            while (left > 0) { val n = input.read(buf, 0, minOf(left, buf.size)); if (n < 0) return; left -= n; count += n }
+            val body = when (head.split(' ')[1]) {
+                "/big" -> big
+                "/count" -> "$count".toByteArray()
+                else -> head.toString().toByteArray()
+            }
+            c.getOutputStream().run { write("HTTP/1.1 200 OK\r\nContent-Length: ${body.size}\r\n\r\n".toByteArray()); write(body); flush() }
+        }
+
+        override fun close() = ss.close()
+    }
+
+    /** PROTOCOL.md section 11: the phone's proxy, the real computer's side, and a site. */
+    @Test(timeout = 180_000)
+    fun internetThroughTheComputer() {
+        assumeTrue("INTEROP_EXE not set", exe != null)
+        val node = Node()
+        val state = Files.createTempDirectory("btb-cs").toFile()
+        val p = ProcessBuilder(exe, "server", state.path).redirectErrorStream(true).start()
+        val winOut = CopyOnWriteArrayList<String>()
+        val big = pattern(6_000_000)
+        val site = Site(big)
+        val reader = p.inputStream.bufferedReader(Charsets.UTF_8)
+        val port = reader.readLine().removePrefix("PORT ").trim().toInt()
+        val win = p.outputStream.bufferedWriter(Charsets.UTF_8)
+        Thread { reader.forEachLine { println("[win] $it"); winOut += it } }.apply { isDaemon = true }.start()
+        fun tell(line: String) {
+            win.write(line + "\n"); win.flush()
+            repeat(100) { if (winOut.none { it == "$line-DONE" }) Thread.sleep(50) }
+            assertTrue(line, winOut.any { it == "$line-DONE" })
+        }
+        val sock = Socket(InetAddress.getLoopbackAddress(), port)
+        val hr = Handshake.client(sock.getInputStream(), sock.getOutputStream(), node.me, node.store, "android", "AABBCCDDEE01") { _, _ -> PasswordAnswer(password, true) }
+        val s = node.add(hr, true, sock)
+        val proxy = LocalProxy { s }.also { it.start() }
+        try {
+            assertTrue("caps ${s.peerCaps}", s.has("net"))
+            assertTrue(s.request(JSONObject().put("op", "net")).optBoolean("ok"))
+            val auth = "Proxy-Authorization: Basic " + B64.encode("${proxy.user}:${proxy.password}".toByteArray()) + "\r\n"
+
+            /** Sends a request to the proxy, and returns the whole answer. */
+            fun ask(text: String, body: ByteArray = ByteArray(0)): Pair<String, ByteArray> = Socket("127.0.0.1", proxy.port).use { c ->
+                c.getOutputStream().run { write(text.toByteArray()); write(body); flush() }
+                val all = c.getInputStream().readBytes()
+                val end = (0..all.size - 4).first { all[it] == 13.toByte() && all[it + 1] == 10.toByte() && all[it + 2] == 13.toByte() && all[it + 3] == 10.toByte() }
+                String(all, 0, end, Charsets.UTF_8) to all.copyOfRange(end + 4, all.size)
+            }
+            fun get(path: String) = ask("GET http://127.0.0.1:${site.port}$path HTTP/1.1\r\nHost: x\r\n$auth\r\n")
+            /** The same through a tunnel, as for https. */
+            fun tunnel(path: String): ByteArray = Socket("127.0.0.1", proxy.port).use { c ->
+                c.getOutputStream().run { write("CONNECT 127.0.0.1:${site.port} HTTP/1.1\r\n$auth\r\n".toByteArray()); flush() }
+                val input = c.getInputStream()
+                fun head() = StringBuilder().apply { while (!endsWith("\r\n\r\n")) append(input.read().also { assertTrue("$this", it >= 0) }.toChar()) }.toString()
+                assertTrue(head().startsWith("HTTP/1.1 200 "))
+                c.getOutputStream().run { write("GET $path HTTP/1.1\r\nHost: x\r\n\r\n".toByteArray()); flush() }
+                head()
+                input.readBytes()
+            }
+
+            // The computer itself is closed to the phone's pages, by address and by name.
+            for (host in listOf("127.0.0.1", "localhost", "127.1", "[::1]", "[::ffff:127.0.0.1]", "192.168.1.1")) {
+                val (h, body) = ask("GET http://$host:${site.port}/ HTTP/1.1\r\n$auth\r\n")
+                assertTrue("$host: $h", h.startsWith("HTTP/1.1 502 ") && String(body).contains("חסומה"))
+            }
+            assertTrue(String(ask("GET http://no-such-site.invalid/ HTTP/1.1\r\n$auth\r\n").second).contains("לא נמצא"))
+
+            tell("NET-LOCAL")
+            val (_, asked) = get("/a?b")
+            assertEquals("GET /a?b HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n", String(asked))
+            assertTrue("big", get("/big").second.contentEquals(big))
+            assertTrue("big through a tunnel", tunnel("/big").contentEquals(big))
+            val (_, count) = ask("POST http://127.0.0.1:${site.port}/count HTTP/1.1\r\nContent-Length: ${big.size}\r\n$auth\r\n", big)
+            assertEquals("${big.size}", String(count))
+
+            // Many at once, as a page does, and small requests of the bridge still get through.
+            val good = java.util.concurrent.atomic.AtomicInteger()
+            val all = (1..30).map { Thread { if (tunnel("/big").contentEquals(big)) good.incrementAndGet() }.apply { start() } }
+            assertTrue(s.request(JSONObject().put("op", "log"), timeoutSec = 10).has("text"))
+            all.forEach { it.join() }
+            assertEquals(30, good.get())
+            assertTrue("port that nobody listens on", String(ask("GET http://127.0.0.1:1/ HTTP/1.1\r\n$auth\r\n").second).contains("לא מקבל"))
+
+            // Turned off on the computer: said when asked, and to a page that is open.
+            tell("NET-OFF")
+            assertEquals("denied", (runCatching { s.request(JSONObject().put("op", "net")) }.exceptionOrNull() as RemoteException).code)
+            assertTrue(String(get("/").second).contains("כבויה"))
+            tell("NET-ON")
+            assertTrue(get("/").first.startsWith("HTTP/1.1 200 "))
+        } finally {
+            proxy.close()
+            site.close()
+            s.close()
+            runCatching { p.outputStream.close() }
+            p.waitFor(5, TimeUnit.SECONDS)
+            p.destroy()
+        }
+    }
+
     @Test(timeout = 300_000)
     fun windowsServer_kotlinClient() {
         assumeTrue("INTEROP_EXE not set", exe != null)

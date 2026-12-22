@@ -19,6 +19,7 @@ if (mode == "icon")
 if (mode == "apptest") return AppTests.RunWindow();
 if (mode == "classictest") return AppTests.RunClassic();
 if (mode == "rtltest") return AppTests.RunClassic(rtl: true);
+if (mode == "nettest") return await NetTests.Run();
 if (mode == "webtest") return await NoAppTests.RunWeb();
 if (mode == "obextest") return await NoAppTests.RunObex();
 if (mode == "explorertest") return AppTests.RunExplorer(args[1]);
@@ -88,6 +89,18 @@ if (mode == "server")
         {
             // The "connect over Wi-Fi" window.
             bridge.AcceptNewOverWifi = line == "OPEN";
+            Console.WriteLine(line + "-DONE");
+        }
+        else if (line == "NET-LOCAL")
+        {
+            // The phone's pages may reach a site on this computer, only for the test.
+            bridge.MayReach = _ => true;
+            Console.WriteLine("NET-LOCAL-DONE");
+        }
+        else if (line is "NET-OFF" or "NET-ON")
+        {
+            bridge.Settings.AllowControl = line == "NET-ON";
+            if (line == "NET-OFF") foreach (var s in bridge.Sessions) s.Net?.StopAll(tell: true);
             Console.WriteLine(line + "-DONE");
         }
         else if (line == "RECONNECT")

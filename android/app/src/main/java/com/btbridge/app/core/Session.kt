@@ -78,6 +78,9 @@ class Session(hr: HandshakeResult, val peerAddress: String, val initiator: Boole
     }
     private val usbWork = ConcurrentHashMap<Int, UsbWork>()
 
+    /** Connections to the internet through this computer (PROTOCOL.md section 11). Only when it has "net". */
+    val net = NetClient(this)
+
     /** Last time a file or screen stream moved data (for closing an idle direct network). */
     @Volatile var lastDataActivity = System.currentTimeMillis()
         private set
@@ -130,6 +133,7 @@ class Session(hr: HandshakeResult, val peerAddress: String, val initiator: Boole
             if (wifi === link) { wifi = null; wifiLost = true }
             bt == null && wifi == null
         }
+        net.linkClosed(link)
         for ((id, e) in sinks) if (dead || (e.sticky && e.link === link)) sinks.remove(id)?.sink?.onFail("החיבור נותק")
         if (dead) close()
         else {
@@ -151,6 +155,7 @@ class Session(hr: HandshakeResult, val peerAddress: String, val initiator: Boole
         outgoing.values.forEach { it.cancel() }
         sinks.values.forEach { it.sink.onFail("החיבור נסגר") }
         sinks.clear()
+        net.closeAll()
         Log.w("session $peerName closed")
         onClosed?.invoke(this)
     }
@@ -307,6 +312,7 @@ class Session(hr: HandshakeResult, val peerAddress: String, val initiator: Boole
                 sinks.remove(id)?.sink?.onFail("בוטל בצד השני")
                 cancelHandlers.remove(id)?.invoke()
             }
+            Rec.NET -> net.onRecord(id, p)
             Rec.EVT -> try {
                 val ev = Rec.parseJson(p)
                 if (ev.str("ev") == "usb") usbProgress(ev.getInt("id"), ev.long("done")) else handler.onEvent(this, ev)

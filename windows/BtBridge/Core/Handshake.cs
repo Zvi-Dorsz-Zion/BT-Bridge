@@ -62,7 +62,9 @@ public static class Handshake
         "pages",
         // 0.7: what a browser's own screen around the page needs ("ui" in screen-open): the state of the page, search in
         // it, text fields and lists, its size, the site for phones, and "downloads" in "pages".
-        "web" };
+        "web",
+        // 0.7: the phone's own browser screen uses this computer's internet (PROTOCOL.md section 11).
+        "net" };
 
     /// <summary>PBKDF2 rounds a peer may ask for: fewer would make a captured proof easy to crack, more would freeze us.</summary>
     public const int MinIter = 10_000, MaxIter = 5_000_000;

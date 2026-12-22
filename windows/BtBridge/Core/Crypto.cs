@@ -139,7 +139,7 @@ public sealed class RecordCodec
 public static class Rec
 {
     public const byte Req = 1, Res = 2, Data = 3, End = 4, Cancel = 5, Ping = 6, Pong = 7,
-        Evt = 8, Done = 9, Auth = 10, AuthResult = 11;
+        Evt = 8, Done = 9, Auth = 10, AuthResult = 11, Net = 12;
 
     public static byte[] Make(byte type, uint id, ReadOnlySpan<byte> body)
     {

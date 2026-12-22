@@ -308,7 +308,11 @@ public sealed class SettingsWindow : DialogBase
         st.Save();
         App.Core.ApplyWifiOnly();
         if (sendToChanged) ShellSend.Sync(st.SendToMenu);
-        if (!st.AllowControl) ScreenSource.StopAll();
+        if (!st.AllowControl)
+        {
+            ScreenSource.StopAll();
+            foreach (var s in App.Core.Sessions) s.Net?.StopAll(tell: true);
+        }
         try { Startup.Enabled = _startup.IsChecked == true; }
         catch (Exception ex) { ShowError("לא הצלחתי לשנות את ההפעלה עם המחשב: " + Heb.Of(ex)); return false; }
         return true;

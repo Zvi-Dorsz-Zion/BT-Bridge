@@ -39,6 +39,8 @@ public sealed class Bridge : IRequestHandler
     public Func<IScreenGrabber> Grabber { get; set; } = () => new GdiGrabber();
     public IInputSink Input { get; set; } = new WinInput();
     public ITileCodec Codec { get; } = new GdiTileCodec();
+    /// <summary>Which addresses the phone's pages may reach through this computer. Tests replace it, to use a site on this computer.</summary>
+    public Func<IPAddress, bool> MayReach { get; set; } = NetAddress.MayReach;
 
     private readonly Lockout _lockout = new();
     private readonly List<Session> _sessions = new();
@@ -424,6 +426,7 @@ public sealed class Bridge : IRequestHandler
             }
         }
         var s = new Session(hr, addr, initiator, this) { WifiAddress = wifiAddress };
+        s.Net = new NetRelay(s, () => Settings.AllowControl, a => MayReach(a));
         List<Session> older;
         lock (_sessions)
         {
@@ -529,6 +532,11 @@ public sealed class Bridge : IRequestHandler
                     throw new RemoteException("denied", "השליטה במחשב הזה כבויה בהגדרות של גשר בלוטוס במחשב");
                 // The browser this device is looking at, also when the setting was changed meanwhile.
                 return await BrowserPages.HandleAsync(ScreenSource.BrowserOf(s)?.Kind ?? Settings.Browser, Settings.DownloadDir, req);
+            case "net":
+                // Asked before the phone opens its own browser screen, to explain a refusal (PROTOCOL.md section 11).
+                if (!Settings.AllowControl)
+                    throw new RemoteException("denied", "השליטה במחשב הזה כבויה בהגדרות של גשר בלוטוס במחשב");
+                return new JsonObject { ["ok"] = true };
             case "direct":
                 throw new RemoteException("unsupported", "רשת ישירה נפתחת רק בטלפון");
             case "ring":
