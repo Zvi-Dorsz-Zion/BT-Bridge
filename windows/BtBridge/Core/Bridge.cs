@@ -466,12 +466,20 @@ public sealed class Bridge : IRequestHandler
                     throw new RemoteException("denied", "השליטה במחשב הזה כבויה בהגדרות של גשר בלוטוס במחשב");
                 ScreenSource src;
                 string mode = "screen";
+                bool cancelled = false;
                 if (req["browser"]?.GetValue<bool>() == true)
                 {
                     // A separate browser that only the other device sees (PROTOCOL.md section 7).
                     int vw = Math.Clamp(req["vw"]?.GetValue<int>() ?? 412, 320, 1600), vh = Math.Clamp(req["vh"]?.GetValue<int>() ?? 860, 400, 2400);
-                    var b = await RemoteBrowser.StartAsync(Settings.Browser, Settings.DownloadDir, Settings.BrowserHome, vw, vh,
-                        touch: req["touch"]?.GetValue<bool>() == true, withTabs: req["tabs"]?.GetValue<bool>() == true);
+                    // Opening takes seconds. A viewer that gave up meanwhile must not leave the browser open behind it.
+                    s.ExpectCancel(id, () => Volatile.Write(ref cancelled, true));
+                    RemoteBrowser b;
+                    try
+                    {
+                        b = await RemoteBrowser.StartAsync(Settings.Browser, Settings.DownloadDir, Settings.BrowserHome, vw, vh,
+                            touch: req["touch"]?.GetValue<bool>() == true, withTabs: req["tabs"]?.GetValue<bool>() == true);
+                    }
+                    catch { s.ForgetCancel(id); throw; }
                     src = new ScreenSource(s, id, b, b, Codec, req) { Program = "דפדפן נפרד", Owned = b };
                     b.PageChanged += (url, title) => src.Info(new JsonObject { ["url"] = url, ["title"] = title });
                     b.TabsChanged += tabs => src.Info(new JsonObject { ["tabs"] = tabs });
@@ -492,14 +500,24 @@ public sealed class Bridge : IRequestHandler
                 var mons = new JsonArray();
                 foreach (var m in src.Monitors())
                     mons.Add(new JsonObject { ["i"] = m.Index, ["name"] = m.Name, ["w"] = m.W, ["h"] = m.H, ["primary"] = m.Primary });
-                s.Reply(id, new JsonObject { ["ok"] = true, ["kind"] = "windows", ["monitors"] = mons, ["mode"] = mode });
+                try { s.Reply(id, new JsonObject { ["ok"] = true, ["kind"] = "windows", ["monitors"] = mons, ["mode"] = mode }); }
+                catch { s.ForgetCancel(id); src.Owned?.Dispose(); throw; }
                 src.Start();
-                (src.Owned as RemoteBrowser)?.PushTabs(force: true); // the viewer is listening only now
+                if (src.Owned is RemoteBrowser rb)
+                {
+                    rb.Ended += src.Stop;
+                    if (Volatile.Read(ref cancelled) || s.Closed || !rb.Alive)
+                    {
+                        src.Stop();
+                        return null;
+                    }
+                    rb.PushTabs(force: true); // the viewer is listening only now
+                }
                 Notice?.Invoke(src.IsFullScreen ? $"{DisplayName(s)} צופה במסך ושולט בו" : $"{DisplayName(s)} שולט ב: {src.Program}");
                 return null;
             }
             case "windows":
-                return new JsonObject { ["ok"] = true, ["items"] = AppWindows.List(), ["browser"] = RemoteBrowser.FindBrowser(Settings.Browser) != null };
+                return new JsonObject { ["ok"] = true, ["items"] = AppWindows.List(), ["browser"] = BrowserHost.FindBrowser(Settings.Browser) != null };
             case "direct":
                 throw new RemoteException("unsupported", "רשת ישירה נפתחת רק בטלפון");
             case "ring":

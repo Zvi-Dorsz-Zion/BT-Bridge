@@ -169,7 +169,7 @@ static class AppTests
     public static async Task<int> RunBrowser(string prefer)
     {
         // Never the real profile: the user's logins live there.
-        RemoteBrowser.ProfileDir = Path.Combine(Path.GetTempPath(), "btb-test-profile");
+        BrowserHost.ProfileDir = Path.Combine(Path.GetTempPath(), "btb-test-profile");
         const string html = "<meta name=viewport content='width=device-width,initial-scale=1'><body style='margin:0'>"
             + "<button style='position:absolute;left:10px;top:10px;width:200px;height:60px' onclick=\"document.title='clicked'\">x</button>"
             + "<input style='position:absolute;left:10px;top:100px;width:200px;height:40px' oninput=\"document.title='typed:'+this.value\">"
@@ -221,9 +221,10 @@ static class AppTests
             Console.WriteLine($"SEARCH {(href.Contains("/sorry/") ? "BLOCKED by Google" : "ok")} title={title}");
         }
         finally { b.Dispose(); }
-        RemoteBrowser.WaitClosed(TimeSpan.FromSeconds(15));
+        BrowserHost.WaitClosed(TimeSpan.FromSeconds(15));
         fails += await RunBrowserKeepsLogin(prefer);
         fails += await RunBrowserTabs(prefer);
+        fails += await RunBrowserShared(prefer);
         fails += await RunBrowserTouch(prefer);
         fails += await RunBrowserShrunk(prefer, touch: true);
         fails += await RunBrowserShrunk(prefer, touch: false);
@@ -380,7 +381,118 @@ static class AppTests
             Check("TABS-LAST", Wait(() => tabs.Count == 1 && Active().Length > 0));
         }
         finally { b.Dispose(); }
-        RemoteBrowser.WaitClosed(TimeSpan.FromSeconds(15));
+        BrowserHost.WaitClosed(TimeSpan.FromSeconds(15));
+        return fails;
+    }
+
+    /// <summary>
+    /// One browser for everyone (0.7): two phones at once and a tab in the background. Each sees only its own tabs, both
+    /// pictures move together, the login is shared, and the browser closes only after the last one has left.
+    /// </summary>
+    private static async Task<int> RunBrowserShared(string prefer)
+    {
+        // A page that keeps changing (its picture must keep changing too), with a cookie set by its address.
+        var site = new System.Net.Sockets.TcpListener(System.Net.IPAddress.Loopback, 0);
+        site.Start();
+        int port = ((System.Net.IPEndPoint)site.LocalEndpoint).Port;
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                while (true)
+                {
+                    using var c = await site.AcceptTcpClientAsync();
+                    var st = c.GetStream();
+                    await st.ReadAsync(new byte[8192]);
+                    var body = "<title>live</title><meta name=viewport content='width=device-width,initial-scale=1'>"
+                        + "<h1 id=n>0</h1><script>var k=0;setInterval(function(){k++;n.textContent=k;document.body.style.background=k%2?'#fff':'#36c'},100)</script>";
+                    await st.WriteAsync(System.Text.Encoding.ASCII.GetBytes("HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: " + body.Length + "\r\nConnection: close\r\n\r\n" + body));
+                }
+            }
+            catch { }
+        });
+        var url = $"http://127.0.0.1:{port}/";
+        var dir = Path.Combine(Path.GetTempPath(), "btb-browser-test");
+        int fails = 0;
+        void Check(string name, bool ok) { Console.WriteLine($"{name} {(ok ? "ok" : "FAILED")}"); if (!ok) fails++; }
+        bool Wait(Func<bool> f) { for (int i = 0; i < 80 && !f(); i++) Thread.Sleep(100); return f(); }
+        static string Read(Func<Task<string>> f) { try { return f().Result; } catch { return ""; } }
+        // How many different pictures come in two seconds.
+        static int Moves(RemoteBrowser b)
+        {
+            int n = 0;
+            int[]? last = null;
+            for (int i = 0; i < 20; i++)
+            {
+                var px = b.Grab(0, 40, 70);
+                if (px != null && (last == null || !px.AsSpan().SequenceEqual(last))) n++;
+                last = px;
+                Thread.Sleep(100);
+            }
+            return n;
+        }
+        RemoteBrowser? a = null, z = null;
+        BackgroundTab? back = null;
+        try
+        {
+            // Opened together: both must land in the same browser.
+            var both = await Task.WhenAll(RemoteBrowser.StartAsync(prefer, dir, url, 400, 700, withTabs: true),
+                RemoteBrowser.StartAsync(prefer, dir, url, 360, 640, withTabs: true));
+            a = both[0];
+            z = both[1];
+            JsonArray tabsA = new(), tabsZ = new();
+            a.TabsChanged += t => tabsA = t;
+            z.TabsChanged += t => tabsZ = t;
+            back = await BackgroundTab.OpenAsync(prefer, dir, url);
+            Check("SHARED-OPEN", Wait(() => Read(() => a.Eval("document.title")) == "live" && Read(() => z.Eval("document.title")) == "live"
+                && Read(() => back.Eval("document.title")) == "live"));
+            Check("SHARED-SIZE", Read(() => a.Eval("String(innerWidth)")) == "400" && Read(() => z.Eval("String(innerWidth)")) == "360");
+            Check("SHARED-IDENTITY", !Read(() => back.Eval("navigator.userAgent")).Contains("Headless"));
+            Check("SHARED-PROMISE", Read(() => back.Eval("new Promise(function(r){setTimeout(function(){r('later')},300)})")) == "later");
+
+            await a.Eval("document.cookie='who=me; max-age=600'");
+            Check("SHARED-LOGIN", Read(() => z.Eval("document.cookie")).Contains("who=me") && Read(() => back.Eval("document.cookie")).Contains("who=me"));
+
+            // A new tab of one phone must not take the other's window.
+            a.Input(new JsonObject { ["t"] = "tab-new", ["url"] = url }, a.Monitors()[0], 0, 0, false);
+            Wait(() => tabsA.Count == 2);
+            z.PushTabs(force: true);
+            Check("SHARED-OWN-TABS", tabsA.Count == 2 && tabsZ.Count == 1);
+            Wait(() => a.Grab(0, 40, 70) != null && z.Grab(0, 40, 70) != null);
+            var moves = await Task.WhenAll(Task.Run(() => Moves(a)), Task.Run(() => Moves(z)));
+            Console.WriteLine($"SHARED moves {moves[0]}, {moves[1]}");
+            Check("SHARED-PICTURES", moves[0] >= 5 && moves[1] >= 5);
+
+            a.Dispose();
+            Thread.Sleep(1500);
+            Check("SHARED-ONE-LEFT", z.Alive && Read(() => z.Eval("document.title")) == "live" && Moves(z) >= 5);
+            z.Dispose();
+            Thread.Sleep(1500);
+            var k1 = Read(() => back.Eval("String(k)"));
+            Thread.Sleep(1000);
+            var k2 = Read(() => back.Eval("String(k)"));
+            Check("SHARED-BACKGROUND", int.TryParse(k1, out var n1) && int.TryParse(k2, out var n2) && n2 - n1 >= 5);
+
+            back.Dispose();
+            BrowserHost.WaitClosed(TimeSpan.FromSeconds(15));
+            Check("SHARED-CLOSED", !z.Alive && !File.Exists(Path.Combine(BrowserHost.ProfileFor(BrowserHost.FindBrowser(prefer)!), "lockfile")));
+
+            // Opened again while the last one is still closing: waits for it, and gets the same logins.
+            var c1 = await RemoteBrowser.StartAsync(prefer, dir, url, 400, 700);
+            c1.Dispose();
+            var c2 = await RemoteBrowser.StartAsync(prefer, dir, url, 400, 700);
+            Check("SHARED-REOPEN", Wait(() => Read(() => c2.Eval("document.cookie")).Contains("who=me")));
+            c2.Dispose();
+        }
+        catch (Exception ex) { Console.WriteLine("SHARED FAILED " + ex.Message); fails++; }
+        finally
+        {
+            a?.Dispose();
+            z?.Dispose();
+            back?.Dispose();
+            site.Stop();
+        }
+        BrowserHost.WaitClosed(TimeSpan.FromSeconds(15));
         return fails;
     }
 
@@ -420,7 +532,7 @@ static class AppTests
                 var b = await RemoteBrowser.StartAsync(prefer, dir, url, 400, 700);
                 for (int i = 0; i < 50 && b.Eval("document.title").Result != "ok"; i++) Thread.Sleep(100);
                 b.Dispose();
-                RemoteBrowser.WaitClosed(TimeSpan.FromSeconds(15));
+                BrowserHost.WaitClosed(TimeSpan.FromSeconds(15));
             }
             bool ok = lastCookie.Contains("stay=1");
             Console.WriteLine($"KEEPS-LOGIN {(ok ? "ok" : "FAILED, sent: " + lastCookie)}");

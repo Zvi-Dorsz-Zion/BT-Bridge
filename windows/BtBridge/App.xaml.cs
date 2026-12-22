@@ -136,7 +136,7 @@ public partial class App : Application
         foreach (var s in Core.Sessions) s.Close();
         // The separate browser writes its logins as it closes: give it the time before this program ends.
         _main?.Hide();
-        RemoteBrowser.WaitClosed(TimeSpan.FromSeconds(12));
+        BrowserHost.CloseAll(TimeSpan.FromSeconds(12));
         Shutdown();
     }
 }

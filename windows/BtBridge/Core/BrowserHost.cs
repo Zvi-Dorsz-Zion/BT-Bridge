@@ -1,0 +1,495 @@
+using System.Diagnostics;
+using System.Net.Http;
+using System.Net.WebSockets;
+using System.Text;
+using System.Text.Json.Nodes;
+
+namespace BtBridge.Core;
+
+/// <summary>
+/// The separate browser itself: one running Edge (or Chrome) per profile, without a window, shared by everyone who needs
+/// it: the phones that view it (<see cref="RemoteBrowser"/>) and tabs that work in the background
+/// (<see cref="BackgroundTab"/>). It opens for the first one and closes after the last one has left, so all of them see
+/// the same logins. Each one has tabs of its own and never touches the others'.
+/// </summary>
+public sealed class BrowserHost
+{
+    /// <summary>Edge's profile; Chrome's is next to it. Settable for the tests, which must never run on the user's profile (the logins live there).</summary>
+    public static string ProfileDir { get; set; } =
+        Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "BtBridge", "דפדפן");
+
+    /// <summary>Edge and Chrome must not open each other's profile: each has its own way to store logins.</summary>
+    public static string ProfileFor(string exe) =>
+        Path.GetFileName(exe).Equals("chrome.exe", StringComparison.OrdinalIgnoreCase) ? ProfileDir + " כרום" : ProfileDir;
+
+    /// <summary>The running browsers, by profile.</summary>
+    private static readonly Dictionary<string, BrowserHost> Hosts = new(StringComparer.OrdinalIgnoreCase);
+    /// <summary>One start at a time: two phones that open it together must get the same browser.</summary>
+    private static readonly SemaphoreSlim StartGate = new(1);
+    private static readonly List<Task> Closing = new();
+
+    private readonly string _profile;
+    private readonly Process _proc;
+    /// <summary>The browser's real process: Edge hands over to another process right after it starts, and ours ends.</summary>
+    private Process? _main;
+    private readonly int _port;
+    private readonly CancellationTokenSource _cts = new();
+    private BrowserConn _browser = null!;
+    private string _userAgent = "";
+    private volatile bool _alive;
+
+    private readonly object _gate = new();
+    private int _users = 1; // the one it was started for
+    private Task? _closing;
+    private readonly List<BrowserConn> _conns = new();
+    private readonly List<Action<string, JsonObject>> _listeners = new();
+
+    /// <summary>The browser ended by itself (crashed, or was closed from outside), not because everyone left.</summary>
+    public event Action? Ended;
+
+    public bool Alive => _alive;
+
+    private BrowserHost(string profile, Process proc, int port)
+    {
+        _profile = profile;
+        _proc = proc;
+        _port = port;
+    }
+
+    /// <summary>Finds Edge or Chrome. <paramref name="prefer"/> is "edge" or "chrome".</summary>
+    public static string? FindBrowser(string prefer)
+    {
+        string pf = Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles);
+        string pf86 = Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86);
+        string local = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+        var edge = new[] { Path.Combine(pf86, @"Microsoft\Edge\Application\msedge.exe"), Path.Combine(pf, @"Microsoft\Edge\Application\msedge.exe") };
+        var chrome = new[] { Path.Combine(pf, @"Google\Chrome\Application\chrome.exe"), Path.Combine(pf86, @"Google\Chrome\Application\chrome.exe"),
+            Path.Combine(local, @"Google\Chrome\Application\chrome.exe") };
+        var order = prefer == "chrome" ? chrome.Concat(edge) : edge.Concat(chrome);
+        return order.FirstOrDefault(File.Exists);
+    }
+
+    // ---------------------------------------------------------------- who uses it
+
+    /// <summary>
+    /// The running browser, or a new one if it isn't open. Everyone who called this calls <see cref="Leave"/> exactly once.
+    /// </summary>
+    public static async Task<BrowserHost> UseAsync(string prefer, string downloadDir)
+    {
+        var exe = FindBrowser(prefer) ?? throw new RemoteException("notfound", "לא נמצא במחשב דפדפן אדג' או כרום");
+        var profile = ProfileFor(exe);
+        Directory.CreateDirectory(downloadDir);
+        await StartGate.WaitAsync().ConfigureAwait(false);
+        try
+        {
+            BrowserHost? h;
+            lock (Hosts) Hosts.TryGetValue(profile, out h);
+            if (h != null && h.TryJoin())
+            {
+                h._browser.Fire("Browser.setDownloadBehavior", Downloads(downloadDir));
+                return h;
+            }
+            // It is closing now (or died): it lets go of the profile, with the user's logins, only when it has ended.
+            if (h != null) await h.CloseAsync().ConfigureAwait(false);
+            h = await StartIn(profile, exe, downloadDir).ConfigureAwait(false);
+            lock (Hosts) Hosts[profile] = h;
+            return h;
+        }
+        finally { StartGate.Release(); }
+    }
+
+    private bool TryJoin()
+    {
+        lock (_gate)
+        {
+            if (_closing != null || !_alive) return false;
+            _users++;
+            return true;
+        }
+    }
+
+    /// <summary>One user less. Returns true when the browser closes now, together with all of its tabs.</summary>
+    public bool Leave()
+    {
+        lock (_gate)
+            if (--_users > 0) return _closing != null;
+        CloseAsync();
+        return true;
+    }
+
+    // ---------------------------------------------------------------- opening
+
+    private static JsonObject Downloads(string dir) => new() { ["behavior"] = "allow", ["downloadPath"] = dir };
+
+    private static async Task<BrowserHost> StartIn(string profileDir, string exe, string downloadDir)
+    {
+        Directory.CreateDirectory(profileDir);
+        var portFile = Path.Combine(profileDir, "DevToolsActivePort");
+        try { File.Delete(portFile); } catch { }
+        // Its own profile: the remote control interface doesn't open on the everyday profile, and this way
+        // the user's own browser stays untouched. Logins made here are kept for next time.
+        var psi = new ProcessStartInfo(exe)
+        {
+            UseShellExecute = false,
+            ArgumentList =
+            {
+                "--headless=new", "--remote-debugging-port=0", "--remote-allow-origins=*", $"--user-data-dir={profileDir}",
+                "--no-first-run", "--no-default-browser-check", "--window-size=1280,900",
+                // Sites (Google search among them) block browsers that announce they are driven by a program.
+                "--disable-blink-features=AutomationControlled",
+                // An empty page that belongs to nobody: the browser would end with its last tab.
+                "about:blank",
+            },
+        };
+        var proc = Process.Start(psi) ?? throw new IOException("הדפדפן לא נפתח");
+        // Tied to this program: if it ends (even by crashing), Windows closes the hidden browser too, so it can't
+        // stay behind holding its profile (which kept the next start from opening).
+        KillWithUs(proc);
+        BrowserHost? h = null;
+        try
+        {
+            int port = 0;
+            for (int i = 0; i < 100 && port == 0; i++)
+            {
+                await Task.Delay(100).ConfigureAwait(false);
+                try { if (File.Exists(portFile)) int.TryParse(File.ReadLines(portFile).FirstOrDefault(), out port); } catch { }
+            }
+            if (port == 0) throw new IOException("הדפדפן לא פתח את ממשק השליטה");
+            using var http = new HttpClient { Timeout = TimeSpan.FromSeconds(5) };
+            JsonObject? page = null;
+            for (int i = 0; i < 30 && page == null; i++)
+            {
+                string json;
+                try { json = await http.GetStringAsync($"http://127.0.0.1:{port}/json/list").ConfigureAwait(false); }
+                catch (HttpRequestException) when (i < 29)
+                {
+                    // The browser restarted itself right after opening (it does after updating): it writes a new port.
+                    await Task.Delay(300).ConfigureAwait(false);
+                    try { if (File.Exists(portFile) && int.TryParse(File.ReadLines(portFile).FirstOrDefault(), out var p2)) port = p2; } catch { }
+                    continue;
+                }
+                var list = JsonNode.Parse(json) as JsonArray;
+                page = list?.OfType<JsonObject>().FirstOrDefault(o => o["type"]?.GetValue<string>() == "page");
+                if (page == null) await Task.Delay(200).ConfigureAwait(false);
+            }
+            if (page == null) throw new IOException("לא נמצא דף בדפדפן");
+            h = new BrowserHost(profileDir, proc, port);
+            var ver = JsonNode.Parse(await http.GetStringAsync($"http://127.0.0.1:{port}/json/version").ConfigureAwait(false)) as JsonObject
+                ?? throw new IOException("הדפדפן לא ענה");
+            h._browser = new BrowserConn("", h._cts.Token, h.OnEvent, h.OnConnectionEnd);
+            h._alive = true;
+            await h._browser.Connect(ver["webSocketDebuggerUrl"]!.GetValue<string>()).ConfigureAwait(false);
+            h._userAgent = ver["User-Agent"]?.GetValue<string>()?.Replace("HeadlessChrome", "Chrome") ?? "";
+            await h.FindMainProcess().ConfigureAwait(false);
+            await h._browser.Call("Target.setDiscoverTargets", new JsonObject { ["discover"] = true }).ConfigureAwait(false);
+            await h._browser.Call("Browser.setDownloadBehavior", Downloads(downloadDir)).ConfigureAwait(false);
+            return h;
+        }
+        catch
+        {
+            h?._cts.Cancel();
+            try { h?._main?.Kill(true); } catch { }
+            try { proc.Kill(true); } catch { }
+            throw;
+        }
+    }
+
+    private async Task FindMainProcess()
+    {
+        try
+        {
+            var r = await _browser.Call("SystemInfo.getProcessInfo").ConfigureAwait(false);
+            var pid = (r["processInfo"] as JsonArray)?.OfType<JsonObject>()
+                .FirstOrDefault(x => x["type"]?.GetValue<string>() == "browser")?["id"]?.GetValue<int>();
+            if (pid == null) return;
+            var p = Process.GetProcessById(pid.Value);
+            _ = p.Handle; // holds on to this very process, even if its number is given to another one later
+            _main = p;
+        }
+        catch (Exception ex) { Log.Write("browser process: " + ex.Message); }
+    }
+
+    // ---------------------------------------------------------------- tabs, for whoever uses the browser
+
+    /// <summary>Opens an empty tab and connects to it. The size is in page pixels.</summary>
+    internal async Task<BrowserConn> CreateTab(int w, int h, Action<BrowserConn, string, JsonObject> onEvent)
+    {
+        // Always in a (hidden) window of its own. Only one tab in a window is drawn, and without this a new tab lands in
+        // whichever window was opened last: the other phone's, whose picture would freeze.
+        var r = await _browser.Call("Target.createTarget", new JsonObject
+        {
+            ["url"] = "about:blank", ["newWindow"] = true, ["width"] = w, ["height"] = h,
+        }).ConfigureAwait(false);
+        var id = r["targetId"]!.GetValue<string>();
+        try { return await Attach(id, onEvent).ConfigureAwait(false); }
+        catch { CloseTarget(id); throw; }
+    }
+
+    /// <summary>Connects to a tab that is already open (one that a page opened).</summary>
+    internal async Task<BrowserConn> Attach(string id, Action<BrowserConn, string, JsonObject> onEvent)
+    {
+        var c = new BrowserConn(id, _cts.Token, onEvent);
+        lock (_conns) _conns.Add(c);
+        try
+        {
+            await c.Connect($"ws://127.0.0.1:{_port}/devtools/page/{id}").ConfigureAwait(false);
+            await c.Call("Page.enable").ConfigureAwait(false);
+            // Without the word "Headless" sites treat it as an ordinary browser.
+            if (_userAgent.Length > 0) await c.Call("Emulation.setUserAgentOverride", new JsonObject { ["userAgent"] = _userAgent }).ConfigureAwait(false);
+            return c;
+        }
+        catch { Forget(c); throw; }
+    }
+
+    internal void CloseTarget(string id) => _browser.Fire("Target.closeTarget", new JsonObject { ["targetId"] = id });
+
+    /// <summary>The tab is gone: closes the connection to it.</summary>
+    internal void Forget(BrowserConn c)
+    {
+        lock (_conns) _conns.Remove(c);
+        c.Close();
+    }
+
+    /// <summary>
+    /// News about every tab in the browser ("Target.…"), other users' tabs included: a listener answers only for its own.
+    /// </summary>
+    internal void Listen(Action<string, JsonObject> on) { lock (_listeners) _listeners.Add(on); }
+    internal void Unlisten(Action<string, JsonObject> on) { lock (_listeners) _listeners.Remove(on); }
+
+    private void OnEvent(BrowserConn self, string method, JsonObject p)
+    {
+        Action<string, JsonObject>[] all;
+        lock (_listeners) all = _listeners.ToArray();
+        foreach (var on in all)
+            try { on(method, p); }
+            catch (Exception ex) { Log.Write("browser event: " + ex.Message); }
+    }
+
+    private void OnConnectionEnd()
+    {
+        _alive = false;
+        lock (_gate) if (_closing != null) return;
+        if (_cts.IsCancellationRequested) return;
+        Log.Write("browser: ended by itself");
+        foreach (var on in Ended?.GetInvocationList() ?? Array.Empty<Delegate>())
+            try { ((Action)on)(); }
+            catch (Exception ex) { Log.Write("browser ended: " + ex.Message); }
+    }
+
+    // ---------------------------------------------------------------- closing
+
+    /// <summary>
+    /// In the background: this is often called from the window's thread (the "stop" button), which must not
+    /// freeze for the seconds the browser takes to close.
+    /// </summary>
+    private Task CloseAsync()
+    {
+        lock (_gate)
+        {
+            if (_closing != null) return _closing;
+            var t = _closing = Task.Run(Close);
+            lock (Closing) Closing.Add(t);
+            _ = t.ContinueWith(x => { lock (Closing) Closing.Remove(x); }, TaskScheduler.Default);
+            return t;
+        }
+    }
+
+    private void Close()
+    {
+        try { _browser.Send(new JsonObject { ["id"] = _browser.NextId(), ["method"] = "Browser.close" }).Wait(1000); } catch { }
+        // Let it finish by itself: closing is when it writes its cookies, so forcing it can lose a login.
+        if (!WaitGone(10_000))
+        {
+            Log.Write("browser: did not close in time, forcing");
+            try { (_main ?? _proc).Kill(true); } catch { }
+            WaitGone(2_000);
+        }
+        _cts.Cancel();
+        BrowserConn[] all;
+        lock (_conns) { all = _conns.ToArray(); _conns.Clear(); }
+        foreach (var c in all) c.Close();
+        _browser.Close();
+        lock (Hosts) if (Hosts.TryGetValue(_profile, out var h) && h == this) Hosts.Remove(_profile);
+    }
+
+    private bool WaitGone(int ms)
+    {
+        if (_main != null)
+            try { return _main.WaitForExit(ms); } catch { }
+        // The real process isn't known: the browser holds this file for as long as it uses the profile.
+        var file = Path.Combine(_profile, "lockfile");
+        for (long end = Environment.TickCount64 + ms; File.Exists(file); Thread.Sleep(50))
+            if (Environment.TickCount64 > end) return false;
+        return true;
+    }
+
+    /// <summary>
+    /// Waits for browsers that are closing. Before this program ends: when it ends, Windows closes whatever is left of
+    /// the browser at once, and what the browser hasn't written yet (a new login) would be lost.
+    /// </summary>
+    public static void WaitClosed(TimeSpan most)
+    {
+        Task[] all;
+        lock (Closing) all = Closing.ToArray();
+        try { if (all.Length > 0) Task.WaitAll(all, most); } catch (Exception ex) { Log.Write("browser close wait: " + ex.Message); }
+    }
+
+    /// <summary>This program is ending: closes the browsers even if someone still uses them, and waits for them.</summary>
+    public static void CloseAll(TimeSpan most)
+    {
+        BrowserHost[] all;
+        lock (Hosts) all = Hosts.Values.ToArray();
+        foreach (var h in all) h.CloseAsync();
+        WaitClosed(most);
+    }
+
+    // ---------------------------------------------------------------- closing together with this program
+
+    private static readonly object JobGate = new();
+    private static IntPtr _job;
+
+    private static void KillWithUs(Process p)
+    {
+        try
+        {
+            lock (JobGate)
+            {
+                if (_job == IntPtr.Zero)
+                {
+                    var job = CreateJobObject(IntPtr.Zero, null);
+                    var info = new JOBOBJECT_EXTENDED_LIMIT_INFORMATION();
+                    info.BasicLimitInformation.LimitFlags = 0x2000; // JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
+                    int size = System.Runtime.InteropServices.Marshal.SizeOf(info);
+                    if (!SetInformationJobObject(job, 9 /* JobObjectExtendedLimitInformation */, ref info, (uint)size))
+                        throw new IOException("job info " + System.Runtime.InteropServices.Marshal.GetLastWin32Error());
+                    _job = job;
+                }
+            }
+            if (!AssignProcessToJobObject(_job, p.Handle)) Log.Write("browser job: " + System.Runtime.InteropServices.Marshal.GetLastWin32Error());
+        }
+        catch (Exception ex) { Log.Write("browser job: " + ex.Message); }
+    }
+
+    [System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Sequential)]
+    private struct JOBOBJECT_BASIC_LIMIT_INFORMATION
+    {
+        public long PerProcessUserTimeLimit, PerJobUserTimeLimit;
+        public uint LimitFlags;
+        public UIntPtr MinimumWorkingSetSize, MaximumWorkingSetSize;
+        public uint ActiveProcessLimit;
+        public UIntPtr Affinity;
+        public uint PriorityClass, SchedulingClass;
+    }
+
+    [System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Sequential)]
+    private struct IO_COUNTERS
+    {
+        public ulong ReadOperationCount, WriteOperationCount, OtherOperationCount, ReadTransferCount, WriteTransferCount, OtherTransferCount;
+    }
+
+    [System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Sequential)]
+    private struct JOBOBJECT_EXTENDED_LIMIT_INFORMATION
+    {
+        public JOBOBJECT_BASIC_LIMIT_INFORMATION BasicLimitInformation;
+        public IO_COUNTERS IoInfo;
+        public UIntPtr ProcessMemoryLimit, JobMemoryLimit, PeakProcessMemoryUsed, PeakJobMemoryUsed;
+    }
+
+    [System.Runtime.InteropServices.DllImport("kernel32.dll", CharSet = System.Runtime.InteropServices.CharSet.Unicode, SetLastError = true)]
+    private static extern IntPtr CreateJobObject(IntPtr attrs, string? name);
+
+    [System.Runtime.InteropServices.DllImport("kernel32.dll", SetLastError = true)]
+    private static extern bool SetInformationJobObject(IntPtr job, int infoClass, ref JOBOBJECT_EXTENDED_LIMIT_INFORMATION info, uint size);
+
+    [System.Runtime.InteropServices.DllImport("kernel32.dll", SetLastError = true)]
+    private static extern bool AssignProcessToJobObject(IntPtr job, IntPtr process);
+}
+
+/// <summary>One connection to the browser's control interface: to the browser itself, or to one tab.</summary>
+internal sealed class BrowserConn(string id, CancellationToken stop, Action<BrowserConn, string, JsonObject> onEvent, Action? onEnd = null)
+{
+    public string Id { get; } = id;
+    public string Url = "", Title = "";
+    private readonly ClientWebSocket _ws = new();
+    private readonly SemaphoreSlim _gate = new(1);
+    private readonly Dictionary<int, TaskCompletionSource<JsonObject>> _calls = new();
+    private int _next;
+
+    public async Task Connect(string url)
+    {
+        await _ws.ConnectAsync(new Uri(url), CancellationToken.None).ConfigureAwait(false);
+        _ = ReadLoop();
+    }
+
+    public async Task<JsonObject> Call(string method, JsonObject? args = null)
+    {
+        var tcs = new TaskCompletionSource<JsonObject>(TaskCreationOptions.RunContinuationsAsynchronously);
+        int id;
+        lock (_calls) { id = ++_next; _calls[id] = tcs; }
+        await Send(new JsonObject { ["id"] = id, ["method"] = method, ["params"] = args ?? new JsonObject() }).ConfigureAwait(false);
+        var res = await tcs.Task.WaitAsync(TimeSpan.FromSeconds(15)).ConfigureAwait(false);
+        if (res["error"] is JsonObject err) throw new IOException("הדפדפן: " + err["message"]?.GetValue<string>());
+        return res["result"] as JsonObject ?? new JsonObject();
+    }
+
+    public void Fire(string method, JsonObject? args = null) => _ = Send(new JsonObject
+    {
+        ["id"] = Interlocked.Increment(ref _next), ["method"] = method, ["params"] = args ?? new JsonObject(),
+    });
+
+    public async Task Send(JsonObject msg)
+    {
+        var bytes = Encoding.UTF8.GetBytes(msg.ToJsonString());
+        await _gate.WaitAsync().ConfigureAwait(false);
+        try { await _ws.SendAsync(bytes, WebSocketMessageType.Text, true, stop).ConfigureAwait(false); }
+        catch (Exception ex) { if (!stop.IsCancellationRequested) Log.Write("browser send: " + ex.Message); }
+        finally { _gate.Release(); }
+    }
+
+    public int NextId() => Interlocked.Increment(ref _next);
+
+    /// <summary>Runs a short script in the page and returns its result as text. <paramref name="wait"/>: the script returns a promise.</summary>
+    public async Task<string> Eval(string expr, bool wait = false)
+    {
+        var r = await Call("Runtime.evaluate", new JsonObject { ["expression"] = expr, ["returnByValue"] = true, ["awaitPromise"] = wait }).ConfigureAwait(false);
+        return r["result"]?["value"]?.ToString() ?? "";
+    }
+
+    private async Task ReadLoop()
+    {
+        var buf = new byte[1 << 20];
+        var msg = new MemoryStream();
+        try
+        {
+            while (_ws.State == WebSocketState.Open && !stop.IsCancellationRequested)
+            {
+                var r = await _ws.ReceiveAsync(buf, stop).ConfigureAwait(false);
+                if (r.MessageType == WebSocketMessageType.Close) break;
+                msg.Write(buf, 0, r.Count);
+                if (!r.EndOfMessage) continue;
+                var o = JsonNode.Parse(msg.GetBuffer().AsSpan(0, (int)msg.Length)) as JsonObject;
+                msg.SetLength(0);
+                if (o == null) continue;
+                if (o["id"] is JsonNode idNode)
+                {
+                    TaskCompletionSource<JsonObject>? tcs;
+                    lock (_calls) _calls.Remove(idNode.GetValue<int>(), out tcs);
+                    tcs?.TrySetResult(o);
+                }
+                else if (o["method"]?.GetValue<string>() is { } method)
+                {
+                    // One bad event must not end the connection.
+                    try { onEvent(this, method, o["params"] as JsonObject ?? new JsonObject()); }
+                    catch (Exception ex) { Log.Write("browser event: " + ex.Message); }
+                }
+            }
+        }
+        catch (Exception ex) { if (!stop.IsCancellationRequested) Log.Write("browser read: " + ex.Message); }
+        onEnd?.Invoke();
+    }
+
+    public void Close()
+    {
+        try { _ws.Dispose(); } catch { }
+    }
+}
