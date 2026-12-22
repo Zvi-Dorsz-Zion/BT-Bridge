@@ -364,12 +364,18 @@ class LiveClient(
     // ------------------------------------------------------------------ for the browser component
 
     private val waiters = AtomicInteger()
+    /** Answers whose contents are still on their way. Each of them holds a thread of the component. */
+    private val late = AtomicInteger()
+
+    /** What to answer to a request of the browser component, once the file is here. For whoever ordered it before with [file]. */
+    fun answer(r: LiveResult): LiveAnswer = answer(r, null)
 
     /**
-     * Answers a request of the browser component for a file of the copy. It asks on a few threads for all of the page, and must
-     * be told the kind of the file at once. So this doesn't wait for the computer where the kind is known or doesn't matter:
-     * the contents follow when they arrive, and a file that doesn't come is an error in reading. Pictures of the page are
-     * better ordered before, with [file] and [LiveFile.whenDone]: then they are answered from here and hold no thread.
+     * Answers a request of the browser component for a file of the copy. It asks and reads on a few threads for all of the page
+     * (some 16), and must be told the kind of the file at once. So a file that isn't here yet is better ordered before, with
+     * [file] and [LiveFile.whenDone], and only then asked for. This is for those that can't be (files in a frame of the page):
+     * the contents follow when they arrive, and a file that doesn't come is an error in reading. Only a few may wait like that,
+     * and the others are refused, so that the style of the page is never behind them.
      *
      * [accept]: the request's Accept header. [density]: pixels of the screen for one of the page.
      */
@@ -379,13 +385,15 @@ class LiveClient(
         val shownAt = im?.let { it.groupValues[2] to it.groupValues[3] }
         val f = file(real, im?.let { Math.ceil((it.groupValues[1].toIntOrNull() ?: 0) * density.toDouble()).toInt() } ?: 0)
         f.now?.let { return answer(it, shownAt) }
-        if (accept.startsWith("text/css")) return LiveAnswer(200, "text/css", "utf-8", Late(f) { it.body() })
+        val style = accept.startsWith("text/css")
+        if (late.incrementAndGet() > MOST_LATE && !style) { late.decrementAndGet(); drop(f); return notFound() }
+        f.whenDone { late.decrementAndGet() }
+        if (style) return LiveAnswer(200, "text/css", "utf-8", Late(f) { it.body() })
         // The size is in the address, so it can be wrapped whatever it is.
         if (shownAt != null) return LiveAnswer(200, SVG, "utf-8", Late(f) { wrap(it, shownAt) })
         if (accept.startsWith("image/")) {
             if (url.substringBefore('?').substringBefore('#').endsWith(".svg", true)) return LiveAnswer(200, SVG, "utf-8", Late(f) { it.body() })
-            // A background: only the computer knows if it is a drawing, or was made smaller. Some may wait for that, but not
-            // all, so that the style of the page is never behind them.
+            // A background: only the computer knows if it is a drawing, or was made smaller. Some may wait for that.
             try { if (waiters.incrementAndGet() <= 2) f.await(20_000)?.let { return answer(it, null) } } finally { waiters.decrementAndGet() }
             return LiveAnswer(200, "image/png", null, Late(f) { it.body() }) // the browser recognizes the other kinds by itself
         }
@@ -430,6 +438,7 @@ class LiveClient(
         private const val MOST_EVENTS = 24 * 1024 * 1024
         private const val MOST_FILE = 24 * 1024 * 1024
         private const val MOST_READY = 6 * 1024 * 1024
+        private const val MOST_LATE = 6
 
         private const val SHEETS = "https://btb.local/c/"
         /** Pictures that were written inside the page: their address is only good for that page. */
