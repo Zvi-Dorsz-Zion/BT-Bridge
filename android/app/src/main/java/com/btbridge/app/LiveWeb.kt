@@ -52,8 +52,8 @@ class LiveWeb(ctx: Context, private val say: (type: String, extra: JSONObject) -
     // Light, whatever the phone is set to: otherwise sites would be drawn with their dark colors, which the computer didn't show.
     WebView(ContextThemeWrapper(ctx, android.R.style.Theme_Material_Light_NoActionBar)) {
 
-    /** A whole page is on the screen. On the main thread, like all of these. */
-    var onDrawn: (() -> Unit)? = null
+    /** A whole page is on the screen, from the message of this number. On the main thread, like all of these. */
+    var onDrawn: ((Long) -> Unit)? = null
     /** The finger pulls the page down from its top: how far (pixels), and whether it was just lifted there. */
     var onPull: ((Float, Boolean) -> Unit)? = null
     /** The component ended (the phone was short of memory). This one is of no use any more; pictures were asked for instead. */
@@ -118,7 +118,7 @@ class LiveWeb(ctx: Context, private val say: (type: String, extra: JSONObject) -
         l.onEvents = { seq, start, json ->
             taken = seq
             // Handed over as it is: it was made by the computer's program, and is a list of values.
-            val js = try { "phone.add($seq,$start,${String(json, Charsets.UTF_8)}).then(()=>app.drawn($seq,$start))" } catch (e: OutOfMemoryError) { null }
+            val js = try { "phone.add($seq,$start,${String(json, Charsets.UTF_8)}).then(()=>app.drawn($seq))" } catch (e: OutOfMemoryError) { null }
             if (js != null) main.post { if (gone) l.drawn(seq) else evaluateJavascript(js, null) }
             else {
                 Log.w("live: no memory for the page")
@@ -181,10 +181,7 @@ class LiveWeb(ctx: Context, private val say: (type: String, extra: JSONObject) -
         }
 
         @JavascriptInterface
-        fun drawn(seq: Long, start: Boolean) {
-            later { live?.drawn(seq) }
-            if (start) main.post { onDrawn?.invoke() }
-        }
+        fun drawn(seq: Long) = later { live?.drawn(seq) }
 
         @JavascriptInterface
         fun toPc(text: String) {
@@ -193,6 +190,7 @@ class LiveWeb(ctx: Context, private val say: (type: String, extra: JSONObject) -
                 "node-tap", "node-scroll", "live" -> { o.remove("t"); later { say(t, o) } }
                 "image" -> later { order(o.getString("at"), o.getString("url"), o.getInt("w")) }
                 "want" -> later { want(o.getString("id"), o.getString("url")) }
+                "shown" -> { val seq = o.getLong("d"); main.post { onDrawn?.invoke(seq) } }
                 "pull" -> main.post { mayPull = true } // about the finger that is on the screen now: not behind what is being sent
             }
         }

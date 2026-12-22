@@ -1,7 +1,7 @@
 // Runs in our own fixed page in the phone's browser component (LiveWeb.kt), after the drawing library (replay.js, rrweb).
 // Draws the live copy (PROTOCOL.md section 7, "live"), and says what was tapped and scrolled by the number of the element.
 // Everything goes out through toPc(json). "t" is node-tap or node-scroll as in the protocol, or for the app itself: image
-// (order this picture, and call phone.ready), want (a file that worker.js waits for: call phone.got), pull (this finger may pull the page to refresh it), live (it can't be drawn).
+// (order this picture, and call phone.ready), want (a file that worker.js waits for: call phone.got), pull (this finger may pull the page to refresh it), shown (a whole page can be seen), live (it can't be drawn).
 const say = o => toPc(JSON.stringify(o));
 const quiet = new WeakMap(); // a scroll that the computer asked for -> its place, so that it isn't sent back
 const warnings = [];
@@ -129,12 +129,21 @@ function touched(e) {
 /** A dialog that was closed: on some browser components (seen on 134) taking the attribute off leaves the whole page dead to taps. */
 function closeDialogs(e) { if (e.type === 3 && e.data.source === 0) for (const a of e.data.attributes) if (a.attributes.open === null) { const n = R.getMirror().getNode(a.id); if (n && n.nodeName === 'DIALOG' && n.open) n.close(); } }
 
-/** A page isn't shown without its style: waits for the style files, but not more than three seconds. */
+/**
+ * A page isn't shown without its style, but not more than three seconds. Only the showing waits: the computer sends the style
+ * after the messages before it were dealt with, so if they waited for the style too, each side would wait for the other.
+ */
+async function show(seq) {
+  await styled(); if (seq !== shot) return; // another page came meanwhile, and shows itself
+  R.iframe.style.visibility = '';
+  await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))); if (seq === shot) say({ t: 'shown', d: seq });
+}
 async function styled() {
   const f = R.iframe, links = [...f.contentDocument.querySelectorAll('link[rel~=stylesheet]')].filter(l => !l.disabled && (!l.media || matchMedia(l.media).matches));
   if (!links.length) return;
+  f.style.visibility = 'hidden';
   const wait = links.map(l => l.sheet || new Promise(ok => { l.addEventListener('load', ok); l.addEventListener('error', ok); }));
-  f.style.visibility = 'hidden'; await Promise.race([Promise.all(wait), new Promise(ok => setTimeout(ok, 3000))]); f.style.visibility = '';
+  await Promise.race([Promise.all(wait), new Promise(ok => setTimeout(ok, 3000))]);
 }
 
 // ---------------------------------------------------------------- pictures: only when they come near the screen, and in the size they are shown
@@ -205,7 +214,7 @@ async function draw(seq, whole, list) {
     if (e.type === 2 || (e.type === 3 && e.data.isAttachIframe)) { hook(R.iframe.contentDocument); if (e.data.isAttachIframe) for (const a of e.data.adds) { const f = R.getMirror().getNode(a.parentId); try { hook(f && f.contentDocument); } catch (x) { } } }
     if (e.type === 2) { if (watcher) watcher.disconnect(); watcher = new IntersectionObserver(l => { for (const x of l) if (x.isIntersecting) { watcher.unobserve(x.target); seen(x.target); } }, { root: R.iframe.contentDocument, rootMargin: '100% 50%' }); }
     if (ids.length) watch(ids);
-    if (e.type === 2) await styled();
+    if (e.type === 2) show(seq);
   }
   // The library keeps every event for ever. For what happens now there is no need for that, and a phone has little memory.
   const ev = R.service.state.context.events; if (ev.length > 50) ev.splice(1, ev.length - 1);
@@ -217,7 +226,7 @@ window.phone = {
   warnings, work,
   /** The app has the file that was asked for with "want", or it can't be had. */
   got(id, ok) { const w = workers.get(id); workers.delete(id); if (w) w.postMessage({ id, ok }); },
-  /** The events of message number seq, after those before it. With whole = true the page begins anew. Ends when they are on the screen, also if it failed. */
+  /** The events of message number seq, after those before it. With whole = true the page begins anew. Ends when they were dealt with, also if it failed. */
   add(seq, whole, list) { return last = last.then(() => draw(seq, whole, list)).catch(x => note('draw ' + x.message)); },
   /** The app has the picture that was ordered, or it can't be had. */
   ready(at, ok) {

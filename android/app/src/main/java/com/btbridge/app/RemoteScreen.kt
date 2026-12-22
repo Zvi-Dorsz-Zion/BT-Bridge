@@ -9,6 +9,7 @@ import android.os.Looper
 import android.os.VibrationEffect
 import android.os.Vibrator
 import android.view.WindowManager
+import android.widget.FrameLayout
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.Canvas
@@ -51,6 +52,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
@@ -78,6 +80,7 @@ import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
@@ -89,6 +92,7 @@ import com.btbridge.app.core.PageState
 import com.btbridge.app.core.ScreenClient
 import com.btbridge.app.core.Session
 import com.btbridge.app.core.Transfer
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
@@ -136,6 +140,7 @@ private const val EVERY_MS = 30L
  * double tap with two fingers = normal size.
  * The separate browser, when the computer supports touches: taps and drags are real touches (a drag scrolls the page).
  * It looks like a browser on the phone (BrowserBar.kt), and the page follows the size of the space it has.
+ * When both sides can, the page isn't a picture: the phone draws a live copy of it (LiveWeb.kt), in the same place.
  * [start]: the browser's first page, if not its usual one. [onFast]: goes over to the fast way (FastBrowser.kt) with an address.
  * With a [target], only that program (or the separate browser) is shown and controlled, and the computer's
  * screen and mouse are left alone.
@@ -209,6 +214,13 @@ fun RemoteScreen(s: Session, target: RemoteTarget?, start: String? = null, onFas
     val browserTouch = isBrowser && s.has("touch")
     /** The computer understands the second half of a double click ("after"). */
     val dbl = s.has("dbl")
+    /** Draws the page itself (PROTOCOL.md section 7, "live"). Null: there are only pictures. */
+    var copy by remember(client) { mutableStateOf<LiveWeb?>(null) }
+    /** The last thing that was drawn is the copy, and not a picture. The computer goes from one to the other in the same stream. */
+    var copyDrawn by remember(client) { mutableStateOf(false) }
+
+    /** The copy, while it is what the user sees. */
+    fun copyShown(): LiveWeb? = copy?.takeIf { copyDrawn && over !== client }
 
     /** Opens the browser again (nothing is behind the picture any more), with this address or its first page. */
     fun openAgain(url: String?) {
@@ -268,6 +280,7 @@ fun RemoteScreen(s: Session, target: RemoteTarget?, start: String? = null, onFas
 
     /** A small copy of the picture, for the screen of tabs. */
     fun keepPicture(tab: String?) {
+        copyShown()?.let { w -> if (tab != null) w.small(300)?.let { pictures[tab] = it }; return }
         val bmp = bitmap ?: return
         if (tab == null || version == 0) return
         pictures[tab] = Bitmap.createScaledBitmap(bmp, 300, maxOf(1, 300 * bmp.height / bmp.width), true)
@@ -293,13 +306,19 @@ fun RemoteScreen(s: Session, target: RemoteTarget?, start: String? = null, onFas
     }
 
     // Leaving (or reopening) always ends the stream, also while it is still opening.
-    DisposableEffect(client) { onDispose { client.close() } }
+    DisposableEffect(client) {
+        onDispose {
+            client.close()
+            copy?.close()
+        }
+    }
 
     LaunchedEffect(client) {
         page = PageState()
         choices = null
         pulled = 0f
         var frames = 0
+        var lastFrame = 0L
         var lastSecond = System.currentTimeMillis()
         // A frame is acknowledged only once it is drawn, so frames don't pile up while drawing lags behind.
         client.manualAck = true
@@ -319,6 +338,8 @@ fun RemoteScreen(s: Session, target: RemoteTarget?, start: String? = null, onFas
                         tb.recycle()
                     }
                     version++
+                    copyDrawn = false
+                    lastFrame = seq
                     frames++
                     val now = System.currentTimeMillis()
                     if (now - lastSecond >= 1000) { fps = frames; frames = 0; lastSecond = now }
@@ -331,6 +352,8 @@ fun RemoteScreen(s: Session, target: RemoteTarget?, start: String? = null, onFas
         client.onClosed = { why -> main.post { status = "השיתוף הסתיים: $why"; over = client } }
         client.onInfo = { ev ->
             main.post {
+                // Nobody is here to draw it any more (LiveWeb.onGone), and this tab doesn't know that yet.
+                if (ev.optJSONObject("live")?.optBoolean("on") == true && copy == null) client.input("live", extra = { put("on", false) })
                 ev.optString("url").takeIf { it.isNotEmpty() }?.let {
                     pageTitle = ev.optString("title")
                     pageUrl = it
@@ -368,9 +391,46 @@ fun RemoteScreen(s: Session, target: RemoteTarget?, start: String? = null, onFas
                 }
             }
         }
+        // It gets ready while the computer opens the browser. Without the component on this phone there are pictures, as always.
+        val ready = CompletableDeferred<Boolean>()
+        val drawer = if (!web || !browserTouch || !s.has("tabs") || !s.has("live")) null
+            else runCatching { LiveWeb(ctx) { t, o -> client.input(t, extra = { for (k in o.keys()) put(k, o.get(k)) }) } }.getOrNull()
+        drawer?.run {
+            copy = this
+            whenReady { ready.complete(it) }
+            onDrawn = { seq ->
+                // Drawing a page takes a while, and pictures may have taken its place meanwhile.
+                if (seq > lastFrame) {
+                    copyDrawn = true
+                    // A picture from before must not show up later, nor stay enlarged. The next one comes whole.
+                    bitmap = null
+                    scale = 1f
+                    pan = Offset.Zero
+                }
+                if (over !== client) status = ""
+            }
+            onPull = { px, up ->
+                if (!refreshing) {
+                    pulled = if (up) 0f else px
+                    if (up && px >= PULL_DP * density) { client.input("reload"); refreshing = true }
+                }
+            }
+            onGone = { copy = null; pulled = 0f }
+        }
+
+        fun noCopy() {
+            copy?.close()
+            copy = null
+        }
+
         try {
             // The separate browser's page is laid out for the space under its bars: wait until that space is known.
             val pageH = if (isBrowser) snapshotFlow { viewSize }.first { it.height > 0 }.height else 0
+            if (drawer != null) {
+                // Asked for only when it can really be drawn here. Too old, or it doesn't even open: pictures.
+                if (withTimeoutOrNull(8000) { ready.await() } != true) noCopy()
+                else client.offerLive(withContext(Dispatchers.IO) { b.store.liveFiles(s.peerFp) })?.let { drawer.attach(it) }
+            }
             withContext(Dispatchers.IO) {
                 if (isBrowser) b.ensureInternet(s) else b.ensureFastLink(s)
                 client.open(monitor, profile, restoreCursor) {
@@ -398,7 +458,9 @@ fun RemoteScreen(s: Session, target: RemoteTarget?, start: String? = null, onFas
             mode = client.mode
             // Not what was asked then, if the space changed while it was opening: the next lines compare it with the space now.
             if (web) asked = 0 to 0
-            status = "ממתין לתמונה…"
+            if (client.live == null) noCopy()
+            // It may be there already, and then nothing else comes to take this away.
+            if (!copyDrawn) status = if (copy != null) "ממתין לדף…" else "ממתין לתמונה…"
         } catch (e: Exception) {
             status = "השיתוף לא נפתח: ${com.btbridge.app.core.Heb.of(e)}"
             over = client
@@ -488,7 +550,8 @@ fun RemoteScreen(s: Session, target: RemoteTarget?, start: String? = null, onFas
     }
 
     fun send(type: String, p: Offset?, extra: (org.json.JSONObject.() -> Unit)? = null) {
-        val f = p?.let { toFrame(it) } ?: Offset.Zero
+        // Nothing is shown yet, or the copy just gave way to pictures: there is nothing that was meant.
+        val f = if (p == null) Offset.Zero else toFrame(p) ?: return
         client.input(type, f.x.toDouble(), f.y.toDouble(), extra)
     }
 
@@ -554,7 +617,7 @@ fun RemoteScreen(s: Session, target: RemoteTarget?, start: String? = null, onFas
                 })
             }
             // The other bar shows this in its line.
-            if (isBrowser) Text("$fps תמונות/ש' · ${s.linkText}", Modifier.padding(16.dp, 8.dp), fontSize = 12.sp)
+            if (isBrowser) Text((if (copyShown() != null) "הדף מצויר בטלפון" else "$fps תמונות/ש'") + " · ${s.linkText}", Modifier.padding(16.dp, 8.dp), fontSize = 12.sp)
         }
     }
 
@@ -690,11 +753,16 @@ fun RemoteScreen(s: Session, target: RemoteTarget?, start: String? = null, onFas
                 extra = { if (!web) IconButton(onClick = { toggleKeyboard() }) { Icon(Icons.Filled.Keyboard, "מקלדת") } },
             )
             // Cut at its edges: an enlarged page must not cover the bar.
-            Box(Modifier.fillMaxWidth().weight(1f).clipToBounds()) {
-                CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+            Box(Modifier.fillMaxWidth().weight(1f).clipToBounds().onSizeChanged { viewSize = it; pan = clampPan(pan, scale) }) {
+                // Always here while it exists, also under a picture: a component that isn't on the screen doesn't draw.
+                copy?.let { w ->
+                    key(w) {
+                        AndroidView({ c -> FrameLayout(c).apply { addView(w, FrameLayout.LayoutParams(-1, -1)) } }, Modifier.fillMaxSize(), onRelease = { it.removeAllViews() })
+                    }
+                }
+                if (copyShown() == null) CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
                     Canvas(
-                        Modifier.fillMaxSize()
-                            .onSizeChanged { viewSize = it; pan = clampPan(pan, scale) }
+                        Modifier.fillMaxSize().background(Color.Black)
                             .pointerInput(client) {
                                 val slop = viewConfiguration.touchSlop
                                 // The last single tap, for double taps: when it ended, where it was on the phone and on the computer.
