@@ -495,7 +495,7 @@ public sealed class Bridge : IRequestHandler
                     {
                         b = await RemoteBrowser.StartAsync(Settings.Browser, Settings.DownloadDir, Settings.BrowserHome, vw, vh,
                             touch: req["touch"]?.GetValue<bool>() == true, withTabs: req["tabs"]?.GetValue<bool>() == true,
-                            ui: ui, sites: new SiteChoices(Settings.IsMobileSite, Settings.SetMobileSite));
+                            ui: ui, sites: new SiteChoices(Settings.IsMobileSite, Settings.SetMobileSite), live: req["live"]?.GetValue<bool>() == true);
                     }
                     catch { s.ForgetCancel(id); throw; }
                     src = new ScreenSource(s, id, b, b, Codec, req) { Program = "דפדפן נפרד", Owned = b };
@@ -519,7 +519,9 @@ public sealed class Bridge : IRequestHandler
                 var mons = new JsonArray();
                 foreach (var m in src.Monitors())
                     mons.Add(new JsonObject { ["i"] = m.Index, ["name"] = m.Name, ["w"] = m.W, ["h"] = m.H, ["primary"] = m.Primary });
-                try { s.Reply(id, new JsonObject { ["ok"] = true, ["kind"] = "windows", ["monitors"] = mons, ["mode"] = mode }); }
+                var opened = new JsonObject { ["ok"] = true, ["kind"] = "windows", ["monitors"] = mons, ["mode"] = mode };
+                if (src.Owned is RemoteBrowser { OffersLive: true }) opened["live"] = true;
+                try { s.Reply(id, opened); }
                 catch { s.ForgetCancel(id); src.Owned?.Dispose(); throw; }
                 src.Start();
                 if (src.Owned is RemoteBrowser rb)
@@ -532,6 +534,7 @@ public sealed class Bridge : IRequestHandler
                     }
                     rb.PushTabs(force: true); // the viewer is listening only now
                     rb.PushPage(force: true);
+                    rb.PushLive(force: true);
                 }
                 Notice?.Invoke(src.IsFullScreen ? $"{DisplayName(s)} צופה במסך ושולט בו" : $"{DisplayName(s)} שולט ב: {src.Program}");
                 return null;

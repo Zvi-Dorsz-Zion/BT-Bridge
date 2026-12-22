@@ -17,8 +17,11 @@ internal sealed record LiveFile(int Status, string Mime = "", byte[]? Body = nul
     public static readonly LiveFile None = new(404);
 }
 
-/// <summary>What happened in the page since the last time. <paramref name="Start"/>: from the beginning, with the whole page.</summary>
-internal sealed record LiveBatch(string Json, bool Start);
+/// <summary>
+/// What happened in the page since the last time. <paramref name="Start"/>: from the beginning, with the whole page.
+/// <paramref name="Page"/>: another number for another page, and the same one for the same page taken again.
+/// </summary>
+internal sealed record LiveBatch(string Json, bool Start, int Page);
 
 /// <summary>
 /// A live copy of one tab (PROTOCOL.md section 7, "live"): what the page is made of, and then what changes in it, instead
@@ -106,6 +109,7 @@ internal sealed class LivePage : IDisposable
 
     private readonly Dictionary<(string? Session, int Context), Recorder> _recorders = new();
     private Recorder? _main;
+    private int _pages;
     private long _frames;
     /// <summary>Frames of other sites have a "session" each. Known from the start, also while nothing is recorded.</summary>
     private readonly HashSet<string> _sessions = new();
@@ -194,6 +198,7 @@ internal sealed class LivePage : IDisposable
                 {
                     // Another page. What came from the one before is of no use to the phone.
                     another = true;
+                    _pages++;
                     _recorders.Clear();
                     _main = rec;
                     rec.State = State.Main;
@@ -327,7 +332,7 @@ internal sealed class LivePage : IDisposable
         lock (_gate)
         {
             if (_out.Count == 0 || (_start && !_whole)) return null;
-            var b = new LiveBatch("[" + string.Join(',', _out) + "]", _start);
+            var b = new LiveBatch("[" + string.Join(',', _out) + "]", _start, _pages);
             _out.Clear();
             _outSize = 0;
             _start = false;
@@ -734,6 +739,12 @@ internal sealed class LivePage : IDisposable
     public void Look()
     {
         if (_on && _main is { } m) _ = Try(m, "btbLive.poll()");
+    }
+
+    /// <summary>For the tests and the log.</summary>
+    public override string ToString()
+    {
+        lock (_gate) return $"on={_on} cant={Cant} begun={_begun} start={_start} whole={_whole} number={_number} out={_out.Count} main={_main?.Context} [" + string.Join(' ', _recorders.Values.Select(r => $"{r.Context}:{r.State}:{r.Taken}")) + "]";
     }
 
     /// <summary>Runs a script next to ours, in the page itself. For the tests.</summary>

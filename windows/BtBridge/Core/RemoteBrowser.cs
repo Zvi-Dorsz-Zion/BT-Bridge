@@ -165,6 +165,9 @@ public sealed class RemoteBrowser : IScreenGrabber, IInputSink, IDisposable
     /// <summary>This tab is shown as a copy, and not as pictures.</summary>
     private static bool Copies(BrowserConn c) => c.Page.Live is { Cant: null } && !c.Page.AsPicture;
 
+    /// <summary>The viewer asked for live copies.</summary>
+    internal bool OffersLive => _live;
+
     /// <summary>The copy that the viewer sees now. Null: it sees pictures.</summary>
     internal LivePage? LiveNow => _active is { } c && Copies(c) ? c.Page.Live : null;
 

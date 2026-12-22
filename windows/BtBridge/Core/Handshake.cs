@@ -64,7 +64,9 @@ public static class Handshake
         // it, text fields and lists, its size, the site for phones, and "downloads" in "pages".
         "web",
         // 0.7: the phone's own browser screen uses this computer's internet (PROTOCOL.md section 11).
-        "net" };
+        "net",
+        // 0.8: the separate browser's page as a live copy, which the phone draws itself ("live" in screen-open).
+        "live" };
 
     /// <summary>PBKDF2 rounds a peer may ask for: fewer would make a captured proof easy to crack, more would freeze us.</summary>
     public const int MinIter = 10_000, MaxIter = 5_000_000;

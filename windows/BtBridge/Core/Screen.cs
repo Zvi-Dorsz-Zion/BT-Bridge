@@ -155,6 +155,8 @@ public sealed class ScreenSource
     private readonly int _maxW;
     private long _acked;
     private readonly AutoResetEvent _ackSignal = new(false);
+    /// <summary>When the viewer can draw a live copy of the separate browser's page. Then <see cref="_ackSignal"/> also says that there is something to send.</summary>
+    private LiveSender? _live;
 
     public static event Action<ScreenSource, bool>? ActiveChanged;
     public static int Count => Active.Count;
@@ -189,6 +191,7 @@ public sealed class ScreenSource
         Active[(Session, Id)] = this;
         Session.ExpectCancel(Id, Stop);
         Session.OnClosed += OnSessionClosed;
+        if (Owned is RemoteBrowser { OffersLive: true } b) _live = new LiveSender(b, _ackSignal);
         ActiveChanged?.Invoke(this, true);
         new Thread(Loop) { IsBackground = true, Name = "screen-source" }.Start();
     }
@@ -245,6 +248,7 @@ public sealed class ScreenSource
                 src._key = true;
                 break;
             case "input":
+                if (src._live?.Input(ev) == true) break;
                 src.ApplyInput(ev);
                 break;
         }
@@ -273,6 +277,8 @@ public sealed class ScreenSource
         int pw = 0, ph = 0;
         long lastSent = 0;
         int linkErrors = 0;
+        Link? lastLink = null;
+        bool copying = false;
         try
         {
             while (!_cts.IsCancellationRequested)
@@ -281,6 +287,41 @@ public sealed class ScreenSource
               {
                 long start = Environment.TickCount64;
                 var link = Session.DataLink;
+                if (_live is { Active: true } live)
+                {
+                    // At most 2 messages on their way, also when there is something: what the page does next must not wait behind them.
+                    // A phone that is still drawing a heavy page may be silent for a while.
+                    if (seq - Interlocked.Read(ref _acked) >= 2 && start - lastSent < 10_000)
+                    {
+                        _ackSignal.WaitOne(500);
+                        continue;
+                    }
+                    // Over another link the next message could arrive before the last one. Everything arrived already: nothing is lost.
+                    if (lastLink != null && link != lastLink && seq != Interlocked.Read(ref _acked))
+                    {
+                        if (start - lastSent < 3000) { _ackSignal.WaitOne(200); continue; }
+                        live.Restart();
+                    }
+                    lastLink = link;
+                    if (_key && copying) live.Restart();
+                    _key = false;
+                    copying = true;
+                    var m = live.Next(seq + 1, link.IsWifi ? 256 * 1024 : 32 * 1024);
+                    if (m == null && start - lastSent > 5000) m = LiveSender.Nothing(seq + 1);
+                    if (m == null) { _ackSignal.WaitOne(1000); continue; }
+                    seq++;
+                    lastSent = start;
+                    SendFrame(link, m);
+                    linkErrors = 0;
+                    continue;
+                }
+                if (copying)
+                {
+                    // Pictures from here on, and the first one whole.
+                    copying = false;
+                    _key = true;
+                }
+                lastLink = link;
                 var prof = ScreenProfile.For(_profile, link.IsWifi);
                 var mons = _grab.Monitors();
                 var mon = mons[Math.Min(_monitor, mons.Count - 1)];
@@ -313,6 +354,7 @@ public sealed class ScreenSource
                   // starting again with a whole picture (the viewer drops the cut frame).
                   if (linkErrors == 1) Log.Write("screen source: link changed (" + ex.Message + ")");
                   _key = true;
+                  lastLink = null;
                   Interlocked.Exchange(ref _acked, seq);
                   _cts.Token.WaitHandle.WaitOne(300);
               }
@@ -324,6 +366,7 @@ public sealed class ScreenSource
             if (!_cts.IsCancellationRequested) Log.Write("screen source: " + ex.Message);
         }
         Stop();
+        _live?.Dispose();
         if (_grab is GdiGrabber gdi) gdi.Dispose();
         try { Session.DataLink.SendData(Rec.Json(Rec.End, Id, new JsonObject { ["ok"] = true }), CancellationToken.None); } catch { }
     }
