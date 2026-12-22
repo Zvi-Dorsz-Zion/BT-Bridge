@@ -1,0 +1,601 @@
+package com.btbridge.app
+
+import android.app.Activity
+import android.content.Context
+import android.content.Intent
+import android.graphics.Bitmap
+import android.net.Uri
+import android.net.http.SslError
+import android.os.Build
+import android.os.Message
+import android.view.View
+import android.view.ViewGroup
+import android.view.WindowManager
+import android.webkit.CookieManager
+import android.webkit.HttpAuthHandler
+import android.webkit.RenderProcessGoneDetail
+import android.webkit.SslErrorHandler
+import android.webkit.ValueCallback
+import android.webkit.WebChromeClient
+import android.webkit.WebResourceRequest
+import android.webkit.WebView
+import android.webkit.WebViewClient
+import android.widget.FrameLayout
+import android.widget.Toast
+import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.ExpandMore
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.viewinterop.AndroidView
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
+import com.btbridge.app.core.BrowserPages
+import com.btbridge.app.core.Found
+import com.btbridge.app.core.Heb
+import com.btbridge.app.core.LocalProxy
+import com.btbridge.app.core.PageState
+import com.btbridge.app.core.Session
+import com.btbridge.app.core.WebAddress
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
+import org.json.JSONObject
+
+/** Why a page isn't shown. [certificate]: the phone doesn't trust the one who signed the site (a filter it doesn't know). */
+private class Problem(val url: String, val text: String, val certificate: Boolean = false)
+
+/** A site that asks for a name and a password by itself, before its page. */
+private class SiteLogin(val host: String, val handler: HttpAuthHandler)
+
+private class FastTab(val id: String, val view: PullWebView, val child: Boolean) {
+    var url by mutableStateOf("")
+    var title by mutableStateOf("")
+    var loading by mutableStateOf(false)
+    var back by mutableStateOf(false)
+    var forward by mutableStateOf(false)
+    var problem by mutableStateOf<Problem?>(null)
+    var found by mutableStateOf<Found?>(null)
+    var finding = ""
+    /** Its site is asked for as a phone now. */
+    var mobile by mutableStateOf(false)
+    /** The last page that was asked for, also when it didn't open. */
+    var asked = ""
+    var logins = 0
+
+    val page: PageState get() = PageState(back, forward, loading, if (url.startsWith("https", true) && problem == null) "secure" else "", mobile)
+}
+
+/** How far (dp) the finger pulls the page down to refresh it, as in the picture. */
+private const val PULL_DP = 110
+
+/**
+ * The browser, drawn by this phone, with the computer's internet ([FastWeb]). The bar, the menu and the tabs are those of the
+ * browser in a picture (BrowserBar.kt). [s] is null while the computer isn't connected: the pages stay, and go on when it is back.
+ * [first]: the page to start with. [onPicture] goes over to the picture with an address, and says whether to keep it that way.
+ */
+@Composable
+fun FastBrowserScreen(fp: String, s: Session?, first: String?, onPicture: (url: String?, keep: Boolean) -> Unit, onClose: () -> Unit) {
+    val b = App.bridge
+    val ctx = LocalContext.current
+    val density = LocalDensity.current.density
+    val scope = rememberCoroutineScope()
+    val now by rememberUpdatedState(s)
+    val tabs = remember { mutableStateListOf<FastTab>() }
+    var shown by remember { mutableStateOf<FastTab?>(null) }
+    val pictures = remember { mutableStateMapOf<String, Bitmap>() }
+    var proxy by remember { mutableStateOf<LocalProxy?>(null) }
+    /** Why nothing opened at all. */
+    var failed by remember { mutableStateOf<String?>(null) }
+    var bar by remember { mutableStateOf(true) }
+    var editing by remember { mutableStateOf(false) }
+    var finding by remember { mutableStateOf(false) }
+    var tabsOpen by remember { mutableStateOf(false) }
+    var info by remember { mutableStateOf(false) }
+    var menu by remember { mutableStateOf(false) }
+    var pages by remember { mutableStateOf<Int?>(null) }
+    var pulled by remember { mutableFloatStateOf(0f) }
+    var refreshing by remember { mutableStateOf(false) }
+    var lastBack by remember { mutableLongStateOf(0L) }
+    var login by remember { mutableStateOf<SiteLogin?>(null) }
+    var explain by remember { mutableStateOf(!b.store.fastExplained) }
+    /** A video over the whole screen, and how the page is told that it ended. */
+    var full by remember { mutableStateOf<Pair<View, WebChromeClient.CustomViewCallback>?>(null) }
+    /** A page is waiting for files that the user picks. */
+    val files = remember { arrayOfNulls<ValueCallback<Array<Uri>>>(1) }
+    val pick = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { r ->
+        val several = r.data?.clipData?.let { c -> Array(c.itemCount) { c.getItemAt(it).uri } }
+        files[0]?.onReceiveValue(if (r.resultCode != Activity.RESULT_OK) null else several ?: WebChromeClient.FileChooserParams.parseResult(r.resultCode, r.data))
+        files[0] = null
+    }
+
+    fun toast(t: String) = Toast.makeText(ctx, t, Toast.LENGTH_LONG).show()
+
+    /** Goes to an address, as a computer or as a phone, by what was chosen for its site. */
+    fun go(t: FastTab, url: String) {
+        val phone = b.store.isMobileSite(WebAddress.siteOf(url))
+        if (phone != t.mobile) { t.mobile = phone; FastWeb.identify(t.view, phone) }
+        t.problem = null
+        t.asked = url
+        t.view.loadUrl(url)
+    }
+
+    fun closeTab(t: FastTab, replace: Boolean = true) {
+        val at = tabs.indexOf(t)
+        if (at < 0) return
+        tabs.removeAt(at)
+        pictures.remove(t.id)
+        if (login?.handler != null && shown === t) { login?.handler?.cancel(); login = null }
+        // The one that opened it stands before it.
+        if (shown === t) shown = tabs.getOrNull(maxOf(0, at - 1))
+        (t.view.parent as? ViewGroup)?.removeView(t.view)
+        t.view.stopLoading()
+        t.view.destroy()
+        if (replace && tabs.isEmpty()) onClose()
+    }
+
+    /** A page led out of the web: to the phone's dialer or mail, only by the user's own tap. Never opens an app of the page's choice. */
+    fun outside(t: FastTab, url: String, tapped: Boolean) {
+        val action = when (url.substringBefore(':').lowercase()) {
+            "tel" -> Intent.ACTION_DIAL
+            "mailto", "sms", "smsto" -> Intent.ACTION_SENDTO
+            "geo", "market" -> Intent.ACTION_VIEW
+            "intent" -> {
+                val web = runCatching { Intent.parseUri(url, Intent.URI_INTENT_SCHEME).getStringExtra("browser_fallback_url") }.getOrNull()
+                if (web != null && BrowserPages.isWeb(web)) go(t, web) else if (tapped) toast("הקישור הזה פותח אפליקציה, והוא לא נפתח מכאן")
+                return
+            }
+            else -> { if (tapped) toast("הקישור הזה לא נפתח בדפדפן"); return }
+        }
+        if (tapped) runCatching { ctx.startActivity(Intent(action, Uri.parse(url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
+            .onFailure { toast("אין בטלפון אפליקציה שפותחת את הקישור הזה") }
+    }
+
+    fun newTab(url: String?, from: FastTab? = null): FastTab {
+        val t = FastTab(java.util.UUID.randomUUID().toString(), PullWebView(ctx), from != null)
+        val w = t.view
+        FastWeb.prepare(w)
+        FastWeb.identify(w, false)
+        w.onPull = { px, up ->
+            if (up && px >= PULL_DP * density && !refreshing) { refreshing = true; t.problem = null; w.reload() }
+            pulled = if (up || refreshing) 0f else px
+        }
+        w.setFindListener { at, count, done -> if (done) t.found = Found(t.finding, count, if (count == 0) 0 else at + 1, false) }
+        w.setDownloadListener { link, agent, disposition, mime, _ ->
+            if (!BrowserPages.isWeb(link)) toast("הקובץ הזה נוצר בתוך הדף. אפשר להוריד אותו בדפדפן בתמונה.")
+            else toast("יורד אל: ${b.store.downloadLabel}\n" + FastWeb.download(fp, link, disposition, mime, agent, t.url))
+            // A tab that a link opened only for the file has nothing to show.
+            if (t.child && t.url.isEmpty()) closeTab(t)
+        }
+        w.webViewClient = object : WebViewClient() {
+            private fun leads(url: String, tapped: Boolean): Boolean {
+                if (!BrowserPages.isWeb(url)) {
+                    if (url.startsWith("about:", true) || url.startsWith("blob:", true) || url.startsWith("data:", true) || url.startsWith("javascript:", true)) return false
+                    outside(t, url, tapped)
+                    return true
+                }
+                t.problem = null
+                t.asked = url
+                if (b.store.isMobileSite(WebAddress.siteOf(url)) == t.mobile) return false
+                go(t, url)
+                return true
+            }
+
+            // Called from Android 7.0; the other one before it.
+            override fun shouldOverrideUrlLoading(v: WebView, r: WebResourceRequest): Boolean =
+                r.isForMainFrame && leads(r.url.toString(), Build.VERSION.SDK_INT < 24 || r.hasGesture())
+            @Deprecated("Deprecated in Java")
+            override fun shouldOverrideUrlLoading(v: WebView, url: String): Boolean = leads(url, true)
+
+            private fun refresh() {
+                t.back = w.canGoBack()
+                t.forward = w.canGoForward()
+                t.title = w.title?.takeIf { it != t.url && !it.startsWith("http") } ?: ""
+            }
+
+            override fun onPageStarted(v: WebView, url: String, icon: Bitmap?) {
+                t.loading = true
+                t.url = if (url == "about:blank") "" else url
+                t.title = ""
+                t.found = null
+                if (t.problem?.url != url) t.problem = null
+            }
+            override fun doUpdateVisitedHistory(v: WebView, url: String, again: Boolean) {
+                if (url != "about:blank") t.url = url
+                refresh()
+            }
+            override fun onPageFinished(v: WebView, url: String) { t.loading = false; t.logins = 0; refresh() }
+
+            /** Only of the page itself; on every Android version. */
+            @Deprecated("Deprecated in Java")
+            override fun onReceivedError(v: WebView, code: Int, description: String?, url: String?) {
+                val at = url ?: t.asked
+                t.loading = false
+                if (t.problem?.certificate == true && t.problem?.url == at) return
+                val certificate = code == ERROR_FAILED_SSL_HANDSHAKE
+                t.problem = Problem(at, if (certificate) UNTRUSTED else proxy?.problem(WebAddress.host(at)) ?: when {
+                    now == null -> "המחשב לא מחובר"
+                    code == ERROR_TIMEOUT -> "האתר לא ענה בזמן"
+                    code == ERROR_REDIRECT_LOOP -> "האתר מפנה את הדפדפן שוב ושוב לאותם דפים"
+                    else -> "החיבור לאתר נקטע"
+                }, certificate)
+            }
+
+            /** Never goes on in spite of it: whoever stands in the middle could read everything, passwords too. */
+            override fun onReceivedSslError(v: WebView, h: SslErrorHandler, e: SslError) {
+                h.cancel()
+                // Something inside a page that is otherwise fine is only missing from it.
+                if (WebAddress.host(e.url) != WebAddress.host(t.asked) && w.progress > 10) return
+                t.loading = false
+                t.problem = Problem(t.asked.ifEmpty { e.url }, if (e.primaryError == SslError.SSL_UNTRUSTED) UNTRUSTED else "התעודה של האתר לא תקינה", true)
+            }
+
+            override fun onReceivedHttpAuthRequest(v: WebView, h: HttpAuthHandler, host: String, realm: String?) {
+                val p = proxy
+                if (p != null && host == LocalProxy.HOST && realm == p.realm) {
+                    // Refused again and again: the proxy is a new one, and this is still about the old.
+                    if (++t.logins > 20) h.cancel() else h.proceed(p.user, p.password)
+                } else if (shown === t && login == null) login = SiteLogin(host, h)
+                else h.cancel()
+            }
+
+            override fun onRenderProcessGone(v: WebView, d: RenderProcessGoneDetail): Boolean {
+                // The phone was short of memory. The tab goes on with a new page; without this the whole app would end.
+                val at = tabs.indexOf(t)
+                val was = t.url
+                val wasShown = shown === t
+                (w.parent as? ViewGroup)?.removeView(w)
+                w.destroy()
+                if (at >= 0) {
+                    tabs.removeAt(at)
+                    val n = newTab(null, from = if (t.child) t else null)
+                    tabs.remove(n)
+                    tabs.add(minOf(at, tabs.size), n)
+                    n.problem = Problem(was, "הדף נסגר, כי לא נשאר מספיק זיכרון בטלפון")
+                    n.asked = was
+                    if (wasShown) shown = n
+                }
+                return true
+            }
+        }
+        w.webChromeClient = object : WebChromeClient() {
+            override fun onReceivedTitle(v: WebView, title: String?) { t.title = title?.takeIf { it != t.url } ?: "" }
+            override fun onCreateWindow(v: WebView, dialog: Boolean, tapped: Boolean, result: Message): Boolean {
+                // Windows that a page opens by itself are advertisements.
+                if (!tapped) return false
+                if (tabs.size >= MAX_TABS) { toast("פתוחות כבר $MAX_TABS כרטיסיות. סגור אחת כדי לפתוח עוד."); return false }
+                (result.obj as WebView.WebViewTransport).webView = newTab(null, from = t).view
+                result.sendToTarget()
+                return true
+            }
+            override fun onCloseWindow(v: WebView) { if (t.child) closeTab(t) }
+            override fun onShowFileChooser(v: WebView, answer: ValueCallback<Array<Uri>>, p: FileChooserParams): Boolean {
+                files[0]?.onReceiveValue(null)
+                files[0] = answer
+                val ask = p.createIntent().apply { if (p.mode == FileChooserParams.MODE_OPEN_MULTIPLE) putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true) }
+                return runCatching { pick.launch(ask); true }.getOrElse { files[0] = null; toast("אין בטלפון אפליקציה לבחירת קבצים"); false }
+            }
+            override fun onShowCustomView(view: View, done: CustomViewCallback) { full = view to done }
+            override fun onHideCustomView() { full = null }
+        }
+        tabs.add(if (from == null) tabs.size else minOf(tabs.indexOf(from) + 1, tabs.size).coerceAtLeast(0), t)
+        shown = t
+        if (url != null) go(t, url)
+        return t
+    }
+
+    fun keepPicture(t: FastTab?) {
+        val w = t?.view ?: return
+        if (w.width <= 0 || w.height <= 0 || t.url.isEmpty()) return
+        runCatching {
+            val k = 300f / w.width
+            val bmp = Bitmap.createBitmap(300, maxOf(1, (w.height * k).toInt()), Bitmap.Config.RGB_565)
+            android.graphics.Canvas(bmp).apply { scale(k, k); translate(-w.scrollX.toFloat(), -w.scrollY.toFloat()); w.draw(this) }
+            pictures[t.id] = bmp
+        }
+    }
+
+    fun closeFind() { finding = false; shown?.apply { found = null; this.finding = ""; view.clearMatches() } }
+
+    /** The same order as in the picture (RemoteScreen). */
+    fun back() {
+        val t = shown
+        val at = System.currentTimeMillis()
+        when {
+            full != null -> full?.second?.onCustomViewHidden().also { full = null }
+            editing -> editing = false
+            t == null -> onClose()
+            finding -> closeFind()
+            t.view.canGoBack() -> { t.problem = null; t.view.goBack() }
+            t.child && tabs.size > 1 -> closeTab(t)
+            tabs.size > 1 && at - lastBack > 2500 -> {
+                lastBack = at
+                Toast.makeText(ctx, "לחיצה נוספת תסגור את הדפדפן, עם ${tabs.size} הכרטיסיות", Toast.LENGTH_SHORT).show()
+            }
+            else -> onClose()
+        }
+    }
+    BackHandler { back() }
+
+    // Full screen; with the phone keyboard open the page gets shorter, so the field that is typed in stays in view.
+    DisposableEffect(Unit) {
+        val win = (ctx as Activity).window
+        val before = win.attributes.softInputMode
+        @Suppress("DEPRECATION")
+        win.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
+        val ctl = WindowCompat.getInsetsController(win, win.decorView)
+        ctl.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+        ctl.hide(WindowInsetsCompat.Type.systemBars())
+        onDispose {
+            win.setSoftInputMode(before)
+            ctl.show(WindowInsetsCompat.Type.systemBars())
+        }
+    }
+
+    // While browsing, the computer isn't taken off its own network.
+    DisposableEffect(s) {
+        s?.browsing?.incrementAndGet()
+        onDispose { s?.browsing?.decrementAndGet() }
+    }
+
+    DisposableEffect(Unit) {
+        onDispose {
+            files[0]?.onReceiveValue(null)
+            login?.handler?.cancel()
+            for (t in tabs.toList()) closeTab(t, replace = false)
+            runCatching { CookieManager.getInstance().flush() }
+            proxy?.let { p -> b.runInBackground { FastWeb.leave(p) } }
+        }
+    }
+
+    LaunchedEffect(Unit) {
+        val start = now ?: return@LaunchedEffect onClose()
+        try {
+            var opened: LocalProxy? = null
+            try {
+                withContext(Dispatchers.IO) {
+                    start.request(JSONObject().put("op", "net"), timeoutSec = 20)
+                    // Only an old direct network has to be out of the way first. A faster link may also come later.
+                    if (b.hotspot.active) b.ensureInternet(start) else b.runInBackground { b.ensureInternet(start) }
+                    opened = FastWeb.use(fp)
+                }
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                // The screen was closed meanwhile.
+                opened?.let { p -> b.runInBackground { FastWeb.leave(p) } }
+                throw e
+            }
+            proxy = opened
+            // A link from another app takes the place of the first page.
+            val link = Links.pending.value?.takeIf { it.fp == fp && Links.pending.compareAndSet(it, null) }
+            newTab(link?.url ?: first ?: WebAddress.HOME)
+        } catch (e: kotlinx.coroutines.CancellationException) { throw e }
+        catch (e: Exception) { failed = Heb.of(e) }
+    }
+
+    val link by Links.pending.collectAsState()
+    LaunchedEffect(link, proxy) {
+        val l = link ?: return@LaunchedEffect
+        val t = shown
+        if (proxy == null || t == null || l.fp != fp || !Links.pending.compareAndSet(l, null)) return@LaunchedEffect
+        if (tabs.size >= MAX_TABS) go(t, l.url) else newTab(l.url)
+    }
+
+    // Only the tab on the screen works at full speed.
+    LaunchedEffect(shown) {
+        finding = false
+        editing = false
+        for (t in tabs) if (t === shown) t.view.onResume() else t.view.onPause()
+    }
+
+    // What didn't open because the computer was away opens when it is back.
+    LaunchedEffect(s) { if (s != null) shown?.let { t -> if (t.problem != null && t.problem?.certificate == false && t.asked.isNotEmpty()) go(t, t.asked) } }
+
+    LaunchedEffect(refreshing) {
+        if (!refreshing) return@LaunchedEffect
+        withTimeoutOrNull(2000) { snapshotFlow { shown?.loading == true }.first { it } }
+        withTimeoutOrNull(20_000) { snapshotFlow { shown?.loading == true }.first { !it } }
+        refreshing = false
+    }
+
+    fun act(a: BrowserAction) {
+        val t = shown
+        when (a) {
+            BrowserAction.BACK -> t?.apply { problem = null; view.goBack() }
+            BrowserAction.FORWARD -> t?.apply { problem = null; view.goForward() }
+            BrowserAction.RELOAD -> t?.let { if (it.problem != null || it.url.isEmpty()) go(it, it.asked) else it.view.reload() }
+            BrowserAction.STOP -> t?.apply { view.stopLoading(); loading = false }
+            BrowserAction.STAR -> t?.let {
+                val on = now ?: return toast("המחשב לא מחובר")
+                val (url, title) = it.url to it.title
+                scope.launch {
+                    toast(withContext(Dispatchers.IO) {
+                        runCatching { if (BrowserPages.add(on, url, title)) "נוסף לסימניות" else "הדף כבר נמצא בסימניות" }.getOrElse { e -> Heb.of(e) }
+                    })
+                }
+            }
+            BrowserAction.INFO -> info = true
+            BrowserAction.NEW_TAB -> newTab(WebAddress.HOME)
+            BrowserAction.BOOKMARKS -> pages = PAGES_BOOKMARKS
+            BrowserAction.HISTORY -> pages = PAGES_HISTORY
+            BrowserAction.RECENT -> pages = PAGES_RECENT
+            BrowserAction.SHARE -> t?.let { sharePage(ctx, it.url, it.title) }
+            BrowserAction.FIND -> finding = true
+            BrowserAction.MOBILE -> t?.let {
+                val site = WebAddress.siteOf(it.url)
+                if (site.isNotEmpty()) { b.store.setMobileSite(site, !it.mobile); go(it, it.url) }
+            }
+            BrowserAction.HIDE_BAR -> bar = false
+            BrowserAction.SWITCH -> onPicture((t?.url ?: "").ifEmpty { t?.asked }?.ifEmpty { null }, true)
+            BrowserAction.EXIT -> onClose()
+            // Only for the picture.
+            BrowserAction.DOWNLOADS, BrowserAction.KEYBOARD, BrowserAction.KEYS, BrowserAction.QUALITY, BrowserAction.ZOOM -> {}
+        }
+    }
+
+    Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surface)) {
+        Column(Modifier.fillMaxSize()) {
+            val t = shown
+            val url = t?.url ?: ""
+            val page = t?.page ?: PageState(loading = failed == null)
+            if (finding && t != null) FindBar(t.found, onFind = { q, step ->
+                if (step == 0) { t.finding = q; t.found = null; if (q.isBlank()) t.view.clearMatches() else t.view.findAllAsync(q) }
+                else if (q.isNotBlank()) t.view.findNext(step > 0)
+            }, onClose = { closeFind() })
+            else if (bar) BrowserBar(
+                url.ifEmpty { t?.problem?.url ?: "" }, page, if (t != null) tabs.size else null, editing, { editing = it && shown != null },
+                onGo = { typed -> t?.let { go(it, WebAddress.of(typed)) } }, onInfo = { info = true },
+                onTabs = { keepPicture(shown); tabsOpen = true }, onMenu = { menu = true },
+                menu = {
+                    BrowserMenu(menu, { menu = false }, url, page, web = true, pages = now?.has("pages") == true, tabs = true, newTab = t != null && tabs.size < MAX_TABS,
+                        zoomed = false, picture = false, other = if (now?.has("browser") == true) "דפדפן בתמונה" else null, act = { act(it) })
+                },
+            )
+            if (s == null) Text("המחשב לא מחובר. הדפים יחזרו לפעול כשהחיבור יחזור.", Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.errorContainer).padding(12.dp, 6.dp),
+                color = MaterialTheme.colorScheme.onErrorContainer, style = MaterialTheme.typography.bodySmall)
+
+            Box(Modifier.fillMaxWidth().weight(1f)) {
+                val view = t?.view
+                AndroidView({ FrameLayout(it) }, Modifier.fillMaxSize(), update = { f ->
+                    if (f.getChildAt(0) !== view) {
+                        f.removeAllViews()
+                        if (view != null) {
+                            (view.parent as? ViewGroup)?.removeView(view)
+                            f.addView(view, FrameLayout.LayoutParams(-1, -1))
+                        }
+                    }
+                })
+                val p = t?.problem
+                if (failed != null) ProblemPage("הדפדפן לא נפתח", failed!!, "סגור", onClose, onPicture = { onPicture(first, false) }.takeIf { now?.has("browser") == true })
+                else if (p != null) ProblemPage("הדף לא נפתח", p.text, "נסה שוב", { go(t, p.url.ifEmpty { t.asked }) },
+                    // The certificate will be missing on the next site too, so it stays that way.
+                    onPicture = { onPicture(p.url, p.certificate) }.takeIf { now?.has("browser") == true })
+                if (pulled > 8 * density || refreshing) PullArrow(pulled / (PULL_DP * density), refreshing, Modifier.align(Alignment.TopCenter))
+                // A tap outside the address closes it, and doesn't reach the page.
+                if (editing) Box(Modifier.fillMaxSize().pointerInput(Unit) { detectTapGestures { editing = false } })
+                if (!bar && !finding) IconButton(onClick = { bar = true }, Modifier.align(Alignment.TopEnd).background(Color(0x88111827))) {
+                    Icon(Icons.Filled.ExpandMore, "הצג", tint = Color.White)
+                }
+            }
+        }
+
+        val on = now
+        pages?.let { start ->
+            if (on == null) pages = null
+            else Surface(Modifier.fillMaxSize()) {
+                BrowserPagesScreen(on, start, shown?.url ?: "", shown?.title ?: "", onOpen = { url, another ->
+                    pages = null
+                    val t = shown
+                    if (t != null && (!another || tabs.size >= MAX_TABS)) go(t, url) else newTab(url)
+                }, onClose = { pages = null })
+            }
+        }
+        if (tabsOpen) BrowserTabs(
+            tabs.map { BrowserTab(it.id, it.title, it.url, it === shown, it.child) }, pictures, canAdd = tabs.size < MAX_TABS,
+            onPick = { p -> tabsOpen = false; tabs.firstOrNull { it.id == p.id }?.let { shown = it } },
+            onCloseTab = { c -> tabs.firstOrNull { it.id == c.id }?.let { x -> if (tabs.size == 1) { newTab(WebAddress.HOME); tabsOpen = false }; closeTab(x) } },
+            onNew = { tabsOpen = false; newTab(WebAddress.HOME) }, onDone = { tabsOpen = false },
+        )
+        if (info) shown?.let { PageInfoDialog(it.url, it.title, it.page, way = "לאתר") { info = false } }
+        login?.let { l ->
+            LoginDialog(l.host, onOk = { name, pass -> login = null; l.handler.proceed(name, pass) }, onCancel = { login = null; l.handler.cancel() })
+        }
+        if (explain && failed == null) AlertDialog(
+            onDismissRequest = {},
+            title = { Text("מצב מהיר") },
+            text = {
+                Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("הדף מצויר בטלפון עצמו, ולכן הוא חד ומגיב מיד. האינטרנט עדיין מגיע מהמחשב, עם הסינון שלו.")
+                    Text("ההתחברויות לאתרים והסיסמאות של הדפדפן הנפרד לא קיימות כאן, וצריך להתחבר מחדש. אפשר לעבור בכל רגע לדפדפן בתמונה, בתפריט שלמעלה.")
+                }
+            },
+            confirmButton = { TextButton(onClick = { explain = false; b.store.fastExplained = true }) { Text("הבנתי") } },
+            dismissButton = { if (now?.has("browser") == true) TextButton(onClick = { b.store.fastExplained = true; onPicture(shown?.asked?.ifEmpty { null } ?: first, true) }) { Text("דפדפן בתמונה") } },
+        )
+        full?.let { (view, _) ->
+            AndroidView({ c -> FrameLayout(c).apply { setBackgroundColor(android.graphics.Color.BLACK) } }, Modifier.fillMaxSize(),
+                update = { f -> if (f.getChildAt(0) !== view) { f.removeAllViews(); (view.parent as? ViewGroup)?.removeView(view); f.addView(view, FrameLayout.LayoutParams(-1, -1)) } },
+                onRelease = { it.removeAllViews() })
+        }
+    }
+}
+
+private const val UNTRUSTED = "הטלפון לא מכיר את מי שחתם על התעודה של האתר. זה קורה כשבמחשב פועל סינון שהאפליקציה לא מכירה. " +
+    "אפשר לפתוח את הדף בתמונה, או להתקין בטלפון את התעודה של הסינון"
+
+@Composable
+private fun ProblemPage(title: String, text: String, button: String, onButton: () -> Unit, onPicture: (() -> Unit)?) = Surface(Modifier.fillMaxSize()) {
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(24.dp), verticalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterVertically),
+        horizontalAlignment = Alignment.CenterHorizontally) {
+        Text(title, style = MaterialTheme.typography.titleLarge)
+        Text(text.trimEnd('.') + ".", textAlign = TextAlign.Center)
+        Button(onClick = onButton) { Text(button) }
+        onPicture?.let { TextButton(onClick = it) { Text("פתח בתמונה") } }
+    }
+}
+
+@Composable
+private fun LoginDialog(host: String, onOk: (String, String) -> Unit, onCancel: () -> Unit) {
+    var name by remember { mutableStateOf("") }
+    var pass by remember { mutableStateOf("") }
+    AlertDialog(
+        onDismissRequest = onCancel,
+        title = { Text("האתר $host מבקש שם וסיסמה") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedTextField(name, { name = it }, label = { Text("שם משתמש") }, singleLine = true)
+                OutlinedTextField(pass, { pass = it }, label = { Text("סיסמה") }, singleLine = true, visualTransformation = PasswordVisualTransformation(),
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password))
+            }
+        },
+        confirmButton = { TextButton(onClick = { onOk(name, pass) }) { Text("התחבר") } },
+        dismissButton = { TextButton(onClick = onCancel) { Text("ביטול") } },
+    )
+}

@@ -114,7 +114,7 @@ private val keys = listOf(
 data class BrowserTab(val id: String, val title: String, val url: String, val active: Boolean, val child: Boolean = false)
 
 /** The computer doesn't open more tabs than this. */
-private const val MAX_TABS = 12
+const val MAX_TABS = 12
 /** How far (dp) the finger pulls the page down to refresh it. */
 private const val PULL_DP = 110
 
@@ -136,11 +136,12 @@ private const val EVERY_MS = 30L
  * double tap with two fingers = normal size.
  * The separate browser, when the computer supports touches: taps and drags are real touches (a drag scrolls the page).
  * It looks like a browser on the phone (BrowserBar.kt), and the page follows the size of the space it has.
+ * [start]: the browser's first page, if not its usual one. [onFast]: goes over to the fast way (FastBrowser.kt) with an address.
  * With a [target], only that program (or the separate browser) is shown and controlled, and the computer's
  * screen and mouse are left alone.
  */
 @Composable
-fun RemoteScreen(s: Session, target: RemoteTarget?, onClose: () -> Unit) {
+fun RemoteScreen(s: Session, target: RemoteTarget?, start: String? = null, onFast: ((String?) -> Unit)? = null, onClose: () -> Unit) {
     val b = App.bridge
     val ctx = LocalContext.current
     val haptic = LocalHapticFeedback.current
@@ -159,7 +160,7 @@ fun RemoteScreen(s: Session, target: RemoteTarget?, onClose: () -> Unit) {
     /** The bookmarks, history, recent tabs or downloads are shown over the page (one of PAGES_…). */
     var pages by remember { mutableStateOf<Int?>(null) }
     /** Picked there when nothing was behind the picture any more: the browser opens again with this address. */
-    var openNext by remember { mutableStateOf<String?>(null) }
+    var openNext by remember { mutableStateOf(start) }
     /** The address is open for typing, "find in page" is open, the tabs are shown, the lock was tapped. */
     var editing by remember { mutableStateOf(false) }
     var finding by remember { mutableStateOf(false) }
@@ -664,6 +665,7 @@ fun RemoteScreen(s: Session, target: RemoteTarget?, onClose: () -> Unit) {
             BrowserAction.QUALITY -> menu = "quality"
             BrowserAction.ZOOM -> resetZoom()
             BrowserAction.HIDE_BAR -> bar = false
+            BrowserAction.SWITCH -> onFast?.invoke(pageUrl.ifEmpty { null })
             BrowserAction.EXIT -> onClose()
         }
     }
@@ -680,7 +682,7 @@ fun RemoteScreen(s: Session, target: RemoteTarget?, onClose: () -> Unit) {
                 onMenu = { menu = "browser" },
                 menu = {
                     BrowserMenu(menu == "browser", { menu = "" }, pageUrl, page, web, s.has("pages"), s.has("tabs"), tabs.size < MAX_TABS,
-                        zoomed = scale > 1.01f, act = { act(it) })
+                        zoomed = scale > 1.01f, other = if (onFast != null) "מצב מהיר" else null, act = { act(it) })
                     keysMenu()
                     qualityMenu()
                 },

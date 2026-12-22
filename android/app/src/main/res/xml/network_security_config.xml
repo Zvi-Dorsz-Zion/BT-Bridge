@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+    For the fast browser (FastWeb.kt) only: the bridge itself doesn't use TLS, it has its own encryption.
+    The computer's internet may be filtered by NetFree, which signs every site by itself. Its public certificates come with the
+    app, so nothing has to be installed on the phone. "user": another filter's certificate, that the user installed.
+    Sites without encryption are allowed, as in any browser.
+-->
+<network-security-config>
+    <base-config cleartextTrafficPermitted="true">
+        <trust-anchors>
+            <certificates src="system" />
+            <certificates src="user" />
+            <certificates src="@raw/netfree_ca" />
+        </trust-anchors>
+    </base-config>
+</network-security-config>

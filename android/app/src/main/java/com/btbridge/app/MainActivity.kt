@@ -182,18 +182,33 @@ private fun AppRoot(resumed: Int) {
         }
         is Screen.Remote -> {
             val session = sessions.firstOrNull { it.peerFp == s.fp }
-            if (session == null) LaunchedEffect(Unit) { Links.pending.value = null; screen = Screen.Home }
+            // The browser has two ways: drawn by the phone (the fast one), or a picture from the computer.
+            var fast by remember(s.fp, s.target) { mutableStateOf(s.target?.browser == true && b.store.fastBrowser && session != null && FastWeb.offered(session)) }
+            /** The page that goes along from one way to the other. */
+            var carried by remember(s.fp, s.target) { mutableStateOf<String?>(null) }
+            val close = {
+                Links.pending.value = null
+                screen = when {
+                    s.fromLink -> Screen.Home
+                    s.target != null -> Screen.Apps(s.fp)
+                    else -> Screen.Explorer(s.fp)
+                }
+                if (s.fromLink) (ctx as? android.app.Activity)?.moveTaskToBack(true)
+            }
+            // The fast one stays while the computer is away: its pages are here.
+            if (session == null && !fast) LaunchedEffect(Unit) { Links.pending.value = null; screen = Screen.Home }
             // Another computer or another program is a new screen, with nothing left over from the one before.
-            else androidx.compose.runtime.key(s.fp, s.target) {
-                RemoteScreen(session, s.target, onClose = {
-                    Links.pending.value = null
-                    screen = when {
-                        s.fromLink -> Screen.Home
-                        s.target != null -> Screen.Apps(s.fp)
-                        else -> Screen.Explorer(s.fp)
-                    }
-                    if (s.fromLink) (ctx as? android.app.Activity)?.moveTaskToBack(true)
-                })
+            else androidx.compose.runtime.key(s.fp, s.target, fast) {
+                if (fast) FastBrowserScreen(s.fp, session, carried, onPicture = { url, keep ->
+                    if (keep) b.store.fastBrowser = false
+                    carried = url
+                    fast = false
+                }, onClose = close)
+                else RemoteScreen(session!!, s.target, start = carried, onFast = if (s.target?.browser == true && FastWeb.offered(session)) { url ->
+                    b.store.fastBrowser = true
+                    carried = url
+                    fast = true
+                } else null, onClose = close)
             }
         }
         is Screen.Apps -> {
@@ -946,11 +961,14 @@ private fun SettingsScreen(resumed: Int, onBack: () -> Unit) {
             Text("פתיחת קישורים דרך המחשב", fontWeight = FontWeight.SemiBold)
             val defaultBrowser = isDefaultBrowser(ctx)
             Text(when {
-                defaultBrowser -> "גשר בלוטוס הוא דפדפן ברירת המחדל: כל קישור נפתח בדפדפן הנפרד שבמחשב."
+                defaultBrowser -> "גשר בלוטוס הוא דפדפן ברירת המחדל: כל קישור נפתח דרך המחשב."
                 Build.VERSION.SDK_INT >= 31 -> "כדי לפתוח קישור אחד: שתף אותו ובחר \"דפדפן דרך המחשב\". כדי שכל הקישורים ייפתחו שם, אפשר להגדיר את גשר בלוטוס כדפדפן ברירת המחדל. זו לא חובה."
                 else -> "כשפותחים קישור מאפליקציה אחרת אפשר לבחור \"דפדפן דרך המחשב\". כדי שכל הקישורים ייפתחו שם, " +
                     (if (hasDefaultAppsPage) "אפשר להגדיר את גשר בלוטוס כדפדפן ברירת המחדל. זו לא חובה." else "בוחרים בו ואז \"תמיד\". זו לא חובה.")
             }, style = MaterialTheme.typography.bodySmall)
+            if (FastWeb.supported) Toggle("דפדפן במצב מהיר", "הדף מצויר בטלפון עצמו, והאינטרנט מגיע מהמחשב. כבוי: הדף מגיע כתמונה מהדפדפן הנפרד שבמחשב, עם ההתחברויות שלו. " +
+                "אפשר לעבור ביניהם גם בתפריט של הדפדפן.", b.store.fastBrowser) { b.store.fastBrowser = it }
+            else NotHere("דפדפן במצב מהיר", "רכיב הדפדפן בטלפון הזה ישן מדי. אפשר לעדכן את \"Android System WebView\". בינתיים הדף מגיע כתמונה מהמחשב.")
             if (hasDefaultAppsPage && !defaultBrowser) OutlinedButton(onClick = askBrowser) { Text("הגדר כדפדפן ברירת מחדל…") }
 
             HorizontalDivider()

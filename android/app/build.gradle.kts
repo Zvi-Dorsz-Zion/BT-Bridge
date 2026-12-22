@@ -84,6 +84,8 @@ dependencies {
     implementation("androidx.lifecycle:lifecycle-runtime-ktx:2.8.7")
     // קוד QR למסך "שלח למכשיר בלי התוכנה". גרסה 3.3.3 בכוונה: החדשות דורשות אנדרואיד חדש יותר
     implementation("com.google.zxing:core:3.3.3")
+    // The fast browser: a proxy for this app alone. 1.14.0 on purpose, the last one for Android 5.0 (1.15 needs 6.0, 1.16 needs 7.0)
+    implementation("androidx.webkit:webkit:1.14.0")
 
     // בדיקת תאימות מול צד Windows: org.json האמיתי, כי זה של אנדרואיד הוא רק stub ב-JVM
     testImplementation("junit:junit:4.13.2")

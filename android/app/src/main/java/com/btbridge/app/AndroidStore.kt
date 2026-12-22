@@ -118,6 +118,23 @@ class AndroidStore(val ctx: Context) : Store {
         get() = prefs.getBoolean("remoteMouseMode", false)
         set(v) { prefs.edit().putBoolean("remoteMouseMode", v).apply() }
 
+    /** The browser's pages are drawn by this phone (FastBrowser.kt), and not sent as a picture, when both are possible. */
+    var fastBrowser: Boolean
+        get() = prefs.getBoolean("fastBrowser", true)
+        set(v) { prefs.edit().putBoolean("fastBrowser", v).apply(); version.value++ }
+
+    /** It was explained once what is different there. */
+    var fastExplained: Boolean
+        get() = prefs.getBoolean("fastExplained", false)
+        set(v) { prefs.edit().putBoolean("fastExplained", v).apply() }
+
+    /** Sites that are asked for as a phone in the fast way ([com.btbridge.app.core.WebAddress.siteOf]). The computer keeps its own list. */
+    fun isMobileSite(site: String) = site in (prefs.getStringSet("mobileSites", null) ?: emptySet())
+    fun setMobileSite(site: String, on: Boolean) {
+        val now = prefs.getStringSet("mobileSites", null) ?: emptySet()
+        prefs.edit().putStringSet("mobileSites", if (on) now + site else now - site).apply()
+    }
+
     /** Android 13+: the notifications permission was asked once on the home screen (the permissions page can ask again). */
     var notificationsAsked: Boolean
         get() = prefs.getBoolean("notificationsAsked", false)

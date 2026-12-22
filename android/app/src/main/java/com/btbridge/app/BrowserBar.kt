@@ -60,6 +60,7 @@ import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.StarBorder
+import androidx.compose.material.icons.filled.SwapHoriz
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material.icons.filled.ZoomOutMap
 import androidx.compose.material3.AlertDialog
@@ -208,14 +209,17 @@ private fun SafetyIcon(safety: Safety) = when (safety) {
 
 enum class BrowserAction {
     BACK, FORWARD, STAR, INFO, RELOAD, STOP, NEW_TAB, BOOKMARKS, HISTORY, RECENT, DOWNLOADS, SHARE, FIND, MOBILE,
-    KEYBOARD, KEYS, QUALITY, ZOOM, HIDE_BAR, EXIT,
+    KEYBOARD, KEYS, QUALITY, ZOOM, HIDE_BAR, SWITCH, EXIT,
 }
 
-/** The ⋮ menu. [web], [pages], [newTab]: what this computer's version can do; the rest isn't offered. */
+/**
+ * The ⋮ menu. [web], [pages], [newTab]: what this computer's version can do; the rest isn't offered. [picture]: the page is a
+ * picture from the computer, and not drawn by the phone. [other]: the name of the other way of the two, when there is one.
+ */
 @Composable
 fun BrowserMenu(
     open: Boolean, onDismiss: () -> Unit, url: String, page: PageState, web: Boolean, pages: Boolean, tabs: Boolean, newTab: Boolean,
-    zoomed: Boolean, act: (BrowserAction) -> Unit,
+    zoomed: Boolean, picture: Boolean = true, other: String? = null, act: (BrowserAction) -> Unit,
 ) = DropdownMenu(open, onDismiss) {
     fun go(a: BrowserAction) { onDismiss(); act(a) }
     val site = BrowserPages.isWeb(url)
@@ -244,7 +248,7 @@ fun BrowserMenu(
         line(Icons.Filled.History, "היסטוריה", BrowserAction.HISTORY)
         line(Icons.Filled.Devices, "כרטיסיות אחרונות", BrowserAction.RECENT)
     }
-    if (web) line(Icons.Filled.Download, "הורדות", BrowserAction.DOWNLOADS)
+    if (web && picture) line(Icons.Filled.Download, "הורדות", BrowserAction.DOWNLOADS)
     line(Icons.Filled.Share, "שיתוף…", BrowserAction.SHARE, site)
     if (web) {
         line(Icons.Filled.FindInPage, "חיפוש בדף", BrowserAction.FIND)
@@ -254,9 +258,12 @@ fun BrowserMenu(
         )
     }
     HorizontalDivider()
-    if (web) line(Icons.Filled.Keyboard, "מקלדת", BrowserAction.KEYBOARD)
-    line(Icons.Filled.KeyboardCommandKey, "מקשים…", BrowserAction.KEYS)
-    line(Icons.Filled.HighQuality, "איכות התמונה…", BrowserAction.QUALITY)
+    other?.let { line(Icons.Filled.SwapHoriz, it, BrowserAction.SWITCH) }
+    if (web && picture) line(Icons.Filled.Keyboard, "מקלדת", BrowserAction.KEYBOARD)
+    if (picture) {
+        line(Icons.Filled.KeyboardCommandKey, "מקשים…", BrowserAction.KEYS)
+        line(Icons.Filled.HighQuality, "איכות התמונה…", BrowserAction.QUALITY)
+    }
     if (zoomed) line(Icons.Filled.ZoomOutMap, "חזרה לגודל רגיל", BrowserAction.ZOOM)
     line(Icons.Filled.ExpandLess, "הסתר את הסרגל", BrowserAction.HIDE_BAR)
     line(Icons.AutoMirrored.Filled.ExitToApp, "סגור את הדפדפן", BrowserAction.EXIT)
@@ -338,7 +345,7 @@ fun FindBar(found: Found?, onFind: (String, Int) -> Unit, onClose: () -> Unit) =
 
 /** What the lock opens: is the connection safe, and the whole address. */
 @Composable
-fun PageInfoDialog(url: String, title: String, page: PageState, onDismiss: () -> Unit) {
+fun PageInfoDialog(url: String, title: String, page: PageState, way: String = "בין המחשב לאתר", onDismiss: () -> Unit) {
     val ctx = LocalContext.current
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -347,8 +354,8 @@ fun PageInfoDialog(url: String, title: String, page: PageState, onDismiss: () ->
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(when (page.safety(url)) {
-                    Safety.Secure -> "החיבור בין המחשב לאתר מאובטח."
-                    Safety.NotSecure -> "החיבור בין המחשב לאתר לא מאובטח. לא כדאי להקליד כאן סיסמה או פרטי תשלום."
+                    Safety.Secure -> "החיבור $way מאובטח."
+                    Safety.NotSecure -> "החיבור $way לא מאובטח. לא כדאי להקליד כאן סיסמה או פרטי תשלום."
                     Safety.Unknown -> "הדפדפן לא אישר שהחיבור לאתר מאובטח."
                 })
                 if (title.isNotBlank()) Text(title, fontWeight = FontWeight.SemiBold)
