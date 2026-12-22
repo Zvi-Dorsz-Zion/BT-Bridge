@@ -59,7 +59,10 @@ public static class Handshake
         // The contents of files may go over a USB cable (PROTOCOL.md section 10).
         "usb",
         // 0.7: the bookmarks, history and recent tabs of the separate browser ("pages", "bookmark").
-        "pages" };
+        "pages",
+        // 0.7: what a browser's own screen around the page needs ("ui" in screen-open): the state of the page, search in
+        // it, text fields and lists, its size, the site for phones, and "downloads" in "pages".
+        "web" };
 
     /// <summary>PBKDF2 rounds a peer may ask for: fewer would make a captured proof easy to crack, more would freeze us.</summary>
     public const int MinIter = 10_000, MaxIter = 5_000_000;

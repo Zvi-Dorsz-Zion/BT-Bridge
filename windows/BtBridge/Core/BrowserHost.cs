@@ -41,6 +41,7 @@ public sealed class BrowserHost
     private readonly CancellationTokenSource _cts = new();
     private BrowserConn _browser = null!;
     private string _userAgent = "";
+    private volatile string _downloadDir = "";
     private volatile bool _alive;
 
     private readonly object _gate = new();
@@ -92,6 +93,7 @@ public sealed class BrowserHost
             lock (Hosts) Hosts.TryGetValue(profile, out h);
             if (h != null && h.TryJoin())
             {
+                h._downloadDir = downloadDir;
                 h._browser.Fire("Browser.setDownloadBehavior", Downloads(downloadDir));
                 return h;
             }
@@ -249,9 +251,87 @@ public sealed class BrowserHost
         lock (Closed) return Closed.TryGetValue(ProfileFor(exe), out var l) ? l.ToList() : new List<ClosedTab>();
     }
 
+    // ---------------------------------------------------------------- downloads
+
+    /// <summary>A file a page gave to download. Kept until this program ends; the browser's own history has the older ones.</summary>
+    public sealed class Download
+    {
+        public string Name = "", Url = "", Path = "";
+        public DateTimeOffset At;
+        /// <summary>"run", "done" or "fail" (stopped, or the connection broke).</summary>
+        public volatile string State = "run";
+        public long Got, Total;
+        internal string Guid = "", Frame = "";
+        internal bool Holds;
+    }
+
+    private const int MaxDownloads = 50;
+    private static readonly Dictionary<string, List<Download>> Downloaded = new(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>A download began or ended.</summary>
+    internal event Action<Download>? DownloadChanged;
+
+    /// <summary>The newest first.</summary>
+    public static List<Download> DownloadsOf(string exe)
+    {
+        lock (Downloaded) return Downloaded.TryGetValue(ProfileFor(exe), out var l) ? l.ToList() : new List<Download>();
+    }
+
+    private void OnDownload(JsonObject p)
+    {
+        if (p["guid"]?.GetValue<string>() is not { } guid) return;
+        Download? d;
+        var state = p["state"]?.GetValue<string>();
+        lock (Downloaded)
+        {
+            if (!Downloaded.TryGetValue(_profile, out var l)) Downloaded[_profile] = l = new List<Download>();
+            d = l.FirstOrDefault(x => x.Guid == guid);
+            if (state == null)
+            {
+                if (d != null) return;
+                var name = Path.GetFileName(p["suggestedFilename"]?.GetValue<string>() ?? "");
+                d = new Download
+                {
+                    Guid = guid, Frame = p["frameId"]?.GetValue<string>() ?? "", Name = name, Url = p["url"]?.GetValue<string>() ?? "",
+                    Path = Path.Combine(_downloadDir, name), At = DateTimeOffset.Now,
+                };
+                l.Insert(0, d);
+                if (l.Count > MaxDownloads) l.RemoveRange(MaxDownloads, l.Count - MaxDownloads);
+            }
+            else
+            {
+                if (d == null || d.State != "run") return;
+                d.Got = (long)(p["receivedBytes"]?.GetValue<double>() ?? 0);
+                d.Total = (long)(p["totalBytes"]?.GetValue<double>() ?? 0);
+                if (state == "inProgress") return;
+                // The name on the disk is another one when there was already a file by that name.
+                if (p["filePath"]?.GetValue<string>() is { Length: > 0 } path)
+                {
+                    d.Path = path;
+                    d.Name = Path.GetFileName(path);
+                }
+                d.State = state == "completed" ? "done" : "fail";
+            }
+        }
+        // Whoever started it may leave the browser meanwhile: it stays open until the file is whole.
+        if (state == null)
+        {
+            lock (_gate)
+                if (_closing == null)
+                {
+                    _users++;
+                    d.Holds = true;
+                }
+        }
+        foreach (var on in DownloadChanged?.GetInvocationList() ?? Array.Empty<Delegate>())
+            try { ((Action<Download>)on)(d); }
+            catch (Exception ex) { Log.Write("browser download: " + ex.Message); }
+        if (state != null && d.Holds) Leave();
+    }
+
     // ---------------------------------------------------------------- opening
 
-    private static JsonObject Downloads(string dir) => new() { ["behavior"] = "allow", ["downloadPath"] = dir };
+    private static JsonObject Downloads(string dir) => new() { ["behavior"] = "allow", ["downloadPath"] = dir, ["eventsEnabled"] = true };
 
     private static async Task<BrowserHost> StartIn(string profileDir, string exe, string downloadDir)
     {
@@ -267,6 +347,8 @@ public sealed class BrowserHost
             {
                 "--headless=new", "--remote-debugging-port=0", "--remote-allow-origins=*", $"--user-data-dir={profileDir}",
                 "--no-first-run", "--no-default-browser-check", "--window-size=1280,900",
+                // Without it the pictures of the page come at half the size it is drawn in, and look blurry on the phone.
+                "--force-device-scale-factor=2",
                 // Sites (Google search among them) block browsers that announce they are driven by a program.
                 "--disable-blink-features=AutomationControlled",
                 // An empty page that belongs to nobody: the browser would end with its last tab.
@@ -305,7 +387,7 @@ public sealed class BrowserHost
                 if (page == null) await Task.Delay(200).ConfigureAwait(false);
             }
             if (page == null) throw new IOException("לא נמצא דף בדפדפן");
-            h = new BrowserHost(profileDir, exe, proc, port);
+            h = new BrowserHost(profileDir, exe, proc, port) { _downloadDir = downloadDir };
             var ver = JsonNode.Parse(await http.GetStringAsync($"http://127.0.0.1:{port}/json/version").ConfigureAwait(false)) as JsonObject
                 ?? throw new IOException("הדפדפן לא ענה");
             h._browser = new BrowserConn("", h._cts.Token, h.OnEvent, h.OnConnectionEnd);
@@ -404,6 +486,29 @@ public sealed class BrowserHost
         catch { Forget(c); throw; }
     }
 
+    /// <summary>What sites are told from the next page on: that the tab is a phone, or a computer as always.</summary>
+    internal void Identify(BrowserConn c, bool phone)
+    {
+        var version = System.Text.RegularExpressions.Regex.Match(_userAgent, @"Chrome/(\d+)").Groups[1].Value;
+        var o = new JsonObject { ["userAgent"] = _userAgent };
+        if (phone && version.Length > 0)
+        {
+            // What Chrome on a phone says of itself, in the address of the browser and in its newer, separate form.
+            JsonObject Brand(string name, string v) => new() { ["brand"] = name, ["version"] = v };
+            o["userAgent"] = $"Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/{version}.0.0.0 Mobile Safari/537.36";
+            o["platform"] = "Linux armv81";
+            o["userAgentMetadata"] = new JsonObject
+            {
+                ["brands"] = new JsonArray(Brand("Chromium", version), Brand("Google Chrome", version), Brand("Not_A Brand", "99")),
+                ["platform"] = "Android", ["platformVersion"] = "15.0.0", ["architecture"] = "", ["model"] = "", ["mobile"] = true,
+            };
+        }
+        c.Fire("Emulation.setUserAgentOverride", o);
+    }
+
+    /// <summary>Someone here uses this tab.</summary>
+    internal bool HasTab(string id) { lock (_conns) return _conns.Any(c => c.Id == id); }
+
     internal void CloseTarget(string id) => _browser.Fire("Target.closeTarget", new JsonObject { ["targetId"] = id });
 
     /// <summary>The tab is gone: closes the connection to it.</summary>
@@ -422,6 +527,7 @@ public sealed class BrowserHost
     private void OnEvent(BrowserConn self, string method, JsonObject p)
     {
         if (method == "Target.targetCreated" && p["targetInfo"] is JsonObject info) CloseOrphan(info);
+        else if (method is "Browser.downloadWillBegin" or "Browser.downloadProgress") OnDownload(p);
         Action<string, JsonObject>[] all;
         lock (_listeners) all = _listeners.ToArray();
         foreach (var on in all)
@@ -432,6 +538,10 @@ public sealed class BrowserHost
     private void OnConnectionEnd()
     {
         _alive = false;
+        lock (Downloaded)
+            if (Downloaded.TryGetValue(_profile, out var l))
+                foreach (var d in l)
+                    if (d.State == "run") d.State = "fail";
         lock (_gate) if (_closing != null) return;
         if (_cts.IsCancellationRequested) return;
         Log.Write("browser: ended by itself");
@@ -579,6 +689,9 @@ internal sealed class BrowserConn(string id, CancellationToken stop, Action<Brow
 {
     public string Id { get; } = id;
     public string Url = "", Title = "";
+    public PageState Page { get; } = new();
+    /// <summary>News from frames of other sites in the page: each has a "session" of its own on this connection.</summary>
+    public Action<string, string, JsonObject>? OnFrameEvent;
     private readonly ClientWebSocket _ws = new();
     private readonly SemaphoreSlim _gate = new(1);
     private readonly Dictionary<int, TaskCompletionSource<JsonObject>> _calls = new();
@@ -590,12 +703,14 @@ internal sealed class BrowserConn(string id, CancellationToken stop, Action<Brow
         _ = ReadLoop();
     }
 
-    public async Task<JsonObject> Call(string method, JsonObject? args = null)
+    public async Task<JsonObject> Call(string method, JsonObject? args = null, string? session = null)
     {
         var tcs = new TaskCompletionSource<JsonObject>(TaskCreationOptions.RunContinuationsAsynchronously);
         int id;
         lock (_calls) { id = ++_next; _calls[id] = tcs; }
-        await Send(new JsonObject { ["id"] = id, ["method"] = method, ["params"] = args ?? new JsonObject() }).ConfigureAwait(false);
+        var msg = new JsonObject { ["id"] = id, ["method"] = method, ["params"] = args ?? new JsonObject() };
+        if (session != null) msg["sessionId"] = session;
+        await Send(msg).ConfigureAwait(false);
         var res = await tcs.Task.WaitAsync(TimeSpan.FromSeconds(15)).ConfigureAwait(false);
         if (res["error"] is JsonObject err) throw new IOException("הדפדפן: " + err["message"]?.GetValue<string>());
         return res["result"] as JsonObject ?? new JsonObject();
@@ -648,7 +763,12 @@ internal sealed class BrowserConn(string id, CancellationToken stop, Action<Brow
                 else if (o["method"]?.GetValue<string>() is { } method)
                 {
                     // One bad event must not end the connection.
-                    try { onEvent(this, method, o["params"] as JsonObject ?? new JsonObject()); }
+                    try
+                    {
+                        var p = o["params"] as JsonObject ?? new JsonObject();
+                        if (o["sessionId"]?.GetValue<string>() is { } session) OnFrameEvent?.Invoke(session, method, p);
+                        else onEvent(this, method, p);
+                    }
                     catch (Exception ex) { Log.Write("browser event: " + ex.Message); }
                 }
             }

@@ -117,6 +117,25 @@ public sealed class AppSettings
     public string Browser { get; set; } = "edge";
     /// <summary>The page the separate browser opens with.</summary>
     public string BrowserHome { get; set; } = "https://www.google.com";
+    /// <summary>Sites the separate browser asks for as a phone ("example.com"), chosen from the phone's menu.</summary>
+    public List<string> MobileSites { get; set; } = new();
+
+    public bool IsMobileSite(string site)
+    {
+        lock (Gate) return MobileSites.Contains(site);
+    }
+
+    public void SetMobileSite(string site, bool on)
+    {
+        lock (Gate)
+        {
+            if (MobileSites.Contains(site) == on) return;
+            if (on) MobileSites.Add(site);
+            else MobileSites.Remove(site);
+        }
+        Save();
+    }
+
     /// <summary>Local nicknames by fingerprint (or by Bluetooth address for devices never connected).</summary>
     public Dictionary<string, string> Nicknames { get; set; } = new();
 

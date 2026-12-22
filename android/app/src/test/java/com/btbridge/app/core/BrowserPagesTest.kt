@@ -47,6 +47,38 @@ class BrowserPagesTest {
     }
 
     @Test
+    fun theLock() {
+        val url = "https://a.example/"
+        assertEquals(Safety.Secure, PageState(secure = "secure").safety(url))
+        assertEquals("an older computer doesn't say", Safety.Secure, PageState().safety(url))
+        assertEquals("the browser didn't confirm it", Safety.Unknown, PageState(secure = "neutral").safety(url))
+        assertEquals("a bad certificate", Safety.NotSecure, PageState(secure = "insecure-broken").safety(url))
+        assertEquals("never a lock without https", Safety.NotSecure, PageState(secure = "secure").safety("http://a.example/"))
+        assertEquals(Safety.Unknown, PageState(secure = "secure").safety("about:blank"))
+    }
+
+    @Test
+    fun newsOfThePage() {
+        val p = PageState.of(JSONObject("""{"back":true,"fwd":false,"load":true,"sec":"secure","mobile":true}"""))
+        assertEquals(PageState(back = true, forward = false, loading = true, secure = "secure", mobile = true), p)
+        val f = Found.of(JSONObject("""{"q":"שלום","n":3,"i":2,"more":false}"""))
+        assertEquals(listOf("שלום", 3, 2, false), listOf(f.text, f.count, f.at, f.more))
+        val c = Choices.of(JSONObject("""{"i":1,"items":[{"t":"א","off":false,"hide":true},{"t":"ב","off":false},{"t":"ג","off":true}]}"""))
+        assertEquals(1, c.selected)
+        assertEquals("a hidden item keeps its number", listOf("א", "ב", "ג"), c.items.map { it.text })
+        assertTrue(c.items[0].hidden)
+        assertTrue(c.items[1].enabled)
+        assertFalse(c.items[2].enabled)
+    }
+
+    @Test
+    fun downloadedFile() {
+        val d = BrowserPages.download(JSONObject("""{"name":"קובץ.pdf","path":"C:\\x\\קובץ.pdf","url":"","at":7,"state":"done","size":50,"got":50,"m":9}"""))
+        assertEquals(RemoteItem("קובץ.pdf", "C:\\x\\קובץ.pdf", false, 50, 9), d.item)
+        assertEquals("done", d.state)
+    }
+
+    @Test
     fun siteAndTime() {
         assertEquals("example.com", BrowserPages.site("https://www.example.com/a/b?c=d"))
         assertEquals("example.com:8080", BrowserPages.site("http://example.com:8080?x"))

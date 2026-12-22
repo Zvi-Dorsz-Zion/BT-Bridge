@@ -18,6 +18,7 @@ import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.calculateCentroid
 import androidx.compose.foundation.gestures.calculatePan
 import androidx.compose.foundation.gestures.calculateZoom
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -27,18 +28,8 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.text.BasicTextField
-import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.automirrored.filled.ArrowForward
-import androidx.compose.material.icons.filled.Refresh
-import androidx.compose.foundation.clickable
-import androidx.compose.material.icons.filled.Tab
-import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.Bookmarks
-import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.DesktopWindows
 import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
@@ -53,6 +44,7 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
@@ -61,26 +53,26 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalLayoutDirection
-import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.LayoutDirection
@@ -89,12 +81,20 @@ import androidx.compose.ui.unit.sp
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
+import com.btbridge.app.core.BrowserPages
+import com.btbridge.app.core.Choices
+import com.btbridge.app.core.Download
+import com.btbridge.app.core.Found
+import com.btbridge.app.core.PageState
 import com.btbridge.app.core.ScreenClient
 import com.btbridge.app.core.Session
 import com.btbridge.app.core.Transfer
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONArray
 import kotlin.math.abs
 import kotlin.math.roundToInt
@@ -110,8 +110,13 @@ private val keys = listOf(
     "רענון" to ("f5" to emptyList()), "צילום מסך" to ("prtsc" to emptyList()),
 )
 
-/** A tab of the separate browser, as the computer reports it. */
-data class BrowserTab(val id: String, val title: String, val url: String, val active: Boolean)
+/** A tab of the separate browser, as the computer reports it. [child]: a link of another tab opened it. */
+data class BrowserTab(val id: String, val title: String, val url: String, val active: Boolean, val child: Boolean = false)
+
+/** The computer doesn't open more tabs than this. */
+private const val MAX_TABS = 12
+/** How far (dp) the finger pulls the page down to refresh it. */
+private const val PULL_DP = 110
 
 /** One program's window on the computer ([window]), or the separate browser ([browser]). */
 data class RemoteTarget(val title: String, val window: Long? = null, val browser: Boolean = false)
@@ -130,6 +135,7 @@ private const val EVERY_MS = 30L
  * Two fingers: pinch = zoom (around the fingers), move = move the zoomed picture (or scroll at normal size),
  * double tap with two fingers = normal size.
  * The separate browser, when the computer supports touches: taps and drags are real touches (a drag scrolls the page).
+ * It looks like a browser on the phone (BrowserBar.kt), and the page follows the size of the space it has.
  * With a [target], only that program (or the separate browser) is shown and controlled, and the computer's
  * screen and mouse are left alone.
  */
@@ -139,7 +145,6 @@ fun RemoteScreen(s: Session, target: RemoteTarget?, onClose: () -> Unit) {
     val ctx = LocalContext.current
     val haptic = LocalHapticFeedback.current
     val density = LocalDensity.current.density
-    val focusManager = LocalFocusManager.current
     var reopen by remember { mutableIntStateOf(0) }
     var monitor by remember { mutableIntStateOf(-1) }
     var profile by remember { mutableStateOf("auto") }
@@ -151,12 +156,15 @@ fun RemoteScreen(s: Session, target: RemoteTarget?, onClose: () -> Unit) {
     /** The separate browser's page, and how taps reach the program ("uia" / "window"). */
     var pageUrl by remember { mutableStateOf("") }
     var pageTitle by remember { mutableStateOf("") }
-    /** The bookmarks, history and recent tabs are shown over the page. */
-    var pages by remember { mutableStateOf(false) }
+    /** The bookmarks, history, recent tabs or downloads are shown over the page (one of PAGES_…). */
+    var pages by remember { mutableStateOf<Int?>(null) }
     /** Picked there when nothing was behind the picture any more: the browser opens again with this address. */
     var openNext by remember { mutableStateOf<String?>(null) }
-    var address by remember { mutableStateOf("") }
-    var addressFocused by remember { mutableStateOf(false) }
+    /** The address is open for typing, "find in page" is open, the tabs are shown, the lock was tapped. */
+    var editing by remember { mutableStateOf(false) }
+    var finding by remember { mutableStateOf(false) }
+    var tabsOpen by remember { mutableStateOf(false) }
+    var info by remember { mutableStateOf(false) }
     /** The separate browser's tabs, as the computer reports them. */
     var tabs by remember { mutableStateOf(emptyList<BrowserTab>()) }
     var mode by remember { mutableStateOf("") }
@@ -174,12 +182,95 @@ fun RemoteScreen(s: Session, target: RemoteTarget?, onClose: () -> Unit) {
     var mouseMode by remember { mutableStateOf(b.store.remoteMouseMode) }
     val main = remember { Handler(Looper.getMainLooper()) }
     val isBrowser = target?.browser == true
+    /** The computer tells what a browser's screen needs, and the page follows the size of this one (PROTOCOL.md section 7, "web"). */
+    val web = isBrowser && s.has("web")
+    val scope = rememberCoroutineScope()
+    var page by remember { mutableStateOf(PageState()) }
+    var found by remember { mutableStateOf<Found?>(null) }
+    var choices by remember { mutableStateOf<Choices?>(null) }
+    /** A file that just arrived on the computer. */
+    var arrived by remember { mutableStateOf<Download?>(null) }
+    /** How each tab looked when it was last seen, for the screen of tabs. */
+    val pictures = remember { mutableStateMapOf<String, Bitmap>() }
+    /** The kind of text field that was tapped in the page ("" = none any more), and a count of these news. */
+    var field by remember { mutableStateOf("") }
+    var fieldNews by remember { mutableIntStateOf(0) }
+    /** The keyboard opened because of a field, and closes with it. Opened from the menu, it stays. */
+    var keyboardOfField by remember { mutableStateOf(false) }
+    /** Pulling down to refresh: the page allows it for this finger, how far it came (pixels), and the page is refreshing. */
+    var pullAllowed by remember { mutableStateOf(false) }
+    var pulled by remember { mutableFloatStateOf(0f) }
+    var refreshing by remember { mutableStateOf(false) }
+    var lastBack by remember { mutableLongStateOf(0L) }
+    /** The page's size that the computer was asked for. Null until it is open. */
+    var asked by remember(client) { mutableStateOf<Pair<Int, Int>?>(null) }
     /** The computer turns our taps and drags into real touches on the page (PROTOCOL.md section 7, "touch"). */
     val browserTouch = isBrowser && s.has("touch")
     /** The computer understands the second half of a double click ("after"). */
     val dbl = s.has("dbl")
 
-    BackHandler(onBack = onClose)
+    /** Opens the browser again (nothing is behind the picture any more), with this address or its first page. */
+    fun openAgain(url: String?) {
+        openNext = url
+        tabs = emptyList()
+        version = 0
+        bitmap = null
+        status = "פותח את ${target?.title}…"
+        reopen++
+    }
+
+    fun closeFind() {
+        finding = false
+        found = null
+        client.input("find", extra = { put("s", "") })
+    }
+
+    /** As in a browser on the phone: back closes what is open over the page, then goes back in it, and at last leaves. */
+    fun back() {
+        val now = System.currentTimeMillis()
+        val shown = tabs.firstOrNull { it.active }
+        when {
+            editing -> editing = false
+            !web || over === client -> onClose()
+            finding -> closeFind()
+            page.back -> client.input("back")
+            // Opened by a link of another tab: it closes, and that one is shown again.
+            shown?.child == true && tabs.size > 1 -> client.input("tab-close", extra = { put("tab", shown.id) })
+            // Leaving closes all the tabs: not by one press too many.
+            tabs.size > 1 && now - lastBack > 2500 -> {
+                lastBack = now
+                Toast.makeText(ctx, "לחיצה נוספת תסגור את הדפדפן, עם ${tabs.size} הכרטיסיות", Toast.LENGTH_SHORT).show()
+            }
+            else -> onClose()
+        }
+    }
+
+    BackHandler { back() }
+
+    // With the phone keyboard open the page gets shorter, instead of moving up under its bar. The computer then keeps the
+    // field that is typed in in view.
+    if (web) DisposableEffect(Unit) {
+        val win = (ctx as Activity).window
+        val before = win.attributes.softInputMode
+        @Suppress("DEPRECATION") // its replacement needs the whole window laid out around the keyboard by hand
+        win.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
+        onDispose { win.setSoftInputMode(before) }
+    }
+
+    /** The page's size for the space it has here, in page pixels, as a phone's browser would lay it out. */
+    fun pageSize(): Pair<Int, Int> {
+        val w = viewSize.width / density
+        // The computer lays out at least 320 wide: on a narrower phone the height grows by the same ratio, so the picture
+        // still fills the space.
+        return w.roundToInt() to (viewSize.height / density * (maxOf(w, 320f) / w)).roundToInt()
+    }
+
+    /** A small copy of the picture, for the screen of tabs. */
+    fun keepPicture(tab: String?) {
+        val bmp = bitmap ?: return
+        if (tab == null || version == 0) return
+        pictures[tab] = Bitmap.createScaledBitmap(bmp, 300, maxOf(1, 300 * bmp.height / bmp.width), true)
+    }
 
     // Full screen, screen stays on.
     DisposableEffect(Unit) {
@@ -198,6 +289,9 @@ fun RemoteScreen(s: Session, target: RemoteTarget?, onClose: () -> Unit) {
     DisposableEffect(client) { onDispose { client.close() } }
 
     LaunchedEffect(client) {
+        page = PageState()
+        choices = null
+        pulled = 0f
         var frames = 0
         var lastSecond = System.currentTimeMillis()
         // A frame is acknowledged only once it is drawn, so frames don't pile up while drawing lags behind.
@@ -230,17 +324,40 @@ fun RemoteScreen(s: Session, target: RemoteTarget?, onClose: () -> Unit) {
         client.onClosed = { why -> main.post { status = "השיתוף הסתיים: $why"; over = client } }
         client.onInfo = { ev ->
             main.post {
-                // The address the user is typing is not replaced under their fingers.
                 ev.optString("url").takeIf { it.isNotEmpty() }?.let {
                     pageTitle = ev.optString("title")
-                    if (pageUrl != it) { pageUrl = it; if (!addressFocused) address = it }
+                    pageUrl = it
+                }
+                ev.optJSONObject("page")?.let { page = PageState.of(it) }
+                ev.optJSONObject("find")?.let { found = Found.of(it) }
+                ev.optJSONObject("select")?.let { choices = Choices.of(it) }
+                if (ev.has("edit")) { field = ev.optString("edit"); fieldNews++ }
+                if (ev.has("pull")) { pullAllowed = ev.optBoolean("pull"); if (!pullAllowed) pulled = 0f }
+                ev.optJSONObject("download")?.let {
+                    val d = BrowserPages.download(it)
+                    when (d.state) {
+                        "run" -> Toast.makeText(ctx, "יורד למחשב: ${d.name}", Toast.LENGTH_SHORT).show()
+                        "done" -> arrived = d
+                        else -> Toast.makeText(ctx, "ההורדה לא הושלמה: ${d.name}", Toast.LENGTH_LONG).show()
+                    }
                 }
                 ev.optString("mode").takeIf { it.isNotEmpty() }?.let { mode = it }
                 ev.optJSONArray("tabs")?.let { arr ->
-                    tabs = (0 until arr.length()).map { i ->
+                    val before = tabs.firstOrNull { it.active }?.id
+                    val now = (0 until arr.length()).map { i ->
                         val t = arr.getJSONObject(i)
-                        BrowserTab(t.optString("id"), t.optString("title"), t.optString("url"), t.optBoolean("active"))
+                        BrowserTab(t.optString("id"), t.optString("title"), t.optString("url"), t.optBoolean("active"), t.optBoolean("child"))
                     }
+                    if (before != null && now.none { it.id == before && it.active }) {
+                        // Another tab is shown from now on: the picture is still of the one before, and so are these.
+                        if (now.any { it.id == before }) keepPicture(before)
+                        choices = null
+                        finding = false
+                        found = null
+                        if (keyboardOfField) keyboard = false
+                    }
+                    pictures.keys.retainAll(now.map { it.id }.toSet())
+                    tabs = now
                 }
             }
         }
@@ -253,6 +370,10 @@ fun RemoteScreen(s: Session, target: RemoteTarget?, onClose: () -> Unit) {
                     // Wider than twice this screen is never needed, even zoomed in.
                     if (profile == "auto") put("maxw", 2 * ctx.resources.displayMetrics.widthPixels)
                     when {
+                        web -> {
+                            val (vw, vh) = pageSize()
+                            put("browser", true).put("vw", vw).put("vh", vh).put("ui", true).put("touch", true).put("tabs", true)
+                        }
                         isBrowser -> {
                             // The page is laid out for this phone's screen, as a phone browser would.
                             // The computer lays out at least 320 wide: on a narrower phone the height grows by the same
@@ -268,6 +389,8 @@ fun RemoteScreen(s: Session, target: RemoteTarget?, onClose: () -> Unit) {
                 }
             }
             mode = client.mode
+            // Not what was asked then, if the space changed while it was opening: the next lines compare it with the space now.
+            if (web) asked = 0 to 0
             status = "ממתין לתמונה…"
         } catch (e: Exception) {
             status = "השיתוף לא נפתח: ${com.btbridge.app.core.Heb.of(e)}"
@@ -282,17 +405,14 @@ fun RemoteScreen(s: Session, target: RemoteTarget?, onClose: () -> Unit) {
         if (l == null || !isBrowser || l.fp != s.peerFp) return@LaunchedEffect
         if (over === client) {
             // Nothing is behind this picture any more: open the browser again, and this starts over with it.
-            tabs = emptyList()
-            version = 0
-            bitmap = null
-            reopen++
+            openAgain(null)
             return@LaunchedEffect
         }
         // Opened just now, for this link: it takes the place of the first page. Otherwise it gets a tab of its own.
         val fresh = tabs.isEmpty() && version == 0
         snapshotFlow { tabs.isNotEmpty() || version > 0 }.first { it }
         if (!Links.pending.compareAndSet(l, null)) return@LaunchedEffect
-        client.input(if (fresh || !s.has("tabs") || tabs.size >= 12) "navigate" else "tab-new", extra = { put("url", l.url) })
+        client.input(if (fresh || !s.has("tabs") || tabs.size >= MAX_TABS) "navigate" else "tab-new", extra = { put("url", l.url) })
     }
 
     LaunchedEffect(client) {
@@ -302,14 +422,61 @@ fun RemoteScreen(s: Session, target: RemoteTarget?, onClose: () -> Unit) {
         client.input("navigate", extra = { put("url", url) })
     }
 
+    // The phone turned, its keyboard opened, or the bar was hidden: the page gets the new size. Not for what only covers it.
+    val covered = editing || tabsOpen || pages != null
+    LaunchedEffect(client, viewSize, covered, asked == null) {
+        if (!web || covered || asked == null || viewSize.width <= 0 || viewSize.height <= 0) return@LaunchedEffect
+        delay(150) // the keyboard is still sliding
+        val size = pageSize()
+        if (size == asked) return@LaunchedEffect
+        asked = size
+        client.input("size", extra = { put("vw", size.first).put("vh", size.second) })
+    }
+
+    // The phone keyboard opens for a field that was tapped, and closes when the field lost the focus.
+    LaunchedEffect(fieldNews) {
+        if (fieldNews == 0) return@LaunchedEffect
+        if (field.isEmpty()) {
+            delay(200) // going from field to field: the next one is on its way
+            if (keyboardOfField) keyboard = false
+        } else if (!covered && !finding) {
+            keyboardOfField = true
+            val v = keysHolder.view
+            if (keyboard && v != null) v.renew(field) else keyboard = true
+        }
+    }
+
+    LaunchedEffect(refreshing) {
+        if (!refreshing) return@LaunchedEffect
+        withTimeoutOrNull(2000) { snapshotFlow { page.loading }.first { it } }
+        withTimeoutOrNull(20_000) { snapshotFlow { page.loading }.first { !it } }
+        refreshing = false
+    }
+
+    LaunchedEffect(arrived) {
+        if (arrived == null) return@LaunchedEffect
+        delay(12_000)
+        arrived = null
+    }
+
+    /**
+     * Where the picture is in a space of [w]×[h]: its scale, left and top. A page that follows the size of this screen
+     * always fills the width from the top, so until its new size arrives it is only cut, and doesn't shrink for a moment.
+     */
+    fun place(bmp: Bitmap, w: Float, h: Float): Triple<Float, Float, Float> {
+        if (web) {
+            val k = w / bmp.width * scale
+            return Triple(k, (w - bmp.width * k) / 2 + pan.x, (h - h * scale) / 2 + pan.y)
+        }
+        val k = minOf(w / bmp.width, h / bmp.height) * scale
+        return Triple(k, (w - bmp.width * k) / 2 + pan.x, (h - bmp.height * k) / 2 + pan.y)
+    }
+
     /** Screen point → frame pixel. */
     fun toFrame(p: Offset): Offset? {
         val bmp = bitmap ?: return null
         if (viewSize.width == 0) return null
-        val base = minOf(viewSize.width / bmp.width.toFloat(), viewSize.height / bmp.height.toFloat())
-        val k = base * scale
-        val left = (viewSize.width - bmp.width * k) / 2 + pan.x
-        val top = (viewSize.height - bmp.height * k) / 2 + pan.y
+        val (k, left, top) = place(bmp, viewSize.width.toFloat(), viewSize.height.toFloat())
         return Offset(((p.x - left) / k).coerceIn(0f, bmp.width - 1f), ((p.y - top) / k).coerceIn(0f, bmp.height - 1f))
     }
 
@@ -324,6 +491,11 @@ fun RemoteScreen(s: Session, target: RemoteTarget?, onClose: () -> Unit) {
     fun clampPan(p: Offset, sc: Float): Offset {
         val bmp = bitmap ?: return Offset.Zero
         if (viewSize.width == 0) return Offset.Zero
+        if (web) {
+            val x = viewSize.width * (sc - 1) / 2
+            val y = viewSize.height * (sc - 1) / 2
+            return Offset(p.x.coerceIn(-x, x), p.y.coerceIn(-y, y))
+        }
         val base = minOf(viewSize.width / bmp.width.toFloat(), viewSize.height / bmp.height.toFloat())
         val mx = maxOf(0f, (bmp.width * base * sc - viewSize.width) / 2)
         val my = maxOf(0f, (bmp.height * base * sc - viewSize.height) / 2)
@@ -362,7 +534,32 @@ fun RemoteScreen(s: Session, target: RemoteTarget?, onClose: () -> Unit) {
         }
     }
 
-    /** The bars: drawn over the picture, or (the separate browser) above it. Touches on them never reach the computer. */
+    val keysMenu: @Composable () -> Unit = {
+        DropdownMenu(menu == "keys", { menu = "" }) {
+            keys.forEach { (label, k) -> DropdownMenuItem(text = { Text(label) }, onClick = { menu = ""; key(k.first, k.second) }) }
+        }
+    }
+    val qualityMenu: @Composable () -> Unit = {
+        DropdownMenu(menu == "quality", { menu = "" }) {
+            listOf("auto" to "איכות אוטומטית (לפי החיבור)", "sharp" to "חד", "fast" to "מהיר").forEach { (p, label) ->
+                DropdownMenuItem(text = { Text((if (profile == p) "✓ " else "") + label) }, onClick = {
+                    menu = ""; profile = p; client.configure(profile = p, key = true)
+                })
+            }
+            // The other bar shows this in its line.
+            if (isBrowser) Text("$fps תמונות/ש' · ${s.linkText}", Modifier.padding(16.dp, 8.dp), fontSize = 12.sp)
+        }
+    }
+
+    /** Opens or closes the phone keyboard by its button. */
+    fun toggleKeyboard() {
+        keyboardOfField = false
+        // The phone keyboard was closed some other way: one tap opens it again.
+        val v = keysHolder.view
+        if (keyboard && v != null && !v.imeVisible()) v.show() else keyboard = !keyboard
+    }
+
+    /** The bar of the computer's screen and of one program: drawn over the picture. Touches on it never reach the computer. */
     val bars: @Composable (Modifier) -> Unit = { m ->
         Column(m.fillMaxWidth().pointerInput(Unit) {
             // Only here so a touch on an empty part of a bar stops at the bar.
@@ -375,50 +572,8 @@ fun RemoteScreen(s: Session, target: RemoteTarget?, onClose: () -> Unit) {
                 IconButton(onClick = onClose) { Icon(Icons.Filled.Close, "סגור", tint = Color.White) }
                 // On a narrow phone the buttons scroll sideways; close and hide always stay in view.
                 Row(Modifier.weight(1f).horizontalScroll(rememberScrollState()), verticalAlignment = Alignment.CenterVertically) {
-                    // The separate browser's tabs: the number of them, and a list to switch, close or add.
-                    if (isBrowser && s.has("tabs")) Box {
-                        Row(
-                            Modifier.clickable { menu = "tabs" }.padding(horizontal = 10.dp, vertical = 12.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Icon(Icons.Filled.Tab, "כרטיסיות", tint = Color.White)
-                            Text("${maxOf(tabs.size, 1)}", Modifier.padding(start = 4.dp), color = Color.White, fontSize = 13.sp)
-                        }
-                        DropdownMenu(menu == "tabs", { menu = "" }) {
-                            DropdownMenuItem(
-                                text = { Text("כרטיסייה חדשה") },
-                                leadingIcon = { Icon(Icons.Filled.Add, null) },
-                                enabled = tabs.size < 12,
-                                onClick = { menu = ""; client.input("tab-new") },
-                            )
-                            HorizontalDivider()
-                            tabs.forEach { t ->
-                                DropdownMenuItem(
-                                    text = {
-                                        Text((if (t.active) "✓ " else "") + t.title.ifBlank { t.url.ifBlank { "כרטיסייה ריקה" } },
-                                            maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
-                                    },
-                                    trailingIcon = {
-                                        IconButton(onClick = { menu = ""; client.input("tab-close", extra = { put("tab", t.id) }) }) {
-                                            Icon(Icons.Filled.Close, "סגור כרטיסייה")
-                                        }
-                                    },
-                                    onClick = { menu = ""; if (!t.active) client.input("tab-select", extra = { put("tab", t.id) }) },
-                                )
-                            }
-                        }
-                    }
-                    if (isBrowser && s.has("pages")) IconButton(onClick = {
-                        keyboard = false
-                        focusManager.clearFocus()
-                        pages = true
-                    }) { Icon(Icons.Filled.Bookmarks, "סימניות והיסטוריה", tint = Color.White) }
+                    IconButton(onClick = { toggleKeyboard() }) { Icon(Icons.Filled.Keyboard, "מקלדת", tint = Color.White) }
                     IconButton(onClick = {
-                        // The phone keyboard was closed some other way: one tap opens it again.
-                        val v = keysHolder.view
-                        if (keyboard && v != null && !v.imeVisible()) v.show() else keyboard = !keyboard
-                    }) { Icon(Icons.Filled.Keyboard, "מקלדת", tint = Color.White) }
-                    if (!isBrowser) IconButton(onClick = {
                         mouseMode = !mouseMode
                         b.store.remoteMouseMode = mouseMode
                         Toast.makeText(ctx, if (mouseMode) "מצב עכבר: גרירה מזיזה את העכבר, החזקה היא קליק ימני"
@@ -429,19 +584,11 @@ fun RemoteScreen(s: Session, target: RemoteTarget?, onClose: () -> Unit) {
                     }
                     Box {
                         IconButton(onClick = { menu = "keys" }) { Icon(Icons.Filled.KeyboardCommandKey, "מקשים", tint = Color.White) }
-                        DropdownMenu(menu == "keys", { menu = "" }) {
-                            keys.forEach { (label, k) -> DropdownMenuItem(text = { Text(label) }, onClick = { menu = ""; key(k.first, k.second) }) }
-                        }
+                        keysMenu()
                     }
                     Box {
                         IconButton(onClick = { menu = "quality" }) { Icon(Icons.Filled.HighQuality, "איכות", tint = Color.White) }
-                        DropdownMenu(menu == "quality", { menu = "" }) {
-                            listOf("auto" to "איכות אוטומטית (לפי החיבור)", "sharp" to "חד", "fast" to "מהיר").forEach { (p, label) ->
-                                DropdownMenuItem(text = { Text((if (profile == p) "✓ " else "") + label) }, onClick = {
-                                    menu = ""; profile = p; client.configure(profile = p, key = true)
-                                })
-                            }
-                        }
+                        qualityMenu()
                     }
                     if (target == null) Box {
                         IconButton(onClick = { menu = "monitor" }) { Icon(Icons.Filled.DesktopWindows, "מסך", tint = Color.White) }
@@ -465,7 +612,6 @@ fun RemoteScreen(s: Session, target: RemoteTarget?, onClose: () -> Unit) {
                     val how = when (mode) {
                         "uia" -> " · דרך נגישות"
                         "window" -> " · ישירות לחלון"
-                        "browser" -> " · דפדפן נפרד"
                         else -> ""
                     }
                     Text((target?.title?.let { "$it · " } ?: "") + "$fps תמונות/ש' · ${s.linkText}$how" +
@@ -474,44 +620,69 @@ fun RemoteScreen(s: Session, target: RemoteTarget?, onClose: () -> Unit) {
                 }
                 IconButton(onClick = { bar = false }) { Icon(Icons.Filled.ExpandLess, "הסתר", tint = Color.White) }
             }
-            // The separate browser: back, forward, reload and an address bar (an address, or words to search).
-            if (bar && isBrowser) Row(
-                Modifier.fillMaxWidth().background(Color(0xCC111827)).padding(horizontal = 4.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                fun go() {
-                    client.input("navigate", extra = { put("url", address) })
-                    focusManager.clearFocus()
-                }
-                // The app is right to left, so these arrows already point the Hebrew way.
-                IconButton(onClick = { client.input("back") }) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "אחורה", tint = Color.White) }
-                IconButton(onClick = { client.input("forward") }) { Icon(Icons.AutoMirrored.Filled.ArrowForward, "קדימה", tint = Color.White) }
-                IconButton(onClick = { client.input("reload") }) { Icon(Icons.Filled.Refresh, "רענן", tint = Color.White) }
-                BasicTextField(
-                    address, { address = it },
-                    Modifier.weight(1f).background(Color(0xFF374151)).padding(8.dp).onFocusChanged { f ->
-                        // Left without going anywhere: show the page's address again.
-                        if (addressFocused && !f.isFocused) address = pageUrl
-                        addressFocused = f.isFocused
-                    },
-                    singleLine = true,
-                    textStyle = TextStyle(color = Color.White, fontSize = 14.sp),
-                    cursorBrush = SolidColor(Color.White),
-                    keyboardOptions = KeyboardOptions(imeAction = androidx.compose.ui.text.input.ImeAction.Go, autoCorrectEnabled = false),
-                    keyboardActions = androidx.compose.foundation.text.KeyboardActions(onGo = { go() }),
-                )
-                IconButton(onClick = { go() }) {
-                    Icon(Icons.Filled.Search, "עבור", tint = Color.White)
+        }
+    }
+
+    fun act(a: BrowserAction) {
+        when (a) {
+            BrowserAction.BACK -> client.input("back")
+            BrowserAction.FORWARD -> client.input("forward")
+            BrowserAction.RELOAD -> if (over === client) openAgain(pageUrl.ifEmpty { null }) else client.input("reload")
+            BrowserAction.STOP -> client.input("stop")
+            BrowserAction.STAR -> {
+                val (url, title) = pageUrl to pageTitle
+                scope.launch {
+                    val said = withContext(Dispatchers.IO) {
+                        runCatching { if (BrowserPages.add(s, url, title)) "נוסף לסימניות" else "הדף כבר נמצא בסימניות" }
+                            .getOrElse { com.btbridge.app.core.Heb.of(it) }
+                    }
+                    Toast.makeText(ctx, said, Toast.LENGTH_SHORT).show()
                 }
             }
+            BrowserAction.INFO -> info = true
+            BrowserAction.NEW_TAB -> client.input("tab-new")
+            BrowserAction.BOOKMARKS, BrowserAction.HISTORY, BrowserAction.RECENT, BrowserAction.DOWNLOADS -> {
+                keyboard = false
+                pages = when (a) {
+                    BrowserAction.HISTORY -> PAGES_HISTORY
+                    BrowserAction.RECENT -> PAGES_RECENT
+                    BrowserAction.DOWNLOADS -> PAGES_DOWNLOADS
+                    else -> PAGES_BOOKMARKS
+                }
+            }
+            BrowserAction.SHARE -> sharePage(ctx, pageUrl, pageTitle)
+            BrowserAction.FIND -> { found = null; finding = true }
+            BrowserAction.MOBILE -> client.input("mobile", extra = { put("on", !page.mobile) })
+            BrowserAction.KEYBOARD -> toggleKeyboard()
+            BrowserAction.KEYS -> menu = "keys"
+            BrowserAction.QUALITY -> menu = "quality"
+            BrowserAction.ZOOM -> resetZoom()
+            BrowserAction.HIDE_BAR -> bar = false
+            BrowserAction.EXIT -> onClose()
         }
     }
 
     Box(Modifier.fillMaxSize().background(Color.Black)) {
         Column(Modifier.fillMaxSize()) {
-            // The separate browser's bars take their own space, so they don't hide the top of the page.
-            if (isBrowser) bars(Modifier)
-            Box(Modifier.fillMaxWidth().weight(1f)) {
+            // The separate browser's bar takes its own space, so it doesn't hide the top of the page.
+            if (isBrowser && finding) FindBar(found, onFind = { q, step -> client.input("find", extra = { put("s", q).put("step", step) }) }, onClose = { closeFind() })
+            else if (isBrowser && bar) BrowserBar(
+                pageUrl, page, if (s.has("tabs")) maxOf(tabs.size, 1) else null, editing, { editing = it },
+                onGo = { if (over === client) openAgain(it) else client.input("navigate", extra = { put("url", it) }) },
+                onInfo = { info = true },
+                onTabs = { keyboard = false; keepPicture(tabs.firstOrNull { it.active }?.id); tabsOpen = true },
+                onMenu = { menu = "browser" },
+                menu = {
+                    BrowserMenu(menu == "browser", { menu = "" }, pageUrl, page, web, s.has("pages"), s.has("tabs"), tabs.size < MAX_TABS,
+                        zoomed = scale > 1.01f, act = { act(it) })
+                    keysMenu()
+                    qualityMenu()
+                },
+                // An older computer doesn't say when a text field is tapped, so the keyboard has a button.
+                extra = { if (!web) IconButton(onClick = { toggleKeyboard() }) { Icon(Icons.Filled.Keyboard, "מקלדת") } },
+            )
+            // Cut at its edges: an enlarged page must not cover the bar.
+            Box(Modifier.fillMaxWidth().weight(1f).clipToBounds()) {
                 CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
                     Canvas(
                         Modifier.fillMaxSize()
@@ -608,6 +779,8 @@ fun RemoteScreen(s: Session, target: RemoteTarget?, onClose: () -> Unit) {
                                     var noZoom = false
                                     var twoMoved = 0f
                                     var twoTap = true
+                                    // One finger straight down, at normal size: may be pulling the page to refresh it.
+                                    var pulling = false
 
                                     /** Sends what was scrolled so far: in parts of a notch, or whole notches for one program. */
                                     fun wheel(final: Boolean) {
@@ -661,6 +834,8 @@ fun RemoteScreen(s: Session, target: RemoteTarget?, onClose: () -> Unit) {
                                                     4 -> send("up", last) { put("touch", true) }
                                                 }
                                                 g = 2
+                                                pulling = false
+                                                pulled = 0f
                                                 t2 = now
                                                 wheelAcc = 0f
                                             }
@@ -699,6 +874,12 @@ fun RemoteScreen(s: Session, target: RemoteTarget?, onClose: () -> Unit) {
                                                 4 -> {
                                                     if (up != sentAt) send("move", up) { put("touch", true) }
                                                     send("up", up) { put("touch", true) }
+                                                    if (pulling && pullAllowed && pulled >= PULL_DP * density) {
+                                                        client.input("reload")
+                                                        refreshing = true
+                                                    }
+                                                    pulled = 0f
+                                                    pullAllowed = false
                                                 }
                                                 else -> when {
                                                     held && mouse -> {} // the right click already went out
@@ -710,6 +891,8 @@ fun RemoteScreen(s: Session, target: RemoteTarget?, onClose: () -> Unit) {
                                         }
                                         val p = pressed[0].position
                                         if (g == 0 && !(held && mouse) && (p - start).getDistance() > slop) {
+                                            pulling = web && scale <= 1.01f && !refreshing && p.y - start.y > abs(p.x - start.x)
+                                            pullAllowed = false // the computer answers for each finger that comes down
                                             g = when {
                                                 browserTouch -> { send("down", start) { put("touch", true) }; 4 }
                                                 held || mouse -> { send("down", start) { put("b", 0) }; 1 }
@@ -717,6 +900,7 @@ fun RemoteScreen(s: Session, target: RemoteTarget?, onClose: () -> Unit) {
                                             }
                                             last = p
                                         }
+                                        if (pulling) pulled = if (pullAllowed) maxOf(0f, p.y - start.y) else 0f
                                         when (g) {
                                             1, 4 -> if (now - lastSent >= EVERY_MS) {
                                                 if (g == 4) send("move", p) { put("touch", true) } else send("move", p)
@@ -737,19 +921,29 @@ fun RemoteScreen(s: Session, target: RemoteTarget?, onClose: () -> Unit) {
                     ) {
                         version.let { }
                         val bmp = bitmap ?: return@Canvas
-                        val base = minOf(size.width / bmp.width, size.height / bmp.height)
-                        val k = base * scale
-                        val w = bmp.width * k
-                        val h = bmp.height * k
+                        val (k, left, top) = place(bmp, size.width, size.height)
                         drawImage(
                             bmp.asImageBitmap(),
-                            dstOffset = IntOffset(((size.width - w) / 2 + pan.x).toInt(), ((size.height - h) / 2 + pan.y).toInt()),
-                            dstSize = IntSize(w.toInt(), h.toInt()),
+                            dstOffset = IntOffset(left.toInt(), top.toInt()),
+                            dstSize = IntSize((bmp.width * k).toInt(), (bmp.height * k).toInt()),
                         )
                     }
                 }
 
-                if (status.isNotEmpty()) Text(status, Modifier.align(Alignment.Center).padding(24.dp), color = Color.White)
+                if (status.isNotEmpty()) Column(Modifier.align(Alignment.Center).padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                    Text(status, color = Color.White)
+                    if (isBrowser && over === client) Row {
+                        TextButton(onClick = { openAgain(pageUrl.ifEmpty { null }) }) { Text("פתח שוב") }
+                        TextButton(onClick = onClose) { Text("סגור") }
+                    }
+                }
+                if (pulled > 8 * density || refreshing) PullArrow(pulled / (PULL_DP * density), refreshing, Modifier.align(Alignment.TopCenter))
+                // A tap outside the address closes it, and doesn't reach the page.
+                if (editing) Box(Modifier.fillMaxSize().pointerInput(Unit) { detectTapGestures { editing = false } })
+                arrived?.let { d ->
+                    DownloadNote(d, Modifier.align(Alignment.BottomCenter), onOpen = { arrived = null; openDownload(ctx, s, d) },
+                        onSave = { arrived = null; saveDownload(ctx, scope, s, d) }, onDismiss = { arrived = null })
+                }
 
                 if (!isBrowser) bars(Modifier.align(Alignment.TopCenter))
                 if (!bar) IconButton(onClick = { bar = true }, Modifier.align(Alignment.TopEnd).background(Color(0x88111827))) {
@@ -763,18 +957,25 @@ fun RemoteScreen(s: Session, target: RemoteTarget?, onClose: () -> Unit) {
             onText = { client.input("text", extra = { put("s", it) }) },
             onKey = { k, mods -> key(k, mods) },
             onHidden = { keyboard = false },
+            kind = if (keyboardOfField && field.isNotEmpty()) field else "area",
         )
 
-        if (pages) BrowserPagesScreen(s, pageUrl, pageTitle, onOpen = { url, newTab ->
-            pages = false
-            if (over === client) {
-                openNext = url
-                tabs = emptyList()
-                version = 0
-                bitmap = null
-                status = "פותח את ${target?.title}…"
-                reopen++
-            } else client.input(if (newTab && s.has("tabs") && tabs.size < 12) "tab-new" else "navigate", extra = { put("url", url) })
-        }, onClose = { pages = false })
+        pages?.let { start ->
+            BrowserPagesScreen(s, start, pageUrl, pageTitle, onOpen = { url, newTab ->
+                pages = null
+                if (over === client) openAgain(url)
+                else client.input(if (newTab && s.has("tabs") && tabs.size < MAX_TABS) "tab-new" else "navigate", extra = { put("url", url) })
+            }, onClose = { pages = null })
+        }
+        if (tabsOpen) BrowserTabs(
+            tabs, pictures, canAdd = tabs.size < MAX_TABS,
+            onPick = { t -> tabsOpen = false; if (!t.active) client.input("tab-select", extra = { put("tab", t.id) }) },
+            onCloseTab = { t -> client.input("tab-close", extra = { put("tab", t.id) }) },
+            onNew = { tabsOpen = false; client.input("tab-new") }, onDone = { tabsOpen = false },
+        )
+        if (info) PageInfoDialog(pageUrl, pageTitle, page) { info = false }
+        choices?.let { list ->
+            ChoicesDialog(list, onPick = { i -> choices = null; client.input("pick", extra = { put("i", i) }) }, onDismiss = { choices = null })
+        }
     }
 }

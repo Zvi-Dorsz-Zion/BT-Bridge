@@ -2,6 +2,9 @@ using System.Text.Json.Nodes;
 
 namespace BtBridge.Core;
 
+/// <summary>What the user chose for whole sites, and where the choice is kept. A site is as in <see cref="RemoteBrowser.SiteOf"/>.</summary>
+public sealed record SiteChoices(Func<string, bool> IsMobile, Action<string, bool> SetMobile);
+
 /// <summary>
 /// One phone's view of the separate browser, which only it sees and controls (PROTOCOL.md section 7, "browser").
 /// The browser itself is shared (<see cref="BrowserHost"/>); the tabs here belong to this viewer alone. It is driven
@@ -17,8 +20,16 @@ public sealed class RemoteBrowser : IScreenGrabber, IInputSink, IDisposable
     private string _lastTabs = "";
     private readonly string _home;
     private readonly bool _withTabs;
-    private readonly int _vw, _vh;
+    /// <summary>The page's size. It changes when the viewer's screen turns, or its keyboard opens ("size").</summary>
+    private volatile int _vw, _vh;
+    private long _sizedAt = -100_000;
+    /// <summary>The viewer shows a browser's own screen around the page (PROTOCOL.md section 7, "web").</summary>
+    private readonly bool _ui;
+    private readonly SiteChoices? _sites;
+    private string _lastPage = "";
     private byte[]? _frame;
+    /// <summary>The page's size in the picture that is shown now.</summary>
+    private int _frameW, _frameH;
     private readonly object _frameGate = new();
     private readonly bool _touch;
 
@@ -38,6 +49,9 @@ public sealed class RemoteBrowser : IScreenGrabber, IInputSink, IDisposable
     /// <summary>The list of tabs changed: [{id, title, url, active}] (sent to the viewer).</summary>
     public event Action<JsonArray>? TabsChanged;
 
+    /// <summary>News for the browser's screen around the page: {"page":…}, {"edit":…}, {"select":…}, {"pull":…}, {"find":…} or {"download":…}.</summary>
+    public event Action<JsonObject>? PageNews;
+
     /// <summary>The browser ended by itself: there is nothing left to view.</summary>
     public event Action? Ended;
 
@@ -48,14 +62,16 @@ public sealed class RemoteBrowser : IScreenGrabber, IInputSink, IDisposable
 
     public string Url { get; private set; } = "";
 
-    private RemoteBrowser(BrowserHost host, string home, bool withTabs, int vw, int vh, bool touch)
+    private RemoteBrowser(BrowserHost host, string home, bool withTabs, int vw, int vh, bool touch, bool ui, SiteChoices? sites)
     {
         _host = host;
         _home = home;
         _withTabs = withTabs;
-        _vw = vw;
-        _vh = vh;
+        _vw = _frameW = vw;
+        _vh = _frameH = vh;
         _touch = touch;
+        _ui = ui;
+        _sites = sites;
     }
 
     /// <summary>
@@ -63,14 +79,17 @@ public sealed class RemoteBrowser : IScreenGrabber, IInputSink, IDisposable
     /// (in page pixels, like a phone).
     /// <paramref name="touch"/>: the viewer sends touches (a finger drag scrolls the page, as on a phone) instead of mouse events.
     /// <paramref name="withTabs"/>: the viewer can show several tabs; otherwise a link to a new tab opens in the same one.
+    /// <paramref name="ui"/>: the viewer has a browser's own screen around the page, and gets <see cref="PageNews"/> for it.
     /// </summary>
-    public static async Task<RemoteBrowser> StartAsync(string prefer, string downloadDir, string startUrl, int vw, int vh, bool touch = false, bool withTabs = false)
+    public static async Task<RemoteBrowser> StartAsync(string prefer, string downloadDir, string startUrl, int vw, int vh, bool touch = false,
+        bool withTabs = false, bool ui = false, SiteChoices? sites = null)
     {
-        var b = new RemoteBrowser(await BrowserHost.UseAsync(prefer, downloadDir), startUrl, withTabs, vw, vh, touch);
+        var b = new RemoteBrowser(await BrowserHost.UseAsync(prefer, downloadDir), startUrl, withTabs, vw, vh, touch, ui, sites);
         try
         {
             b._host.Listen(b.OnBrowserEvent);
             b._host.Ended += b.OnHostEnded;
+            if (ui) b._host.DownloadChanged += b.OnDownload;
             await b.NewTab(null);
             return b;
         }
@@ -93,12 +112,15 @@ public sealed class RemoteBrowser : IScreenGrabber, IInputSink, IDisposable
             : await _host.Attach(id, OnTabEvent).ConfigureAwait(false);
         try
         {
-            await c.Call("Emulation.setDeviceMetricsOverride", new JsonObject
-            {
-                ["width"] = _vw, ["height"] = _vh, ["deviceScaleFactor"] = Scale, ["mobile"] = true,
-            }).ConfigureAwait(false);
+            await c.Call("Emulation.setDeviceMetricsOverride", Size(c)).ConfigureAwait(false);
             // Pages see a touch screen, as on a phone (some sites only answer touches).
             if (_touch) await c.Call("Emulation.setTouchEmulationEnabled", new JsonObject { ["enabled"] = true, ["maxTouchPoints"] = 1 }).ConfigureAwait(false);
+            if (_ui)
+            {
+                c.Page.Watch = new PageWatch(c, o => { if (c == _active) PageNews?.Invoke(o); });
+                await c.Page.Watch.StartAsync().ConfigureAwait(false);
+                c.Fire("Security.enable");
+            }
             // The viewer left meanwhile: nobody would ever close this tab.
             lock (_tabs)
                 if (_disposed) throw new OperationCanceledException("הצפייה נסגרה");
@@ -113,20 +135,25 @@ public sealed class RemoteBrowser : IScreenGrabber, IInputSink, IDisposable
         }
     }
 
+    private JsonObject Size(BrowserConn c) => new()
+    {
+        ["width"] = c.Page.W = _vw, ["height"] = c.Page.H = _vh, ["deviceScaleFactor"] = Scale, ["mobile"] = true,
+    };
+
     /// <summary>Shows this tab. Only the shown tab sends pictures; the others keep running without using the link.</summary>
     private void Select(BrowserConn c)
     {
         var old = _active;
         if (old != null && old != c) old.Fire("Page.stopScreencast");
         _active = c;
+        if (c.Page.W != _vw || c.Page.H != _vh) c.Fire("Emulation.setDeviceMetricsOverride", Size(c));
         c.Fire("Page.bringToFront");
-        c.Fire("Page.startScreencast", new JsonObject
-        {
-            ["format"] = "jpeg", ["quality"] = 85, ["maxWidth"] = _vw * Scale, ["maxHeight"] = _vh * Scale,
-        });
+        // The pictures come in the size the page is drawn in, also after it changes.
+        c.Fire("Page.startScreencast", new JsonObject { ["format"] = "jpeg", ["quality"] = 85 });
         Url = c.Url;
         PageChanged?.Invoke(c.Url, c.Title);
         PushTabs();
+        PushPage();
     }
 
     /// <summary>A new tab, shown at once, with an address or the browser's first page.</summary>
@@ -135,7 +162,7 @@ public sealed class RemoteBrowser : IScreenGrabber, IInputSink, IDisposable
         lock (_tabs) if (_tabs.Count >= MaxTabs) return;
         var c = await TakeTab(null).ConfigureAwait(false);
         Select(c);
-        c.Fire("Page.navigate", new JsonObject { ["url"] = ToAddress(string.IsNullOrWhiteSpace(url) ? _home : url) });
+        Go(c, ToAddress(string.IsNullOrWhiteSpace(url) ? _home : url));
     }
 
     private async Task CloseTab(string id)
@@ -166,13 +193,17 @@ public sealed class RemoteBrowser : IScreenGrabber, IInputSink, IDisposable
         var arr = new JsonArray();
         lock (_tabs)
             foreach (var c in _tabs)
-                arr.Add(new JsonObject
+            {
+                var o = new JsonObject
                 {
                     ["id"] = c.Id,
                     ["title"] = c.Title.Length > 60 ? c.Title[..60] : c.Title,
                     ["url"] = c.Url.Length > 120 ? c.Url[..120] : c.Url,
                     ["active"] = c == _active,
-                });
+                };
+                if (c.Page.Opener != null) o["child"] = true;
+                arr.Add(o);
+            }
         var text = arr.ToJsonString();
         lock (_tabs)
         {
@@ -197,12 +228,12 @@ public sealed class RemoteBrowser : IScreenGrabber, IInputSink, IDisposable
                 lock (_tabs) known = _tabs.FirstOrDefault(x => x.Id == id);
                 if (known != null)
                 {
-                    known.Url = url;
+                    if (!IsErrorPage(url)) known.Url = url;
                     known.Title = title;
                     if (known == _active)
                     {
-                        Url = url;
-                        PageChanged?.Invoke(url, title);
+                        Url = known.Url;
+                        PageChanged?.Invoke(known.Url, title);
                     }
                     PushTabs();
                     return;
@@ -247,6 +278,8 @@ public sealed class RemoteBrowser : IScreenGrabber, IInputSink, IDisposable
                     {
                         var c = await TakeTab(id).ConfigureAwait(false);
                         c.Url = url;
+                        c.Page.Opener = opener;
+                        AskAsChosen(c, url);
                         Select(c);
                         // It started loading before it got the phone's size and identity.
                         if (url.Length > 0 && url != "about:blank") c.Fire("Page.reload");
@@ -268,7 +301,8 @@ public sealed class RemoteBrowser : IScreenGrabber, IInputSink, IDisposable
                     int at = _tabs.IndexOf(gone);
                     _tabs.RemoveAt(at);
                     none = _tabs.Count == 0 && !_disposed && _host.Alive;
-                    if (gone == _active && _tabs.Count > 0 && !_disposed) next = _tabs[Math.Min(at, _tabs.Count - 1)];
+                    if (gone == _active && _tabs.Count > 0 && !_disposed)
+                        next = _tabs.FirstOrDefault(x => x.Id == gone.Page.Opener) ?? _tabs[Math.Min(at, _tabs.Count - 1)];
                 }
                 _host.Forget(gone);
                 if (!_disposed) RememberClosed(gone); // when the viewer leaves, Dispose does it
@@ -288,14 +322,28 @@ public sealed class RemoteBrowser : IScreenGrabber, IInputSink, IDisposable
         }
     }
 
+    /// <summary>The browser shows a page of its own in place of one that didn't open. The address stays the one that was asked for.</summary>
+    private static bool IsErrorPage(string url) => url.StartsWith("chrome-error:", StringComparison.Ordinal);
+
     private void OnTabEvent(BrowserConn c, string method, JsonObject p)
     {
+        if (_ui) OnUiEvent(c, method, p);
         switch (method)
         {
             case "Page.screencastFrame":
                 c.Fire("Page.screencastFrameAck", new JsonObject { ["sessionId"] = p["sessionId"]!.GetValue<int>() });
                 if (c != _active) return;
-                lock (_frameGate) _frame = Convert.FromBase64String(p["data"]!.GetValue<string>());
+                int vw = _vw, vh = _vh;
+                // Right after the size changed, one more picture of the old size may come. Another one follows it.
+                if (Environment.TickCount64 - _sizedAt < 1000
+                    && (Math.Abs((p["metadata"]?["deviceWidth"]?.GetValue<double>() ?? vw) - vw) > 1
+                        || Math.Abs((p["metadata"]?["deviceHeight"]?.GetValue<double>() ?? vh) - vh) > 1)) return;
+                lock (_frameGate)
+                {
+                    _frame = Convert.FromBase64String(p["data"]!.GetValue<string>());
+                    _frameW = vw;
+                    _frameH = vh;
+                }
                 // How much the page is shrunk in this picture (a site without a phone layout: for example 0.3).
                 if (p["metadata"]?["pageScaleFactor"] is JsonNode psf && psf.GetValue<double>() is > 0 and var k) _pageScale = k;
                 break;
@@ -309,7 +357,8 @@ public sealed class RemoteBrowser : IScreenGrabber, IInputSink, IDisposable
                 {
                     try
                     {
-                        c.Url = await c.Eval("location.href").ConfigureAwait(false);
+                        var url = await c.Eval("location.href").ConfigureAwait(false);
+                        if (!IsErrorPage(url)) c.Url = url;
                         c.Title = await c.Eval("document.title").ConfigureAwait(false);
                         if (c == _active)
                         {
@@ -327,10 +376,201 @@ public sealed class RemoteBrowser : IScreenGrabber, IInputSink, IDisposable
     /// <summary>Runs a short script in the page and returns its result as text.</summary>
     public Task<string> Eval(string expr) => _active.Eval(expr);
 
+    // ---------------------------------------------------------------- the browser's screen around the page ("web")
+
+    private void OnUiEvent(BrowserConn c, string method, JsonObject p)
+    {
+        c.Page.Watch?.OnEvent(null, method, p);
+        bool main = p["frameId"]?.GetValue<string>() == c.Id;
+        switch (method)
+        {
+            case "Page.frameStartedLoading" when main:
+                c.Page.Loading = true;
+                break;
+            case "Page.frameStoppedLoading" when main:
+            case "Page.downloadWillBegin": // no page came: the address gave a file, and nothing else says that the loading ended
+                c.Page.Loading = false;
+                _ = ReadHistory(c);
+                break;
+            case "Security.visibleSecurityStateChanged":
+                c.Page.Secure = p["visibleSecurityState"]?["securityState"]?.GetValue<string>() ?? "";
+                break;
+            case "Page.navigatedWithinDocument" when main:
+                _ = ReadHistory(c);
+                return;
+            case "Page.frameNavigated" when p["frame"] is JsonObject f && f["parentId"] == null:
+            {
+                var url = f["unreachableUrl"]?.GetValue<string>() ?? f["url"]?.GetValue<string>() ?? "";
+                c.Url = url;
+                if (c == _active) PageChanged?.Invoke(url, c.Title);
+                _ = ReadHistory(c);
+                // A link led to a site that is asked for differently: once more, the way it was chosen. Not again right
+                // after that: two sites that send the browser to each other would go on forever.
+                if (Environment.TickCount64 - c.Page.SwitchedAt > 5000 && AskAsChosen(c, url))
+                {
+                    c.Page.SwitchedAt = Environment.TickCount64;
+                    c.Fire("Page.navigate", new JsonObject { ["url"] = url });
+                }
+                break;
+            }
+            default:
+                return;
+        }
+        if (c == _active) PushPage();
+    }
+
+    /// <summary>Tells the viewer about the page it sees (only when something changed).</summary>
+    public void PushPage(bool force = false)
+    {
+        if (!_ui) return;
+        var p = _active.Page;
+        var o = new JsonObject { ["back"] = p.Back, ["fwd"] = p.Fwd, ["load"] = p.Loading, ["sec"] = p.Secure, ["mobile"] = p.Mobile };
+        var text = o.ToJsonString();
+        lock (_tabs)
+        {
+            if (!force && text == _lastPage) return;
+            _lastPage = text;
+        }
+        PageNews?.Invoke(new JsonObject { ["page"] = o });
+    }
+
+    private static async Task<(int At, List<JsonObject> All)> History(BrowserConn c)
+    {
+        var h = await c.Call("Page.getNavigationHistory").ConfigureAwait(false);
+        return (h["currentIndex"]?.GetValue<int>() ?? 0, (h["entries"] as JsonArray)?.OfType<JsonObject>().ToList() ?? new());
+    }
+
+    /// <summary>The page at this place in the tab's history. The empty one that every new tab starts with doesn't count.</summary>
+    private static JsonObject? PageAt(List<JsonObject> all, int i) =>
+        i >= 0 && i < all.Count && all[i]["url"]?.GetValue<string>() != "about:blank" ? all[i] : null;
+
+    private async Task ReadHistory(BrowserConn c)
+    {
+        try
+        {
+            var (at, all) = await History(c).ConfigureAwait(false);
+            c.Page.Back = PageAt(all, at - 1) != null;
+            c.Page.Fwd = PageAt(all, at + 1) != null;
+            if (c == _active) PushPage();
+        }
+        catch { } // the tab was closed meanwhile
+    }
+
+    private async Task Step(BrowserConn c, int by)
+    {
+        var (at, all) = await History(c).ConfigureAwait(false);
+        if (PageAt(all, at + by) is not { } to) return;
+        AskAsChosen(c, to["url"]?.GetValue<string>() ?? "");
+        c.Fire("Page.navigateToHistoryEntry", new JsonObject { ["entryId"] = to["id"]!.GetValue<int>() });
+    }
+
+    /// <summary>
+    /// The site of an address, for the choices made for a whole site: "example.com" for www.example.com and also for
+    /// m.example.com, where the site itself sends phones. Empty when there is none.
+    /// </summary>
+    public static string SiteOf(string url)
+    {
+        if (!Uri.TryCreate(url, UriKind.Absolute, out var u) || u.Scheme is not ("http" or "https")) return "";
+        var parts = u.Host.ToLowerInvariant().Split('.').ToList();
+        for (int i = parts.Count - 3; i >= 0; i--)
+            if (parts[i] is "www" or "m" or "mobile" && !(parts.Count == 3 && parts[1].Length <= 3 && parts[2].Length == 2)) // m.co.il is a site
+                parts.RemoveAt(i);
+        return string.Join('.', parts);
+    }
+
+    /// <summary>Before going to an address: as a phone, if that was chosen for its site. Returns true when this changed.</summary>
+    private bool AskAsChosen(BrowserConn c, string url)
+    {
+        var site = _ui ? SiteOf(url) : "";
+        if (site.Length == 0) return false;
+        bool phone = _sites?.IsMobile(site) == true;
+        if (phone == c.Page.Mobile) return false;
+        c.Page.Mobile = phone;
+        _host.Identify(c, phone);
+        return true;
+    }
+
+    private void Go(BrowserConn c, string url)
+    {
+        AskAsChosen(c, url);
+        c.Fire("Page.navigate", new JsonObject { ["url"] = url });
+    }
+
+    private void OnDownload(BrowserHost.Download d)
+    {
+        // Of another viewer's tab. One that began in a frame, or in a tab that closed itself, may be anyone's.
+        lock (_tabs) if (_disposed || (_tabs.All(t => t.Id != d.Frame) && _host.HasTab(d.Frame))) return;
+        PageNews?.Invoke(new JsonObject { ["download"] = BrowserPages.ToJson(d) });
+    }
+
+    /// <summary>What only the browser's screen sends. False: it is something else.</summary>
+    private bool UiInput(string? t, JsonObject ev)
+    {
+        if (!_ui || t is not ("size" or "stop" or "back" or "forward" or "find" or "pick" or "mobile")) return false;
+        var c = _active;
+        if (t == "size")
+        {
+            int vw = Math.Clamp(ev["vw"]?.GetValue<int>() ?? _vw, MinW, MaxW), vh = Math.Clamp(ev["vh"]?.GetValue<int>() ?? _vh, MinH, MaxH);
+            if (vw == _vw && vh == _vh) return true;
+            _vw = vw;
+            _vh = vh;
+            _sizedAt = Environment.TickCount64;
+            c.Fire("Emulation.setDeviceMetricsOverride", Size(c));
+            return true;
+        }
+        if (t == "stop")
+        {
+            c.Fire("Page.stopLoading");
+            return true;
+        }
+        // In the background: this runs on the link's reader, and these wait for the browser.
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                switch (t)
+                {
+                    case "back": await Step(c, -1).ConfigureAwait(false); break;
+                    case "forward": await Step(c, 1).ConfigureAwait(false); break;
+                    case "find":
+                    {
+                        var q = ev["s"]?.GetValue<string>() ?? "";
+                        if (q.Length > 200) q = q[..200];
+                        if (await c.Page.Watch!.Find(q, Math.Clamp(ev["step"]?.GetValue<int>() ?? 0, -1, 1)).ConfigureAwait(false) is not { } r || c != _active) return;
+                        r["q"] = q;
+                        PageNews?.Invoke(new JsonObject { ["find"] = r });
+                        break;
+                    }
+                    case "pick": await c.Page.Watch!.Pick(ev["i"]?.GetValue<int>() ?? -1).ConfigureAwait(false); break;
+                    case "mobile":
+                    {
+                        var url = c.Url;
+                        var site = SiteOf(url);
+                        if (site.Length == 0) return;
+                        _sites?.SetMobile(site, ev["on"]?.GetValue<bool>() == true);
+                        if (!AskAsChosen(c, url)) return;
+                        c.Page.SwitchedAt = Environment.TickCount64;
+                        c.Fire("Page.navigate", new JsonObject { ["url"] = url });
+                        if (c == _active) PushPage();
+                        break;
+                    }
+                }
+            }
+            catch (Exception ex) { Log.Write($"browser {t}: {ex.Message}"); }
+        });
+        return true;
+    }
+
+    /// <summary>The page sizes a viewer may ask for. Low ones happen when its keyboard is open.</summary>
+    public const int MinW = 320, MaxW = 1600, MinH = 150, MaxH = 2400;
+
     // ---------------------------------------------------------------- picture (IScreenGrabber)
 
     // In picture pixels (twice the page size). Taps come back in the same pixels and are turned into page pixels in Input.
-    public IReadOnlyList<MonitorInfo> Monitors() => new[] { new MonitorInfo(0, "דפדפן", 0, 0, _vw * Scale, _vh * Scale, true) };
+    public IReadOnlyList<MonitorInfo> Monitors()
+    {
+        lock (_frameGate) return new[] { new MonitorInfo(0, "דפדפן", 0, 0, _frameW * Scale, _frameH * Scale, true) };
+    }
 
     public int[]? Grab(int monitor, int w, int h)
     {
@@ -378,6 +618,7 @@ public sealed class RemoteBrowser : IScreenGrabber, IInputSink, IDisposable
             });
             return;
         }
+        if (UiInput(ev["t"]?.GetValue<string>(), ev)) return;
         // Picture pixels → page pixels. The browser takes page pixels of the page's own layout, so on a page shown shrunk
         // (page scale below 1) a tap must be divided by that too, or it lands up and to the left of the finger.
         double k = _pageScale;
@@ -438,7 +679,7 @@ public sealed class RemoteBrowser : IScreenGrabber, IInputSink, IDisposable
     {
         text = text.Trim();
         if (text.Length == 0) return;
-        Fire("Page.navigate", new JsonObject { ["url"] = ToAddress(text) });
+        Go(_active, ToAddress(text));
     }
 
     private static string ToAddress(string text)
@@ -530,6 +771,7 @@ public sealed class RemoteBrowser : IScreenGrabber, IInputSink, IDisposable
             mine = _tabs.ToArray();
         }
         _host.Ended -= OnHostEnded;
+        _host.DownloadChanged -= OnDownload;
         foreach (var c in mine) RememberClosed(c);
         if (_host.Leave())
         {

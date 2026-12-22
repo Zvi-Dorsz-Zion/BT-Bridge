@@ -470,19 +470,24 @@ public sealed class Bridge : IRequestHandler
                 if (req["browser"]?.GetValue<bool>() == true)
                 {
                     // A separate browser that only the other device sees (PROTOCOL.md section 7).
-                    int vw = Math.Clamp(req["vw"]?.GetValue<int>() ?? 412, 320, 1600), vh = Math.Clamp(req["vh"]?.GetValue<int>() ?? 860, 400, 2400);
+                    // "ui": the phone shows a browser's own screen around the page, and the page follows its size.
+                    bool ui = req["ui"]?.GetValue<bool>() == true;
+                    int vw = Math.Clamp(req["vw"]?.GetValue<int>() ?? 412, RemoteBrowser.MinW, RemoteBrowser.MaxW),
+                        vh = Math.Clamp(req["vh"]?.GetValue<int>() ?? 860, ui ? RemoteBrowser.MinH : 400, RemoteBrowser.MaxH);
                     // Opening takes seconds. A viewer that gave up meanwhile must not leave the browser open behind it.
                     s.ExpectCancel(id, () => Volatile.Write(ref cancelled, true));
                     RemoteBrowser b;
                     try
                     {
                         b = await RemoteBrowser.StartAsync(Settings.Browser, Settings.DownloadDir, Settings.BrowserHome, vw, vh,
-                            touch: req["touch"]?.GetValue<bool>() == true, withTabs: req["tabs"]?.GetValue<bool>() == true);
+                            touch: req["touch"]?.GetValue<bool>() == true, withTabs: req["tabs"]?.GetValue<bool>() == true,
+                            ui: ui, sites: new SiteChoices(Settings.IsMobileSite, Settings.SetMobileSite));
                     }
                     catch { s.ForgetCancel(id); throw; }
                     src = new ScreenSource(s, id, b, b, Codec, req) { Program = "דפדפן נפרד", Owned = b };
                     b.PageChanged += (url, title) => src.Info(new JsonObject { ["url"] = url, ["title"] = title });
                     b.TabsChanged += tabs => src.Info(new JsonObject { ["tabs"] = tabs });
+                    b.PageNews += src.Info;
                     mode = "browser";
                 }
                 else if (req["window"] is JsonNode wn)
@@ -512,6 +517,7 @@ public sealed class Bridge : IRequestHandler
                         return null;
                     }
                     rb.PushTabs(force: true); // the viewer is listening only now
+                    rb.PushPage(force: true);
                 }
                 Notice?.Invoke(src.IsFullScreen ? $"{DisplayName(s)} צופה במסך ושולט בו" : $"{DisplayName(s)} שולט ב: {src.Program}");
                 return null;

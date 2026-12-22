@@ -19,6 +19,54 @@ class OtherDevice(val name: String, val at: Long, val tabs: List<Visit>)
 class RecentTabs(val closed: List<Visit>, val devices: List<OtherDevice>)
 
 /**
+ * A file that the browser downloaded, on the computer. [state]: "run", "done", "fail", or "gone" when it isn't there any
+ * more. [mtime] is the file's own date.
+ */
+class Download(val name: String, val path: String, val url: String, val at: Long, val state: String, val size: Long, val got: Long, val mtime: Long) {
+    /** The file on the computer, as the file screens know it. */
+    val item: RemoteItem get() = RemoteItem(name, path, false, size, mtime)
+}
+
+enum class Safety { Secure, NotSecure, Unknown }
+
+/** The page that the browser's screen is around ("page" in "screen-info", PROTOCOL.md section 7). [mobile]: its site was asked for as a phone. */
+data class PageState(val back: Boolean = false, val forward: Boolean = false, val loading: Boolean = false, val secure: String = "", val mobile: Boolean = false) {
+    /** Is the connection to [url] safe? By what the browser says; an older computer says nothing, and then by the address. */
+    fun safety(url: String): Safety = when {
+        url.startsWith("http://", ignoreCase = true) || secure.startsWith("insecure") -> Safety.NotSecure
+        !url.startsWith("https://", ignoreCase = true) -> Safety.Unknown
+        secure == "secure" || secure.isEmpty() -> Safety.Secure
+        else -> Safety.Unknown
+    }
+
+    companion object {
+        fun of(o: JSONObject) = PageState(o.optBoolean("back"), o.optBoolean("fwd"), o.optBoolean("load"), o.optString("sec"), o.optBoolean("mobile"))
+    }
+}
+
+/** "Find in page": the text, how many places have it ([more]: at least), and which one is shown, from 1. */
+class Found(val text: String, val count: Int, val at: Int, val more: Boolean) {
+    companion object {
+        fun of(o: JSONObject) = Found(o.optString("q"), o.optInt("n"), o.optInt("i"), o.optBoolean("more"))
+    }
+}
+
+/** A list of the page that was tapped. The place of an item in [items] is its number for the computer. */
+class Choices(val selected: Int, val items: List<Choice>) {
+    companion object {
+        fun of(o: JSONObject): Choices {
+            val a = o.optJSONArray("items") ?: JSONArray()
+            return Choices(o.optInt("i", -1), (0 until a.length()).map { i ->
+                val c = a.optJSONObject(i) ?: JSONObject()
+                Choice(c.optString("t"), !c.optBoolean("off"), c.optBoolean("hide"))
+            })
+        }
+    }
+}
+
+class Choice(val text: String, val enabled: Boolean, val hidden: Boolean)
+
+/**
  * The bookmarks, history and recent tabs of the computer's separate browser (PROTOCOL.md section 7, "pages").
  * The requests are blocking.
  */
@@ -30,6 +78,12 @@ object BrowserPages {
             .let { Visits(visits(it.optJSONArray("items")), it.optBoolean("more")) }
 
     fun recent(s: Session): RecentTabs = recent(s.request(JSONObject().put("op", "pages").put("what", "recent")))
+
+    fun downloads(s: Session): List<Download> =
+        objects(s.request(JSONObject().put("op", "pages").put("what", "downloads")).optJSONArray("items")).map { download(it) }
+
+    fun download(o: JSONObject) = Download(o.optString("name"), o.optString("path"), o.optString("url"), o.optLong("at"),
+        o.optString("state"), o.optLong("size"), o.optLong("got"), o.optLong("m"))
 
     /** Returns false when the page was already in the bookmarks. */
     fun add(s: Session, url: String, title: String): Boolean =

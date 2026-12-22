@@ -28,6 +28,8 @@ class RemoteKeysHolder { var view: RemoteKeyView? = null }
 /**
  * The phone keyboard, typing on the computer. Unlike a text field, nothing is ever written back to the keyboard,
  * so it is never restarted: after a digit it stays on the numbers, Shift and suggestions keep working.
+ * [kind]: what is being typed into, as the separate browser names it ("area", "text", "search", "url", "email", "tel",
+ * "number", "password"); the phone opens the keyboard that fits it.
  * [onText] gets typed text, [onKey] key names ("back", "enter", "left"…) with modifiers.
  * [onHidden] is called once the phone keyboard was closed (Back, its own hide button, or another field took over).
  */
@@ -38,9 +40,10 @@ fun RemoteKeyboard(
     onText: (String) -> Unit,
     onKey: (String, List<String>) -> Unit,
     onHidden: () -> Unit,
+    kind: String = "area",
 ) {
     AndroidView(
-        factory = { RemoteKeyView(it).also { v -> holder.view = v } },
+        factory = { RemoteKeyView(it).also { v -> v.kind = kind; holder.view = v } },
         modifier = modifier,
         update = { v -> v.onText = onText; v.onKey = onKey; v.onHidden = onHidden },
     )
@@ -51,6 +54,8 @@ class RemoteKeyView(ctx: Context) : View(ctx) {
     var onText: (String) -> Unit = {}
     var onKey: (String, List<String>) -> Unit = { _, _ -> }
     var onHidden: () -> Unit = {}
+    /** See [RemoteKeyboard]. Changed while the keyboard is open with [renew]. */
+    var kind = "area"
 
     /** The phone keyboard was seen open since this view appeared; its closing then counts as "hidden". */
     private var imeSeen = false
@@ -68,10 +73,26 @@ class RemoteKeyView(ctx: Context) : View(ctx) {
     override fun onCheckIsTextEditor() = true
 
     override fun onCreateInputConnection(out: EditorInfo): InputConnection {
-        // Plain text with suggestions; Enter is a new line (a key on the computer), never an "action" button.
-        out.inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE
-        out.imeOptions = EditorInfo.IME_ACTION_NONE or EditorInfo.IME_FLAG_NO_EXTRACT_UI or
-            EditorInfo.IME_FLAG_NO_FULLSCREEN or EditorInfo.IME_FLAG_NO_ENTER_ACTION
+        val noExtra = EditorInfo.IME_FLAG_NO_EXTRACT_UI or EditorInfo.IME_FLAG_NO_FULLSCREEN
+        val line = when (kind) {
+            "text", "search" -> InputType.TYPE_CLASS_TEXT
+            "url" -> InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI
+            "email" -> InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_WEB_EMAIL_ADDRESS
+            // The keyboard doesn't suggest what is typed here, and doesn't learn it.
+            "password" -> InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_WEB_PASSWORD
+            "tel" -> InputType.TYPE_CLASS_PHONE
+            "number" -> InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL or InputType.TYPE_NUMBER_FLAG_SIGNED
+            else -> 0
+        }
+        if (line != 0) {
+            // A field of one line: the button at the corner sends it, and reaches the page as Enter.
+            out.inputType = line
+            out.imeOptions = noExtra or (if (kind == "search") EditorInfo.IME_ACTION_SEARCH else EditorInfo.IME_ACTION_GO)
+        } else {
+            // Plain text with suggestions; Enter is a new line (a key on the computer), never an "action" button.
+            out.inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE
+            out.imeOptions = EditorInfo.IME_ACTION_NONE or noExtra or EditorInfo.IME_FLAG_NO_ENTER_ACTION
+        }
         out.initialSelStart = 0
         out.initialSelEnd = 0
         return Conn()
@@ -92,6 +113,16 @@ class RemoteKeyView(ctx: Context) : View(ctx) {
     fun show() {
         requestFocus()
         runCatching { imm?.showSoftInput(this, 0) }
+    }
+
+    /**
+     * Another field was tapped, or another place in the same one: the keyboard starts over there. What it remembers of the
+     * text before the cursor is of the old place, and its corrections would go to the wrong letters.
+     */
+    fun renew(kind: String) {
+        this.kind = kind
+        runCatching { imm?.restartInput(this) }
+        show()
     }
 
     private fun checkIme() {

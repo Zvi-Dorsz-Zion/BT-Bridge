@@ -753,7 +753,8 @@ private fun fetch(peerFp: String, i: RemoteItem, local: File): Transfer =
         App.bridge.mediaScan(listOf(local))
     }
 
-private fun openRemote(s: Session, i: RemoteItem) {
+/** Brings a file only to look at it (or takes the copy already here), and opens it. Also used by the browser's downloads. */
+internal fun openRemote(s: Session, i: RemoteItem) {
     val b = App.bridge
     ViewCache.find(s.peerFp, i)?.let { LocalFiles.open(b.store.ctx, it); return }
     // Only to look at it: a temporary folder, cleaned up automatically. "הורד" saves to the downloads folder.
@@ -826,7 +827,7 @@ private class FolderMove(private val root: RemoteItem, private val moved: (Boole
  * Downloads files and folders into [dest] (the downloads folder, or a folder the user chose on the phone).
  * With [moved], each one is deleted from the computer after it arrived, and [moved] is called then.
  */
-private fun download(scope: CoroutineScope, s: Session, items: List<RemoteItem>, dest: File, moved: ((Boolean) -> Unit)?, onError: (String?) -> Unit) {
+internal fun download(scope: CoroutineScope, s: Session, items: List<RemoteItem>, dest: File, moved: ((Boolean) -> Unit)?, onError: (String?) -> Unit) {
     val b = App.bridge
     scope.launch(Dispatchers.IO) {
         try {

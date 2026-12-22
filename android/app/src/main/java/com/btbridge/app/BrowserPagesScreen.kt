@@ -1,5 +1,6 @@
 package com.btbridge.app
 
+import android.content.Context
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.clickable
@@ -14,8 +15,10 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.InsertDriveFile
 import androidx.compose.material.icons.filled.BookmarkAdd
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
@@ -29,8 +32,8 @@ import androidx.compose.material3.ListItem
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.ScrollableTabRow
 import androidx.compose.material3.Tab
-import androidx.compose.material3.TabRow
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
@@ -48,13 +51,16 @@ import androidx.compose.ui.text.style.TextDirection
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.btbridge.app.core.BrowserPages
+import com.btbridge.app.core.Download
 import com.btbridge.app.core.Heb
 import com.btbridge.app.core.Mark
 import com.btbridge.app.core.Marks
 import com.btbridge.app.core.RecentTabs
 import com.btbridge.app.core.Session
+import com.btbridge.app.core.Transfer
 import com.btbridge.app.core.Visit
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -63,15 +69,21 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
+/** Which list of [BrowserPagesScreen] opens first. */
+const val PAGES_BOOKMARKS = 0
+const val PAGES_HISTORY = 1
+const val PAGES_RECENT = 2
+const val PAGES_DOWNLOADS = 3
+
 /**
- * The separate browser's bookmarks, history and recent tabs, over the page (which stays open behind).
+ * The separate browser's bookmarks, history, recent tabs and downloads, over the page (which stays open behind).
  * [pageUrl] and [pageTitle]: the page being shown, to add it to the bookmarks. [onOpen] gets an address, and whether it
  * deserves a tab of its own.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun BrowserPagesScreen(s: Session, pageUrl: String, pageTitle: String, onOpen: (url: String, newTab: Boolean) -> Unit, onClose: () -> Unit) {
-    var tab by remember { mutableIntStateOf(0) }
+fun BrowserPagesScreen(s: Session, start: Int, pageUrl: String, pageTitle: String, onOpen: (url: String, newTab: Boolean) -> Unit, onClose: () -> Unit) {
+    var tab by remember { mutableIntStateOf(start) }
     var reload by remember { mutableIntStateOf(0) }
     var loading by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
@@ -94,15 +106,16 @@ fun BrowserPagesScreen(s: Session, pageUrl: String, pageTitle: String, onOpen: (
                     IconButton(onClick = onClose) { Icon(Icons.Filled.Close, "חזרה לדף") }
                 },
             )
-            TabRow(tab) {
-                listOf("סימניות", "היסטוריה", "אחרונות").forEachIndexed { i, label ->
+            // Scrolls sideways where a narrow phone has no room for all of them.
+            ScrollableTabRow(tab, edgePadding = 0.dp) {
+                listOfNotNull("סימניות", "היסטוריה", "אחרונות", if (s.has("web")) "הורדות" else null).forEachIndexed { i, label ->
                     Tab(tab == i, onClick = { if (tab != i) { tab = i; q = ""; error = null; loading = false } }, text = { Text(label, maxLines = 1) })
                 }
             }
         }
     }) { pad ->
         Column(Modifier.padding(pad).fillMaxSize()) {
-            if (tab != 2) OutlinedTextField(
+            if (tab <= PAGES_HISTORY) OutlinedTextField(
                 q, { q = it }, Modifier.fillMaxWidth().padding(12.dp, 8.dp), singleLine = true,
                 placeholder = { Text(if (tab == 0) "חיפוש בסימניות" else "חיפוש בהיסטוריה") },
                 leadingIcon = { Icon(Icons.Filled.Search, null) },
@@ -113,7 +126,8 @@ fun BrowserPagesScreen(s: Session, pageUrl: String, pageTitle: String, onOpen: (
             when (tab) {
                 0 -> BookmarksList(s, pageUrl, pageTitle, q.trim(), path, { path = it }, reload, { loading = it }, { error = it }) { onOpen(it, false) }
                 1 -> HistoryList(s, q.trim(), reload, { loading = it }, { error = it }) { onOpen(it, false) }
-                else -> RecentList(s, reload, { loading = it }, { error = it }) { onOpen(it, true) }
+                2 -> RecentList(s, reload, { loading = it }, { error = it }) { onOpen(it, true) }
+                else -> DownloadsList(s, reload, { loading = it }, { error = it })
             }
         }
     }
@@ -288,6 +302,56 @@ private fun RecentList(s: Session, reload: Int, loading: (Boolean) -> Unit, erro
         }
         if (r.devices.isEmpty()) hint("כאן יופיעו גם הכרטיסיות שפתוחות במכשירים האחרים שלך, כשהדפדפן הנפרד מחובר לחשבון שלך (במחשב: הגדרות ← הדפדפן הנפרד).")
     }
+}
+
+@Composable
+private fun DownloadsList(s: Session, reload: Int, loading: (Boolean) -> Unit, error: (String?) -> Unit) {
+    val ctx = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var files by remember { mutableStateOf<List<Download>?>(null) }
+    LaunchedEffect(reload) {
+        files = load(loading, error) { BrowserPages.downloads(s) } ?: return@LaunchedEffect
+        // The numbers move while something is still on its way.
+        while (files.orEmpty().any { it.state == "run" }) {
+            delay(2000)
+            files = withContext(Dispatchers.IO) { runCatching { BrowserPages.downloads(s) }.getOrNull() } ?: return@LaunchedEffect
+        }
+    }
+
+    val list = files ?: return
+    LazyColumn(Modifier.fillMaxSize()) {
+        if (list.isEmpty()) hint("עוד לא ירדו קבצים בדפדפן הנפרד.")
+        else hint("הקבצים נמצאים במחשב. הקשה פותחת בטלפון, והחץ שומר בטלפון.")
+        items(list) { d ->
+            val done = d.state == "done"
+            val how = when (d.state) {
+                "run" -> "יורד למחשב: " + Transfer.formatSize(d.got) + if (d.size > 0) " מתוך " + Transfer.formatSize(d.size) else ""
+                "done" -> Transfer.formatSize(d.size)
+                "gone" -> "הקובץ כבר לא נמצא במחשב"
+                else -> "ההורדה לא הושלמה"
+            }
+            ListItem(
+                headlineContent = { Text(d.name.ifBlank { "קובץ" }, maxLines = 2, overflow = TextOverflow.Ellipsis) },
+                supportingContent = { Text(listOf(how, BrowserPages.ago(d.at, System.currentTimeMillis())).filter { it.isNotEmpty() }.joinToString(" · ")) },
+                leadingContent = { Icon(Icons.AutoMirrored.Filled.InsertDriveFile, null) },
+                trailingContent = if (done) ({ IconButton(onClick = { saveDownload(ctx, scope, s, d) }) { Icon(Icons.Filled.Download, "שמור בטלפון") } }) else null,
+                modifier = Modifier.clickable(enabled = done) { openDownload(ctx, s, d) },
+            )
+        }
+    }
+}
+
+/** A file the browser downloaded to the computer: brought here to look at, and opened. */
+fun openDownload(ctx: Context, s: Session, d: Download) {
+    Toast.makeText(ctx, "מביא את הקובץ לטלפון…", Toast.LENGTH_SHORT).show()
+    openRemote(s, d.item)
+}
+
+/** The same file, kept in the phone's downloads. */
+fun saveDownload(ctx: Context, scope: CoroutineScope, s: Session, d: Download) {
+    val store = App.bridge.store
+    Toast.makeText(ctx, "יורד אל: ${store.downloadLabel}", Toast.LENGTH_SHORT).show()
+    download(scope, s, listOf(d.item), store.downloadDir, null) { why -> why?.let { Toast.makeText(ctx, it, Toast.LENGTH_LONG).show() } }
 }
 
 @Composable

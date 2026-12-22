@@ -226,6 +226,7 @@ static class AppTests
         fails += await RunBrowserTabs(prefer);
         fails += await RunBrowserShared(prefer);
         fails += await RunBrowserPages(prefer);
+        fails += await RunBrowserWeb(prefer);
         fails += await RunBrowserTouch(prefer);
         fails += await RunBrowserShrunk(prefer, touch: true);
         fails += await RunBrowserShrunk(prefer, touch: false);
@@ -310,6 +311,227 @@ static class AppTests
             if (!ok) fails++;
         }
         finally { b.Dispose(); }
+        return fails;
+    }
+
+    /// <summary>
+    /// What a browser's own screen needs (0.7, "web"): sharp pictures, text fields and lists that are tapped (also in frames
+    /// of other sites), pulling to refresh, search in the page, the page's size, back and forward, the site for phones,
+    /// and downloads.
+    /// </summary>
+    private static async Task<int> RunBrowserWeb(string prefer)
+    {
+        const string head = "<!doctype html><meta charset=utf-8><meta name=viewport content='width=device-width,initial-scale=1'>";
+        var site = new System.Net.Sockets.TcpListener(System.Net.IPAddress.Loopback, 0);
+        site.Start();
+        int port = ((System.Net.IPEndPoint)site.LocalEndpoint).Port;
+        // The same server under two names: a frame that is another site.
+        string at = $"http://127.0.0.1:{port}", other = $"http://localhost:{port}";
+        var slow = new TaskCompletionSource();
+        async Task Answer(System.Net.Sockets.TcpClient c)
+        {
+            using var _ = c;
+            var st = c.GetStream();
+            var buf = new byte[16384];
+            int n = await st.ReadAsync(buf);
+            var req = System.Text.Encoding.ASCII.GetString(buf, 0, n);
+            var path = req.Split(' ').ElementAtOrDefault(1) ?? "/";
+            string type = "text/html; charset=utf-8", body;
+            switch (path)
+            {
+                case "/form":
+                    body = head + "<title>form</title><style>body{margin:0}input,select,iframe{position:absolute;left:10px;width:300px;height:40px}</style>"
+                        + "<input id=a autofocus style='top:10px'><input id=p type=password style='top:60px'>"
+                        + "<select id=s style='top:110px' onchange=\"document.title='chose '+s.value\"><option>one<option>two<option disabled>three</select>"
+                        + $"<iframe src='{other}/frame' style='top:160px;height:80px'></iframe><div style='height:2500px'></div><input id=low style='top:600px'>";
+                    break;
+                case "/frame": body = head + "<body style='margin:0'><input style='width:200px;height:40px'>"; break;
+                case "/draw": body = head + "<title>draw</title><div id=d style='height:600px'></div><script>d.addEventListener('touchmove',function(e){e.preventDefault()},{passive:false})</script>"; break;
+                case "/find": body = head + "<title>find</title><p>ש<b>לו</b>ם עולם<p>שָׁלוֹם רב<p hidden>שלום<div style='height:3000px'></div><p>סוף  שלום"; break;
+                case "/link": body = head + "<title>link</title><a target=_blank href=/form style='position:absolute;left:0;top:0;width:300px;height:200px'>x</a>"; break;
+                case "/file": type = "application/octet-stream\r\nContent-Disposition: attachment; filename=btb-test.bin"; body = new string('x', 50_000); break;
+                case "/slowfile":
+                    // Large: the browser calls it a download only once enough of it has come.
+                    await st.WriteAsync(System.Text.Encoding.ASCII.GetBytes("HTTP/1.1 200 OK\r\nContent-Type: application/octet-stream\r\n"
+                        + "Content-Disposition: attachment; filename=btb-slow.bin\r\nContent-Length: 6000000\r\nConnection: close\r\n\r\n" + new string('y', 3_000_000)));
+                    await slow.Task;
+                    await st.WriteAsync(System.Text.Encoding.ASCII.GetBytes(new string('y', 3_000_000)));
+                    return;
+                case "/never": await Task.Delay(30_000); return;
+                default: body = head + "<title>ua</title>" + (req.Contains("Mobile Safari") && req.Contains("sec-ch-ua-mobile: ?1", StringComparison.OrdinalIgnoreCase) ? "phone" : "computer"); break;
+            }
+            var bytes = System.Text.Encoding.UTF8.GetBytes(body);
+            await st.WriteAsync(System.Text.Encoding.ASCII.GetBytes($"HTTP/1.1 200 OK\r\nContent-Type: {type}\r\nContent-Length: {bytes.Length}\r\nConnection: close\r\n\r\n"));
+            await st.WriteAsync(bytes);
+        }
+        _ = Task.Run(async () =>
+        {
+            try { while (true) { var c = await site.AcceptTcpClientAsync(); _ = Task.Run(async () => { try { await Answer(c); } catch { } }); } }
+            catch { }
+        });
+        var dir = Path.Combine(Path.GetTempPath(), "btb-browser-test");
+        foreach (var f in Directory.Exists(dir) ? Directory.GetFiles(dir, "btb-*.bin*") : Array.Empty<string>()) File.Delete(f);
+        int fails = 0;
+        void Check(string name, bool ok, string more = "") { Console.WriteLine($"{name} {(ok ? "ok" : "FAILED " + more)}"); if (!ok) fails++; }
+        bool Wait(Func<bool> f, int tenths = 80) { for (int i = 0; i < tenths && !f(); i++) Thread.Sleep(100); return f(); }
+        static string Read(Func<Task<string>> f) { try { return f().Result; } catch { return ""; } }
+
+        Check("WEB-SITE-OF", RemoteBrowser.SiteOf("https://www.example.com/a") == "example.com" && RemoteBrowser.SiteOf("http://m.example.co.il") == "example.co.il"
+            && RemoteBrowser.SiteOf("https://he.m.wikipedia.org/x") == "he.wikipedia.org" && RemoteBrowser.SiteOf("https://m.co.il/") == "m.co.il"
+            && RemoteBrowser.SiteOf("https://mail.example.com") == "mail.example.com" && RemoteBrowser.SiteOf("about:blank") == "");
+
+        var phones = new HashSet<string>();
+        var news = new List<JsonObject>();
+        RemoteBrowser? b = null;
+        try
+        {
+            b = await RemoteBrowser.StartAsync(prefer, dir, at + "/form", 400, 700, touch: true, withTabs: true, ui: true,
+                sites: new SiteChoices(phones.Contains, (s, on) => { if (on) phones.Add(s); else phones.Remove(s); }));
+            JsonArray tabs = new();
+            b.TabsChanged += t => tabs = t;
+            b.PageNews += o => { lock (news) news.Add(o); };
+            var mon = b.Monitors()[0];
+            JsonObject? Last(string what) { lock (news) return news.LastOrDefault(o => o[what] != null); }
+            string Edit() => Last("edit")?["edit"]!.GetValue<string>() ?? "none";
+            JsonNode? Page(string what) => Last("page")?["page"]?[what];
+            void Forget() { lock (news) news.RemoveAll(o => o["page"] == null); }
+            void Send(string t, Action<JsonObject>? more = null) { var o = new JsonObject { ["t"] = t }; more?.Invoke(o); b!.Input(o, b.Monitors()[0], 0, 0, false); }
+            void Touch(string t, int x, int y) => b!.Input(new JsonObject { ["t"] = t, ["touch"] = true, ["n"] = 1 }, mon, x * 2, y * 2, false);
+            void Drag(int x, int y, int toY) { Touch("down", x, y); for (int i = 1; i <= 6; i++) { Thread.Sleep(30); Touch("move", x, y + (toY - y) * i / 6); } }
+            string Title() => Read(() => b!.Eval("document.title"));
+            void Open(string path) { Send("navigate", o => o["url"] = at + path); Wait(() => Read(() => b!.Eval("location.pathname+document.readyState")) == path + "complete"); Thread.Sleep(300); }
+
+            Check("WEB-OPEN", Wait(() => Title() == "form" && Page("load")?.GetValue<bool>() == false));
+            Thread.Sleep(500);
+            Check("WEB-NO-KEYBOARD-BY-ITSELF", Edit() == "none");
+            // The picture itself, as it came from the browser: as sharp as it is said to be.
+            var frame = typeof(RemoteBrowser).GetField("_frame", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!;
+            (int W, int H) Picture() { if (frame.GetValue(b) is not byte[] j) return (0, 0); using var bmp = new System.Drawing.Bitmap(new MemoryStream(j)); return (bmp.Width, bmp.Height); }
+            Check("WEB-SHARP", Wait(() => Picture() == (800, 1400)), Picture().ToString());
+
+            Touch("click", 50, 30);
+            Check("WEB-FIELD", Wait(() => Edit() == "text"));
+            Touch("click", 50, 80);
+            Check("WEB-PASSWORD", Wait(() => Edit() == "password"));
+            Touch("click", 50, 180);
+            Check("WEB-FIELD-IN-FRAME", Wait(() => Edit() == "text"));
+            Touch("click", 50, 30);
+            Thread.Sleep(800);
+            Check("WEB-FIELD-AFTER-FRAME", Edit() == "text", Edit());
+            Touch("click", 50, 400);
+            Check("WEB-FIELD-LEFT", Wait(() => Edit() == ""));
+
+            Touch("click", 50, 130);
+            Wait(() => Last("select") != null);
+            var items = Last("select")?["select"]?["items"] as JsonArray;
+            Check("WEB-LIST", items?.Count == 3 && items[1]!["t"]!.GetValue<string>() == "two" && items[2]!["off"]!.GetValue<bool>());
+            Send("pick", o => o["i"] = 1);
+            Check("WEB-LIST-PICK", Wait(() => Title() == "chose two"));
+
+            // The phone's keyboard opened: the page gets shorter, and the field stays in view.
+            Touch("click", 50, 620);
+            Wait(() => Edit() == "text");
+            Send("size", o => { o["vw"] = 400; o["vh"] = 300; });
+            Check("WEB-SIZE", Wait(() => Read(() => b!.Eval("innerWidth+'x'+innerHeight")) == "400x300" && b!.Monitors()[0].H == 600 && Picture() == (800, 600)), Picture().ToString());
+            Check("WEB-SIZE-FIELD-IN-VIEW", Wait(() => Read(() => b!.Eval("String(low.getBoundingClientRect().bottom<=300&&low.getBoundingClientRect().top>=0)")).ToLowerInvariant() == "true"));
+            Send("size", o => { o["vw"] = 400; o["vh"] = 700; });
+            Check("WEB-SIZE-BACK", Wait(() => Picture() == (800, 1400)));
+
+            Open("/form");
+            Forget();
+            Drag(200, 300, 450);
+            Check("WEB-PULL", Wait(() => Last("pull")?["pull"]!.GetValue<bool>() == true, 20));
+            Touch("up", 200, 450);
+            Drag(200, 600, 300);
+            Touch("up", 200, 300);
+            Thread.Sleep(600);
+            Forget();
+            Drag(200, 300, 350);
+            Check("WEB-PULL-NOT-FROM-THE-MIDDLE", Last("pull")?["pull"]!.GetValue<bool>() != true);
+            Touch("up", 200, 350);
+            Open("/draw");
+            Forget();
+            Drag(200, 200, 350);
+            Check("WEB-PULL-NOT-ON-A-DRAWING", Wait(() => Last("pull")?["pull"]!.GetValue<bool>() == false, 20));
+            Touch("up", 200, 350);
+
+            Open("/find");
+            JsonNode? Found(string q) => Wait(() => Last("find")?["find"]?["q"]?.GetValue<string>() == q) ? Last("find")!["find"] : null;
+            Send("find", o => { o["s"] = "שלום"; o["step"] = 0; });
+            var hit = Found("שלום");
+            Check("WEB-FIND", hit?["n"]!.GetValue<int>() == 3 && hit["i"]!.GetValue<int>() == 1, hit?.ToJsonString() ?? "");
+            Forget();
+            Send("find", o => { o["s"] = "שלום"; o["step"] = -1; });
+            Check("WEB-FIND-LAST", Found("שלום")?["i"]!.GetValue<int>() == 3 && Wait(() => Read(() => b!.Eval("String(scrollY>1000)")).ToLowerInvariant() == "true"));
+            Send("find", o => o["s"] = "");
+            Check("WEB-FIND-END", Found("")?["n"]!.GetValue<int>() == 0);
+
+            Check("WEB-BACK-KNOWN", Wait(() => Page("back")?.GetValue<bool>() == true && Page("fwd")?.GetValue<bool>() == false));
+            Send("back");
+            Check("WEB-BACK", Wait(() => Title() == "draw" && Page("fwd")?.GetValue<bool>() == true));
+            Send("forward");
+            Check("WEB-FORWARD", Wait(() => Title() == "find" && Page("fwd")?.GetValue<bool>() == false));
+
+            Send("navigate", o => o["url"] = at + "/never");
+            Wait(() => Page("load")?.GetValue<bool>() == true);
+            Send("stop");
+            Check("WEB-STOP", Wait(() => Page("load")?.GetValue<bool>() == false, 40) && Title() == "find");
+
+            // The site for phones: chosen for this one, also when a link leads to it from another.
+            string Who() => Read(() => b!.Eval("document.body.innerText"));
+            Open("/ua");
+            Check("WEB-AS-COMPUTER", Who() == "computer", Who());
+            Send("mobile", o => o["on"] = true);
+            Check("WEB-AS-PHONE", Wait(() => Who() == "phone" && Page("mobile")?.GetValue<bool>() == true) && phones.Contains("127.0.0.1"), Who());
+            Send("navigate", o => o["url"] = other + "/ua");
+            Check("WEB-OTHER-SITE-AS-COMPUTER", Wait(() => Read(() => b!.Eval("location.hostname")) == "localhost" && Who() == "computer"), Who());
+            Thread.Sleep(5200); // a switch by a link is not made twice in a row
+            _ = b.Eval($"location.href='{at}/ua'");
+            Check("WEB-LINK-AS-PHONE", Wait(() => Read(() => b!.Eval("location.hostname")) == "127.0.0.1" && Who() == "phone"), Who());
+            Send("mobile", o => o["on"] = false);
+            Check("WEB-AS-COMPUTER-AGAIN", Wait(() => Who() == "computer" && Page("mobile")?.GetValue<bool>() == false) && phones.Count == 0, Who());
+
+            // A tab that a link opened is a child, and closing it shows the one it came from.
+            Open("/link");
+            Send("tab-new", o => o["url"] = at + "/ua");
+            Wait(() => tabs.Count == 2);
+            Send("tab-select", o => o["tab"] = tabs[0]!["id"]!.GetValue<string>());
+            Wait(() => Title() == "link");
+            Thread.Sleep(500);
+            Touch("click", 100, 100);
+            Check("WEB-CHILD", Wait(() => tabs.Count == 3 && tabs[2]!["active"]!.GetValue<bool>() && tabs[2]!["child"]?.GetValue<bool>() == true && Title() == "form"));
+            Send("tab-close", o => o["tab"] = tabs[2]!["id"]!.GetValue<string>());
+            Check("WEB-CHILD-CLOSED", Wait(() => tabs.Count == 2 && Title() == "link"));
+
+            Forget();
+            Send("navigate", o => o["url"] = at + "/file");
+            Check("WEB-DOWNLOAD", Wait(() => Last("download")?["download"]?["state"]?.GetValue<string>() == "done", 200), Last("download")?.ToJsonString() ?? "no news");
+            var file = Last("download")?["download"];
+            Check("WEB-DOWNLOAD-FILE", file?["size"]?.GetValue<long>() == 50_000 && File.Exists(file["path"]!.GetValue<string>()));
+            Check("WEB-DOWNLOAD-NOT-LOADING", Wait(() => Page("load")?.GetValue<bool>() == false, 20));
+            // Whoever started a download may leave: the file still arrives whole, and only then the browser closes.
+            Send("navigate", o => o["url"] = at + "/slowfile");
+            Wait(() => Last("download")?["download"]?["name"]?.GetValue<string>().StartsWith("btb-slow") == true);
+            b.Dispose();
+            Thread.Sleep(1500);
+            var exe = BrowserHost.FindBrowser(prefer)!;
+            Check("WEB-DOWNLOAD-GOES-ON", BrowserHost.IsUsed(exe));
+            slow.SetResult();
+            Check("WEB-DOWNLOAD-WHOLE", Wait(() => BrowserHost.DownloadsOf(exe).FirstOrDefault() is { State: "done" } d && new FileInfo(d.Path).Length == 6_000_000, 200));
+            Check("WEB-CLOSED-AFTER", Wait(() => !BrowserHost.IsUsed(exe)));
+            BrowserHost.WaitClosed(TimeSpan.FromSeconds(15));
+            var list = (await BrowserPages.HandleAsync(prefer, dir, new JsonObject { ["op"] = "pages", ["what"] = "downloads" }))["items"]!.AsArray();
+            Check("WEB-DOWNLOADS", list.Count >= 2 && list[0]!["name"]!.GetValue<string>().StartsWith("btb-slow") && list[1]!["size"]!.GetValue<long>() == 50_000
+                && list.Select(x => x!["path"]!.GetValue<string>()).Distinct().Count() == list.Count);
+        }
+        catch (Exception ex) { Console.WriteLine("WEB FAILED " + ex.Message); fails++; }
+        finally
+        {
+            slow.TrySetResult();
+            b?.Dispose();
+            site.Stop();
+        }
+        BrowserHost.WaitClosed(TimeSpan.FromSeconds(15));
         return fails;
     }
 

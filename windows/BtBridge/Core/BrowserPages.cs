@@ -39,6 +39,8 @@ public static class BrowserPages
                 var words = (req["q"]?.GetValue<string>() ?? "").Split(' ', StringSplitOptions.RemoveEmptyEntries).Take(6).ToArray();
                 return await Task.Run(() => History(Exe(prefer), words, offset)).ConfigureAwait(false);
             }
+            case "downloads":
+                return await Task.Run(() => Downloads(Exe(prefer))).ConfigureAwait(false);
             case "recent":
                 return await Recent(prefer, downloadDir).ConfigureAwait(false);
             default:
@@ -172,7 +174,58 @@ public static class BrowserPages
         return o;
     }
 
+    // ---------------------------------------------------------------- downloads
+
+    /// <summary>
+    /// The files that were downloaded in the browser, the newest first: those since this program started, and older ones
+    /// from the browser's history. The files themselves are brought to the phone in the usual way, by their path.
+    /// </summary>
+    private static JsonObject Downloads(string exe)
+    {
+        var items = new JsonArray();
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var d in BrowserHost.DownloadsOf(exe))
+            if (seen.Add(d.Path) || d.State != "done") items.Add(ToJson(d));
+        var sql = $"SELECT target_path, tab_url, start_time FROM downloads WHERE state = 1 AND target_path <> '' ORDER BY start_time DESC LIMIT {HistoryPage}";
+        foreach (var (path, url, at) in ReadHistory(exe, sql))
+            if (seen.Add(path))
+                items.Add(ToJson(new BrowserHost.Download { Name = Path.GetFileName(path), Path = path, Url = url, State = "done", At = DateTimeOffset.FromUnixTimeMilliseconds(Ms(at)) }));
+        return new JsonObject { ["ok"] = true, ["items"] = items };
+    }
+
+    /// <summary>"state": "run", "done", "fail", or "gone" when the file isn't there any more. "m" is the file's own date.</summary>
+    internal static JsonObject ToJson(BrowserHost.Download d)
+    {
+        var file = d.State == "done" ? new FileInfo(d.Path) : null;
+        bool there = file?.Exists == true;
+        return new JsonObject
+        {
+            ["name"] = d.Name, ["path"] = d.Path, ["url"] = IsWeb(d.Url) ? d.Url : "", ["at"] = d.At.ToUnixTimeMilliseconds(),
+            ["state"] = file != null && !there ? "gone" : d.State,
+            ["size"] = there ? file!.Length : d.Total, ["got"] = d.Got,
+            ["m"] = there ? new DateTimeOffset(file!.LastWriteTimeUtc).ToUnixTimeMilliseconds() : 0,
+        };
+    }
+
     // ---------------------------------------------------------------- history
+
+    /// <summary>The browser's times: microseconds since 1601 → milliseconds since 1970.</summary>
+    private static long Ms(long at) => at / 1000 - 11_644_473_600_000;
+
+    /// <summary>Rows from the browser's history file, whether or not the browser is running. None when there is no file yet.</summary>
+    private static List<(string, string, long)> ReadHistory(string exe, string sql, params string[] args)
+    {
+        var file = Path.Combine(BrowserHost.ProfileFor(exe), "Default", "History");
+        if (!File.Exists(file)) return new();
+        // The browser may be writing at this very moment, and then the file reads as damaged.
+        for (int i = 0; ; i++)
+            try { return SqliteFile.Read(file, sql, args); }
+            catch (IOException ex) when (i < 4)
+            {
+                Log.Write("browser history: " + ex.Message);
+                Thread.Sleep(250);
+            }
+    }
 
     /// <summary>
     /// Each page once, by its last visit. Read from the browser's history file, which has the same form in Edge and Chrome;
@@ -180,33 +233,16 @@ public static class BrowserPages
     /// </summary>
     private static JsonObject History(string exe, string[] words, int offset)
     {
-        var file = Path.Combine(BrowserHost.ProfileFor(exe), "Default", "History");
         var items = new JsonArray();
-        bool more = false;
-        if (File.Exists(file))
-        {
-            var sql = "SELECT url, title, last_visit_time FROM urls WHERE hidden = 0 AND last_visit_time > 0"
-                + $" AND length(url) <= {MaxUrl} AND (url LIKE 'http://%' OR url LIKE 'https://%')"
-                + string.Concat(words.Select((_, i) => $" AND (title LIKE ?{i + 1} ESCAPE '\\' OR url LIKE ?{i + 1} ESCAPE '\\')"))
-                + $" ORDER BY last_visit_time DESC, id DESC LIMIT {HistoryPage + 1} OFFSET {offset}";
-            var like = words.Select(w => "%" + w.Replace("\\", "\\\\").Replace("%", "\\%").Replace("_", "\\_") + "%").ToArray();
-            List<(string Url, string Title, long At)>? rows = null;
-            // The browser may be writing at this very moment, and then the file reads as damaged.
-            for (int i = 0; rows == null; i++)
-                try { rows = SqliteFile.Read(file, sql, like); }
-                catch (IOException ex) when (i < 4)
-                {
-                    Log.Write("browser history: " + ex.Message);
-                    Thread.Sleep(250);
-                }
-            more = rows.Count > HistoryPage;
-            foreach (var r in rows.Take(HistoryPage))
-                items.Add(new JsonObject
-                {
-                    ["url"] = r.Url, ["title"] = Cut(r.Title),
-                    ["at"] = r.At / 1000 - 11_644_473_600_000, // microseconds since 1601 → milliseconds since 1970
-                });
-        }
+        var sql = "SELECT url, title, last_visit_time FROM urls WHERE hidden = 0 AND last_visit_time > 0"
+            + $" AND length(url) <= {MaxUrl} AND (url LIKE 'http://%' OR url LIKE 'https://%')"
+            + string.Concat(words.Select((_, i) => $" AND (title LIKE ?{i + 1} ESCAPE '\\' OR url LIKE ?{i + 1} ESCAPE '\\')"))
+            + $" ORDER BY last_visit_time DESC, id DESC LIMIT {HistoryPage + 1} OFFSET {offset}";
+        var like = words.Select(w => "%" + w.Replace("\\", "\\\\").Replace("%", "\\%").Replace("_", "\\_") + "%").ToArray();
+        var rows = ReadHistory(exe, sql, like);
+        bool more = rows.Count > HistoryPage;
+        foreach (var (url, title, at) in rows.Take(HistoryPage))
+            items.Add(new JsonObject { ["url"] = url, ["title"] = Cut(title), ["at"] = Ms(at) });
         return new JsonObject { ["ok"] = true, ["items"] = items, ["more"] = more };
     }
 
