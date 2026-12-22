@@ -7,6 +7,8 @@ import android.graphics.Bitmap
 import android.net.Uri
 import android.net.http.SslError
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
 import android.os.Message
 import android.view.View
 import android.view.ViewGroup
@@ -111,7 +113,8 @@ private class FastTab(val id: String, val view: PullWebView, val child: Boolean)
     var asked = ""
     var logins = 0
 
-    val page: PageState get() = PageState(back, forward, loading, if (url.startsWith("https", true) && problem == null) "secure" else "", mobile)
+    val name: String get() = if (problem != null) "הדף לא נפתח" else title
+    val page: PageState get() = PageState(back, forward, loading, if (problem != null) "neutral" else if (url.startsWith("https", true)) "secure" else "", mobile)
 }
 
 /** How far (dp) the finger pulls the page down to refresh it, as in the picture. */
@@ -178,7 +181,8 @@ fun FastBrowserScreen(fp: String, s: Session?, first: String?, onPicture: (url: 
         if (shown === t) shown = tabs.getOrNull(maxOf(0, at - 1))
         (t.view.parent as? ViewGroup)?.removeView(t.view)
         t.view.stopLoading()
-        t.view.destroy()
+        // Not right now: the page itself may be the one that asked to close, and is still in the middle of it.
+        Handler(Looper.getMainLooper()).post { t.view.destroy() }
         if (replace && tabs.isEmpty()) onClose()
     }
 
@@ -260,8 +264,10 @@ fun FastBrowserScreen(fp: String, s: Session?, first: String?, onPicture: (url: 
                 val at = url ?: t.asked
                 t.loading = false
                 if (t.problem?.certificate == true && t.problem?.url == at) return
-                val certificate = code == ERROR_FAILED_SSL_HANDSHAKE
-                t.problem = Problem(at, if (certificate) UNTRUSTED else proxy?.problem(WebAddress.host(at)) ?: when {
+                // An address that the computer couldn't reach also looks like a failed handshake here, so what the proxy knows comes first.
+                val known = proxy?.problem(WebAddress.host(at))
+                val certificate = known == null && now != null && code == ERROR_FAILED_SSL_HANDSHAKE
+                t.problem = Problem(at, if (certificate) UNTRUSTED else known ?: when {
                     now == null -> "המחשב לא מחובר"
                     code == ERROR_TIMEOUT -> "האתר לא ענה בזמן"
                     code == ERROR_REDIRECT_LOOP -> "האתר מפנה את הדפדפן שוב ושוב לאותם דפים"
@@ -538,7 +544,7 @@ fun FastBrowserScreen(fp: String, s: Session?, first: String?, onPicture: (url: 
             }
         }
         if (tabsOpen) BrowserTabs(
-            tabs.map { BrowserTab(it.id, it.title, it.url, it === shown, it.child) }, pictures, canAdd = tabs.size < MAX_TABS,
+            tabs.map { BrowserTab(it.id, it.name, it.url, it === shown, it.child) }, pictures, canAdd = tabs.size < MAX_TABS,
             onPick = { p -> tabsOpen = false; tabs.firstOrNull { it.id == p.id }?.let { shown = it } },
             onCloseTab = { c -> tabs.firstOrNull { it.id == c.id }?.let { x -> if (tabs.size == 1) { newTab(WebAddress.HOME); tabsOpen = false }; closeTab(x) } },
             onNew = { tabsOpen = false; newTab(WebAddress.HOME) }, onDone = { tabsOpen = false },

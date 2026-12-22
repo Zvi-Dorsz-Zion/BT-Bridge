@@ -118,8 +118,8 @@ object FastWeb {
         w.settings.apply {
             javaScriptEnabled = true
             domStorageEnabled = true
-            useWideViewPort = true
-            loadWithOverviewMode = true
+            // As in the picture: every page gets the phone's width, and not what a site for computers asks for, which is tiny here.
+            useWideViewPort = false
             setSupportZoom(true)
             builtInZoomControls = true
             displayZoomControls = false
@@ -130,6 +130,10 @@ object FastWeb {
             allowFileAccess = false
             allowContentAccess = false
         }
+        // On a narrower phone 320, the least that sites are made for.
+        val dm = w.resources.displayMetrics
+        val narrow = minOf(dm.widthPixels, dm.heightPixels)
+        if (narrow / dm.density < 320) w.setInitialScale(narrow * 100 / 320)
         CookieManager.getInstance().apply { setAcceptCookie(true); setAcceptThirdPartyCookies(w, true) }
     }
 
