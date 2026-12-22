@@ -256,7 +256,16 @@ class AndroidStore(val ctx: Context) : Store {
     }
 
     @Synchronized
-    fun forget(fp: String) = saveTrusted(trusted().filterNot { it.fp == fp })
+    fun forget(fp: String) {
+        saveTrusted(trusted().filterNot { it.fp == fp })
+        // What the pages of its browser looked like goes with it. It may be a lot of files.
+        val kept = liveFolder(fp)
+        Thread { kept.deleteRecursively() }.start()
+    }
+
+    /** Files of the pages seen in the separate browser of this computer (PROTOCOL.md section 7, "live"). */
+    fun liveFiles(fp: String) = com.btbridge.app.core.LiveFiles(liveFolder(fp))
+    private fun liveFolder(fp: String) = File(File(ctx.cacheDir, "העתק חי"), fp)
 
     // ------------------------------------------------------------------ identity
 

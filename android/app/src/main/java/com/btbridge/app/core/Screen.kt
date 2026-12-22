@@ -277,6 +277,19 @@ class ScreenClient(private val s: Session) : StreamSink {
     /** [close] was called; an [open] still waiting for its answer cancels the stream as soon as it opens. */
     @Volatile private var closed = false
 
+    /** The live copy of the separate browser's page (PROTOCOL.md section 7, "live"), when both sides can. Otherwise pictures come. */
+    @Volatile var live: LiveClient? = null
+        private set
+
+    /**
+     * Before [open] with "browser": this viewer can draw the page itself. Then messages of [live] may come instead of frames.
+     * [files]: where files of pages are kept between visits. Returns null when the computer can't send a copy.
+     */
+    fun offerLive(files: LiveFiles?): LiveClient? {
+        if (!s.has("live")) return null
+        return LiveClient(::event, ::sendAck, { configure(key = true) }, files).also { live = it }
+    }
+
     /** Blocking. [extra] adds fields: "window" (one program) or "browser" (PROTOCOL.md section 7). */
     fun open(monitor: Int, profile: String, restoreCursor: Boolean, extra: (JSONObject.() -> Unit)? = null) {
         if (closed) throw java.util.concurrent.CancellationException("בוטל")
@@ -286,8 +299,10 @@ class ScreenClient(private val s: Session) : StreamSink {
         try {
             val req = JSONObject().put("op", "screen-open").put("monitor", monitor)
                 .put("profile", profile).put("restoreCursor", restoreCursor)
+            if (live != null) req.put("live", true)
             extra?.invoke(req)
             val res = s.request(req, id = id, timeoutSec = 100)
+            if (!res.optBoolean("live")) dropLive()
             kind = res.str("kind") ?: ""
             mode = res.str("mode") ?: "screen"
             val arr = res.optJSONArray("monitors") ?: JSONArray()
@@ -297,6 +312,7 @@ class ScreenClient(private val s: Session) : StreamSink {
         } catch (e: Exception) {
             s.forgetStream(id)
             clients.remove(key(s, id))
+            dropLive()
             throw e
         }
     }
@@ -330,8 +346,23 @@ class ScreenClient(private val s: Session) : StreamSink {
         runCatching { s.sendFastEvent(o) }
     }
 
+    /** An input event without a place in a frame. */
+    private fun event(type: String, extra: JSONObject.() -> Unit) {
+        val o = JSONObject().put("ev", "input").put("id", id).put("t", type)
+        extra(o)
+        runCatching { s.sendFastEvent(o) }
+    }
+
+    private fun dropLive() {
+        val l = live
+        live = null
+        l?.close()
+    }
+
     /** "Frame [seq] was drawn" (PROTOCOL.md section 7). Called by itself unless [manualAck] is on. */
-    fun ack(seq: Long) {
+    fun ack(seq: Long) { live?.drawn(seq) ?: sendAck(seq) }
+
+    private fun sendAck(seq: Long) {
         runCatching { s.sendFastEvent(JSONObject().put("ev", "screen-ack").put("id", id).put("seq", seq)) }
     }
 
@@ -339,6 +370,7 @@ class ScreenClient(private val s: Session) : StreamSink {
         closed = true
         clients.remove(key(s, id))
         s.cancel(id)
+        live?.close()
     }
 
     override fun onData(buf: ByteArray, off: Int, len: Int) {
@@ -349,7 +381,11 @@ class ScreenClient(private val s: Session) : StreamSink {
         this.buf.write(buf, off + 1, len - 1)
         if (flags and ScreenProto.LAST == 0) return
         inFrame = false
-        val f = ScreenProto.parse(this.buf.toByteArray())
+        val m = this.buf.toByteArray()
+        val l = live
+        if (l != null && m.isNotEmpty() && m[0].toInt() != 1) { l.onMessage(m); return }
+        val f = ScreenProto.parse(m)
+        l?.onPicture(f.seq)
         frameW = f.w
         frameH = f.h
         val cb = onFrame
@@ -359,6 +395,6 @@ class ScreenClient(private val s: Session) : StreamSink {
         if (!manualAck || !handed) ack(f.seq)
     }
 
-    override fun onEnd(end: JSONObject) { onClosed?.invoke("השיתוף הסתיים") }
-    override fun onFail(why: String) { onClosed?.invoke(why) }
+    override fun onEnd(end: JSONObject) { live?.close(); onClosed?.invoke("השיתוף הסתיים") }
+    override fun onFail(why: String) { live?.close(); onClosed?.invoke(why) }
 }
