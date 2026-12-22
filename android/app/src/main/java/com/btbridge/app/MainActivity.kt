@@ -141,8 +141,9 @@ class MainActivity : ComponentActivity() {
 private sealed interface Screen {
     data object Home : Screen
     data class Explorer(val fp: String) : Screen
-    /** The computer's whole screen, or (with [target]) one of its programs or the separate browser. */
-    data class Remote(val fp: String, val target: RemoteTarget? = null) : Screen
+    /** The computer's whole screen, or (with [target]) one of its programs or the separate browser.
+     *  [fromLink]: opened by a link in another app, and closing it goes back there. */
+    data class Remote(val fp: String, val target: RemoteTarget? = null, val fromLink: Boolean = false) : Screen
     /** "Programs on the computer": pick one program or the separate browser. */
     data class Apps(val fp: String) : Screen
     data object Transfers : Screen
@@ -162,6 +163,12 @@ private fun AppRoot(resumed: Int) {
     }
     var screen by remember { mutableStateOf<Screen>(Screen.Home) }
     val sessions by b.sessions.collectAsState()
+    val ctx = LocalContext.current
+    // A link from another app: the separate browser opens (or stays, when it is already open), and takes the link itself.
+    val link by Links.pending.collectAsState()
+    LaunchedEffect(link) {
+        link?.let { screen = Screen.Remote(it.fp, RemoteTarget("דפדפן נפרד", browser = true), fromLink = true) }
+    }
 
     when (val s = screen) {
         Screen.Home -> HomeScreen(resumed, onOpen = { screen = Screen.Explorer(it.peerFp) },
@@ -175,8 +182,19 @@ private fun AppRoot(resumed: Int) {
         }
         is Screen.Remote -> {
             val session = sessions.firstOrNull { it.peerFp == s.fp }
-            if (session == null) LaunchedEffect(Unit) { screen = Screen.Home }
-            else RemoteScreen(session, s.target, onClose = { screen = if (s.target != null) Screen.Apps(s.fp) else Screen.Explorer(s.fp) })
+            if (session == null) LaunchedEffect(Unit) { Links.pending.value = null; screen = Screen.Home }
+            // Another computer or another program is a new screen, with nothing left over from the one before.
+            else androidx.compose.runtime.key(s.fp, s.target) {
+                RemoteScreen(session, s.target, onClose = {
+                    Links.pending.value = null
+                    screen = when {
+                        s.fromLink -> Screen.Home
+                        s.target != null -> Screen.Apps(s.fp)
+                        else -> Screen.Explorer(s.fp)
+                    }
+                    if (s.fromLink) (ctx as? android.app.Activity)?.moveTaskToBack(true)
+                })
+            }
         }
         is Screen.Apps -> {
             val session = sessions.firstOrNull { it.peerFp == s.fp }
@@ -837,6 +855,7 @@ private fun SettingsScreen(resumed: Int, onBack: () -> Unit) {
         if (Build.VERSION.SDK_INT >= 26) c.startActivity(Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, c.packageName))
     }
     val askStorage = rememberStorageAsk()
+    val askBrowser = rememberBrowserAsk()
     var removing by remember { mutableStateOf<RemoveTarget?>(null) }
     BackHandler(onBack = onBack)
     if (changingPw) {
@@ -922,6 +941,17 @@ private fun SettingsScreen(resumed: Int, onBack: () -> Unit) {
                 b.store.shareClipboard) { b.store.shareClipboard = it }
             Toggle("התראות הטלפון במחשב", "התראות שמופיעות בטלפון יופיעו גם במחשב, ליד השעון. צריך לאשר \"גישה להתראות\" למטה.",
                 b.store.forwardNotifications) { b.store.forwardNotifications = it }
+
+            HorizontalDivider()
+            Text("פתיחת קישורים דרך המחשב", fontWeight = FontWeight.SemiBold)
+            val defaultBrowser = isDefaultBrowser(ctx)
+            Text(when {
+                defaultBrowser -> "גשר בלוטוס הוא דפדפן ברירת המחדל: כל קישור נפתח בדפדפן הנפרד שבמחשב."
+                Build.VERSION.SDK_INT >= 31 -> "כדי לפתוח קישור אחד: שתף אותו ובחר \"דפדפן דרך המחשב\". כדי שכל הקישורים ייפתחו שם, אפשר להגדיר את גשר בלוטוס כדפדפן ברירת המחדל. זו לא חובה."
+                else -> "כשפותחים קישור מאפליקציה אחרת אפשר לבחור \"דפדפן דרך המחשב\". כדי שכל הקישורים ייפתחו שם, " +
+                    (if (hasDefaultAppsPage) "אפשר להגדיר את גשר בלוטוס כדפדפן ברירת המחדל. זו לא חובה." else "בוחרים בו ואז \"תמיד\". זו לא חובה.")
+            }, style = MaterialTheme.typography.bodySmall)
+            if (hasDefaultAppsPage && !defaultBrowser) OutlinedButton(onClick = askBrowser) { Text("הגדר כדפדפן ברירת מחדל…") }
 
             HorizontalDivider()
             Text("הרשאות", fontWeight = FontWeight.SemiBold)

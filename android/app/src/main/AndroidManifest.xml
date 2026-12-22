@@ -112,6 +112,29 @@
             </intent-filter>
         </activity>
 
+        <!-- A link from another app opens in the computer's separate browser. Offered as a browser; never asks to be the default by itself -->
+        <activity
+            android:name=".LinkActivity"
+            android:exported="true"
+            android:label="דפדפן דרך המחשב"
+            android:excludeFromRecents="true"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden"
+            android:theme="@android:style/Theme.Material.Light.Dialog.NoActionBar">
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="http" />
+                <data android:scheme="https" />
+            </intent-filter>
+            <!-- From Android 12 a tapped link goes straight to the default browser, so "share" is the way for whoever keeps another one -->
+            <intent-filter>
+                <action android:name="android.intent.action.SEND" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="text/plain" />
+            </intent-filter>
+        </activity>
+
         <!-- Shows the system screen-sharing approval -->
         <activity
             android:name=".ProjectionActivity"

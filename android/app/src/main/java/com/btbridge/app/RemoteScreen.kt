@@ -56,6 +56,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
@@ -143,6 +144,8 @@ fun RemoteScreen(s: Session, target: RemoteTarget?, onClose: () -> Unit) {
     var profile by remember { mutableStateOf("auto") }
     var restoreCursor by remember { mutableStateOf(false) }
     val client = remember(s, reopen) { ScreenClient(s) }
+    /** The stream that ended (or never opened) while this screen stayed. */
+    var over by remember { mutableStateOf<ScreenClient?>(null) }
     var status by remember { mutableStateOf(if (target == null) "מתחבר למסך המחשב…" else "פותח את ${target.title}…") }
     /** The separate browser's page, and how taps reach the program ("uia" / "window"). */
     var pageUrl by remember { mutableStateOf("") }
@@ -218,7 +221,7 @@ fun RemoteScreen(s: Session, target: RemoteTarget?, onClose: () -> Unit) {
                 }
             }
         }
-        client.onClosed = { why -> main.post { status = "השיתוף הסתיים: $why" } }
+        client.onClosed = { why -> main.post { status = "השיתוף הסתיים: $why"; over = client } }
         client.onInfo = { ev ->
             main.post {
                 // The address the user is typing is not replaced under their fingers.
@@ -259,7 +262,28 @@ fun RemoteScreen(s: Session, target: RemoteTarget?, onClose: () -> Unit) {
             status = "ממתין לתמונה…"
         } catch (e: Exception) {
             status = "השיתוף לא נפתח: ${com.btbridge.app.core.Heb.of(e)}"
+            over = client
         }
+    }
+
+    // A link from another app (LinkActivity). Sent only once the computer is listening: with its first list of tabs or picture.
+    val link by Links.pending.collectAsState()
+    LaunchedEffect(client, link) {
+        val l = link
+        if (l == null || !isBrowser || l.fp != s.peerFp) return@LaunchedEffect
+        if (over === client) {
+            // Nothing is behind this picture any more: open the browser again, and this starts over with it.
+            tabs = emptyList()
+            version = 0
+            bitmap = null
+            reopen++
+            return@LaunchedEffect
+        }
+        // Opened just now, for this link: it takes the place of the first page. Otherwise it gets a tab of its own.
+        val fresh = tabs.isEmpty() && version == 0
+        snapshotFlow { tabs.isNotEmpty() || version > 0 }.first { it }
+        if (!Links.pending.compareAndSet(l, null)) return@LaunchedEffect
+        client.input(if (fresh || !s.has("tabs") || tabs.size >= 12) "navigate" else "tab-new", extra = { put("url", l.url) })
     }
 
     /** Screen point → frame pixel. */

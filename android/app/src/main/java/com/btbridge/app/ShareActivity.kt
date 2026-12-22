@@ -1,32 +1,17 @@
 package com.btbridge.app
 
-import android.Manifest
-import android.annotation.SuppressLint
-import android.bluetooth.BluetoothAdapter
 import android.content.Intent
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
-import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
-import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Bluetooth
-import androidx.compose.material.icons.filled.Computer
-import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.Icon
-import androidx.compose.material3.ListItem
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -140,15 +125,10 @@ class ShareActivity : ComponentActivity() {
         return ok to failed
     }
 
-    @SuppressLint("MissingPermission")
     @Composable
     private fun ShareContent(uris: List<Uri>, resumed: Int) {
         val b = App.bridge
         val scope = rememberCoroutineScope()
-        val sessions by b.sessions.collectAsState()
-        val status by b.listenStatus.collectAsState()
-        val storeVersion by b.store.version.collectAsState()
-        val finding by b.findingFastLink.collectAsState()
         val list by b.transfers.collectAsState()
         val tick by b.tick.collectAsState()
         var busy by remember { mutableStateOf<String?>(null) }
@@ -162,8 +142,6 @@ class ShareActivity : ComponentActivity() {
         var scanning by rememberSaveable { mutableStateOf(false) }
         /** Connecting a computer over Wi-Fi; the files wait here meanwhile. */
         var wifi by rememberSaveable { mutableStateOf(false) }
-        var showOthers by rememberSaveable { mutableStateOf(false) }
-        val btPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { }
         tick.let { }
         // A touch outside the window must not close it in the middle of pairing, copying or sending.
         val locked = busy != null || scanning || wifi || sent.any { it.active }
@@ -224,30 +202,6 @@ class ShareActivity : ComponentActivity() {
             return
         }
 
-        // A known device that isn't paired any more can still be reached over Wi-Fi.
-        val (mine, others) = remember(sessions, status, storeVersion, resumed) { deviceRows(b) }
-
-        @Composable
-        fun DeviceItem(d: DeviceRow) {
-            ListItem(
-                headlineContent = { Text(d.name) },
-                supportingContent = {
-                    Text(when {
-                        busy == d.key && finding > 0 -> "מחפש חיבור מהיר…"
-                        d.session != null -> "מחובר"
-                        busy == d.key -> "מתחבר…"
-                        d.trusted -> "לא מחובר · יתחבר עכשיו"
-                        else -> "מזווג · הקש כדי להתחבר"
-                    })
-                },
-                leadingContent = { Icon(if (d.trusted) Icons.Filled.Computer else Icons.Filled.Bluetooth, null) },
-                trailingContent = { if (busy == d.key) CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp) },
-                modifier = Modifier.clickable(enabled = busy == null && !queued && uris.isNotEmpty()) {
-                    sendTo(d.key) { d.session ?: b.connectTo(d.device, d.fp) }
-                },
-            )
-        }
-
         Column(Modifier.padding(16.dp)) {
             Text(if (sent.isNotEmpty()) "שולח…" else if (uris.size == 1) "לאן לשלוח את הקובץ?" else "לאן לשלוח ${uris.size} קבצים?",
                 fontWeight = FontWeight.SemiBold, style = MaterialTheme.typography.titleMedium)
@@ -263,34 +217,10 @@ class ShareActivity : ComponentActivity() {
                 TextButton(onClick = { finish() }) { Text("סגור") }
             } else if (sent.isEmpty()) {
                 // The list gives way on a small screen, so "cancel" below it always stays in view.
-                LazyColumn(Modifier.weight(1f, fill = false)) {
-                    val wifiOnly = b.store.wifiOnly
-                    if (!wifiOnly && !b.hasBtPermission()) item {
-                        Notice("צריך לאשר הרשאת בלוטוס.", "אשר") { btPermission.launch(arrayOf(Manifest.permission.BLUETOOTH_CONNECT)) }
-                    } else if (!wifiOnly && b.adapter()?.isEnabled == false) item {
-                        Notice("הבלוטוס כבוי.", "הדלק") { startActivity(Intent(BluetoothAdapter.ACTION_REQUEST_ENABLE)) }
-                    }
-                    items(mine, key = { "m" + it.key }) { DeviceItem(it) }
-                    if (others.isNotEmpty()) {
-                        val show = showOthers || mine.isEmpty()
-                        if (mine.isNotEmpty()) item {
-                            TextButton(onClick = { showOthers = !showOthers }) {
-                                Text(if (show) "הסתר מזווגים נוספים" else "מזווגים נוספים (${others.size})")
-                            }
-                        }
-                        if (show) items(others, key = { "o" + it.key }) { DeviceItem(it) }
-                    }
-                    item {
-                        Column {
-                            if (!wifiOnly) TextButton(enabled = busy == null && uris.isNotEmpty(), onClick = { error = null; scanning = true }) {
-                                Text("חפש וצמד מכשיר חדש")
-                            }
-                            TextButton(enabled = busy == null && uris.isNotEmpty(), onClick = { error = null; wifi = true }) {
-                                Text("התחבר בוויפי")
-                            }
-                        }
-                    }
-                }
+                DevicePicker(resumed, busy, enabled = busy == null && uris.isNotEmpty(),
+                    onPick = { d -> sendTo(d.key) { d.session ?: b.connectTo(d.device, d.fp) } },
+                    onScan = { error = null; scanning = true }, onWifi = { error = null; wifi = true },
+                    modifier = Modifier.weight(1f, fill = false))
             } else {
                 list.let { }
                 Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState())) { sent.forEach { TransferRow(it) } }
