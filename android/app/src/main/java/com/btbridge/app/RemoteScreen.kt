@@ -285,6 +285,12 @@ fun RemoteScreen(s: Session, target: RemoteTarget?, onClose: () -> Unit) {
         }
     }
 
+    // While browsing, the computer isn't taken off its own network (also not for a big file).
+    if (isBrowser) DisposableEffect(s) {
+        s.browsing.incrementAndGet()
+        onDispose { s.browsing.decrementAndGet() }
+    }
+
     // Leaving (or reopening) always ends the stream, also while it is still opening.
     DisposableEffect(client) { onDispose { client.close() } }
 
@@ -365,7 +371,7 @@ fun RemoteScreen(s: Session, target: RemoteTarget?, onClose: () -> Unit) {
             // The separate browser's page is laid out for the space under its bars: wait until that space is known.
             val pageH = if (isBrowser) snapshotFlow { viewSize }.first { it.height > 0 }.height else 0
             withContext(Dispatchers.IO) {
-                b.ensureFastLink(s)
+                if (isBrowser) b.ensureInternet(s) else b.ensureFastLink(s)
                 client.open(monitor, profile, restoreCursor) {
                     // Wider than twice this screen is never needed, even zoomed in.
                     if (profile == "auto") put("maxw", 2 * ctx.resources.displayMetrics.widthPixels)

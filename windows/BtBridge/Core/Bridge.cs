@@ -361,7 +361,7 @@ public sealed class Bridge : IRequestHandler
         // On a shared network the Wi-Fi link may just have dropped: try it again first, it is faster than a hotspot.
         Wifi.Refresh(s);
         for (int i = 0; i < 12 && !s.HasWifi && !s.Closed; i++) await Task.Delay(250);
-        if (s.HasWifi || Settings.DirectMode == "off" || s.PeerOs != "android") return;
+        if (s.HasWifi || Settings.DirectMode == "off" || s.PeerOs != "android" || BrowsingOverWifi) return;
         if (!DirectNetwork.HasWifiAdapter()) return;
         try
         {
@@ -375,9 +375,20 @@ public sealed class Bridge : IRequestHandler
         }
     }
 
+    /// <summary>
+    /// A phone is browsing through this computer, and the internet comes over the Wi-Fi: joining the phone's own network
+    /// would leave the computer, and the browsing, without it (PROTOCOL.md section 8).
+    /// </summary>
+    private bool BrowsingOverWifi => (BrowserHost.AnyUsed || Sessions.Any(x => x.Net?.Busy == true)) && WifiLinks.InternetOnWifi();
+
     private async Task JoinDirect(Session s, string ssid, string pass)
     {
         if (Settings.DirectMode == "off") return;
+        if (BrowsingOverWifi)
+        {
+            Log.Write("direct: not joining, a phone is browsing over this computer's Wi-Fi");
+            return;
+        }
         if (!await Direct.JoinAsync(ssid, pass)) return;
         s.OnClosed += _ => { if (!Sessions.Any(x => x.PeerOs == "android")) Direct.Leave(); };
         Wifi.Kick(s);
@@ -693,7 +704,7 @@ public sealed class WifiLinks(Bridge bridge)
         {
             var ips = new JsonArray();
             foreach (var ip in LocalIps()) ips.Add(ip);
-            s.SendEvent(new JsonObject { ["ev"] = "net", ["ips"] = ips, ["port"] = _port });
+            s.SendEvent(new JsonObject { ["ev"] = "net", ["ips"] = ips, ["port"] = _port, ["wifinet"] = InternetOnWifi() });
         }
         catch (Exception ex) { Log.Write("announce: " + ex.Message); }
     }
@@ -729,6 +740,26 @@ public sealed class WifiLinks(Bridge bridge)
                 if (!s.Initiator && !s.HasWifi) _ = TryConnect(s, notifyFail: false);
                 break;
         }
+    }
+
+    /// <summary>
+    /// Leaving the Wi-Fi network would leave this computer without internet. False only when Windows reaches the internet
+    /// through a network cable; when it isn't clear, true.
+    /// </summary>
+    public static bool InternetOnWifi()
+    {
+        try
+        {
+            // Nothing is sent: this only asks Windows which way it would go.
+            using var ask = new Socket(AddressFamily.InterNetwork, SocketType.Dgram, ProtocolType.Udp);
+            ask.Connect(IPAddress.Parse("8.8.8.8"), 53);
+            var me = ((IPEndPoint)ask.LocalEndPoint!).Address;
+            var way = NetworkInterface.GetAllNetworkInterfaces().FirstOrDefault(n => n.GetIPProperties().UnicastAddresses.Any(u => u.Address.Equals(me)));
+            // A VPN may look like a cable, but what is under it may be the Wi-Fi.
+            return way is not { NetworkInterfaceType: NetworkInterfaceType.Ethernet or NetworkInterfaceType.GigabitEthernet }
+                || new[] { "Virtual", "Hyper-V", "VPN", "TAP" }.Any(x => way.Description.Contains(x, StringComparison.OrdinalIgnoreCase));
+        }
+        catch { return true; }
     }
 
     public static List<string> LocalIps()

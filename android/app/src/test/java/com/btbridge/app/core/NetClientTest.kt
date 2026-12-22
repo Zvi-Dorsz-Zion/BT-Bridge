@@ -171,6 +171,25 @@ class NetClientTest {
         assertTrue(runCatching { s.net.open("echo", 1) }.isFailure)
     }
 
+    /** PROTOCOL.md section 8: while browsing, a computer that has its internet over Wi-Fi isn't taken off its network. */
+    @Test(timeout = 60_000)
+    fun browsingKeepsTheComputerOnItsNetwork() {
+        val (s, _) = connect()
+        val links = WifiLinks({ emptyList() }, { emptyList() }, WifiLinks::plainConnect)
+        fun net(wifi: Boolean?) = links.onEvent(s, JSONObject().put("ev", "net").put("port", 0).apply { if (wifi != null) put("wifinet", wifi) })
+        assertFalse("not browsing", s.needsPeerWifi)
+        s.browsing.incrementAndGet()
+        assertTrue("an older computer doesn't say", s.needsPeerWifi)
+        net(false)
+        assertFalse("on a cable", s.needsPeerWifi)
+        net(true)
+        assertTrue(s.needsPeerWifi)
+        net(false); net(null)
+        assertTrue(s.needsPeerWifi)
+        s.browsing.decrementAndGet()
+        assertFalse(s.needsPeerWifi)
+    }
+
     // ---------------------------------------------------------------- the proxy
 
     private fun proxy(session: () -> Session?) = LocalProxy(session).also { it.start(); open += it }

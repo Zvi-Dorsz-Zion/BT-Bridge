@@ -202,6 +202,25 @@ class Bridge(private val ctx: Context) : RequestHandler {
         try { findFastLink(s) } finally { findingFastLink.update { it - 1 } }
     }
 
+    /**
+     * The same before browsing through the computer. A direct network that is still open from an earlier transfer is closed
+     * first: the computer is on it, and so has no internet. While browsing ([Session.browsing]) none is opened. Blocking.
+     */
+    fun ensureInternet(s: Session) {
+        if (hotspot.active && s.hasWifi && s.needsPeerWifi && !hotspotKeptOpen) {
+            if (transfers.value.any { it.active }) {
+                notices.tryEmit("המחשב מחובר עכשיו לרשת הישירה של הטלפון בשביל ההעברה, ולכן אין בו אינטרנט. הגלישה תחזור אחרי שההעברה תסתיים.")
+                return
+            }
+            closeHotspot()
+            s.dropWifi()
+            // The computer goes back to its own network. When the phone is there too, the fast link comes back with it.
+            repeat(32) { if (!s.hasWifi && !s.closed) Thread.sleep(250) }
+            return
+        }
+        ensureFastLink(s)
+    }
+
     /** The same before big files. A phone on a cable already has a fast way for them (not for the screen). */
     fun ensureFastFiles(s: Session) {
         if (!Usb.usable(s, Long.MAX_VALUE)) ensureFastLink(s)
@@ -210,7 +229,7 @@ class Bridge(private val ctx: Context) : RequestHandler {
     private fun findFastLink(s: Session) {
         wifi.refresh(s)
         repeat(12) { if (!s.hasWifi && !s.closed) Thread.sleep(250) }
-        if (s.hasWifi || store.directMode == "off" || s.peerOs != "windows" || !DirectHotspot.supported) return
+        if (s.hasWifi || store.directMode == "off" || s.peerOs != "windows" || !DirectHotspot.supported || s.needsPeerWifi) return
         try {
             openDirect(s)
             repeat(50) { if (!s.hasWifi && !s.closed) Thread.sleep(500) }
@@ -235,9 +254,13 @@ class Bridge(private val ctx: Context) : RequestHandler {
     private fun closeIdleHotspot() {
         if (!hotspot.active || hotspotKeptOpen) return
         val now = System.currentTimeMillis()
-        val busy = sessions.value.any { it.hasActiveStreams || now - it.lastDataActivity < 90_000 } ||
-            transfers.value.any { it.active }
-        if (busy) return
+        // The picture of a browser never stops by itself, and needs the computer back on its own network.
+        val busy = transfers.value.any { it.active } || sessions.value.none { it.needsPeerWifi } &&
+            sessions.value.any { it.hasActiveStreams || now - it.lastDataActivity < 90_000 }
+        if (!busy) closeHotspot()
+    }
+
+    private fun closeHotspot() {
         hotspot.stop()
         for (s in sessions.value) if (s.peerOs == "windows") runCatching { s.sendEvent(JSONObject().put("ev", "direct-end")) }
     }
@@ -642,6 +665,7 @@ class Bridge(private val ctx: Context) : RequestHandler {
         "screen-open" -> openScreen(s, id, req)
         "direct" -> {
             if (store.directMode == "off") throw RemoteException("denied", "רשת ישירה כבויה בהגדרות של הטלפון")
+            if (s.needsPeerWifi) throw RemoteException("denied", "הטלפון גולש עכשיו דרך המחשב, ורשת ישירה הייתה מנתקת את האינטרנט")
             try { openDirect(s) } catch (e: IllegalStateException) { throw RemoteException("io", e.message ?: "הרשת הישירה לא נפתחה") }
             JSONObject().put("ok", true)
         }

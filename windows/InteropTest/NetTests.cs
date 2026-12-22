@@ -23,6 +23,8 @@ static class NetTests
         // Every address of this computer itself, also one that is an ordinary internet address.
         foreach (var a in WifiLinks.LocalIps()) Check(!NetAddress.MayReach(IPAddress.Parse(a)), "this computer: " + a);
 
+        Console.WriteLine($"INFO internet over Wi-Fi: {WifiLinks.InternetOnWifi()}");
+
         async Task<int> Why(string host, int port = 80)
         {
             try { using var s = await NetAddress.ConnectAsync(host, port, NetAddress.MayReach, default); return -1; }

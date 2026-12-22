@@ -30,6 +30,9 @@ public sealed class NetRelay(Session session, Func<bool> allowed, Func<IPAddress
     /// <summary>One data record at a time enters each link's queue, so the connections take turns there (Wi-Fi, Bluetooth).</summary>
     private readonly SemaphoreSlim _wifiTurn = new(1, 1), _btTurn = new(1, 1);
 
+    /// <summary>The phone has connections to sites open now.</summary>
+    public bool Busy => !_conns.IsEmpty;
+
     /// <summary>A NET record arrived. Runs on the link's reading thread: never blocks, and never throws (that would close the link).</summary>
     public void OnRecord(Link link, uint id, ReadOnlyMemory<byte> body)
     {

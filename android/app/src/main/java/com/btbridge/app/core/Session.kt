@@ -10,6 +10,7 @@ import java.util.concurrent.ExecutionException
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.TimeoutException
+import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
 
 interface RequestHandler {
@@ -45,6 +46,13 @@ class Session(hr: HandshakeResult, val peerAddress: String, val initiator: Boole
     /** Wi-Fi addresses the other side announced (PROTOCOL.md section 5). */
     @Volatile var peerIps: List<String> = emptyList()
     @Volatile var peerPort = 0
+
+    /** The computer's internet comes over its Wi-Fi (or it didn't say): a direct network would cut it off. */
+    @Volatile var peerInternetOnWifi = true
+    /** How many screens are browsing through this computer now. */
+    val browsing = AtomicInteger()
+    /** Browsing now, so the computer has to stay on its own Wi-Fi network (PROTOCOL.md section 8). */
+    val needsPeerWifi: Boolean get() = browsing.get() > 0 && peerInternetOnWifi
 
     /** Wi-Fi link ids already accepted on this session: a recorded hello can't be replayed (PROTOCOL.md section 6). */
     val usedLinkIds: MutableSet<String> = java.util.Collections.synchronizedSet(HashSet())
@@ -141,6 +149,9 @@ class Session(hr: HandshakeResult, val peerAddress: String, val initiator: Boole
             if (wifiLost) onWifiLost?.invoke(this)
         }
     }
+
+    /** Closes the Wi-Fi link when its network is going away, instead of waiting until it is noticed. Bluetooth goes on. */
+    fun dropWifi() { synchronized(gate) { if (bt != null) wifi else null }?.close("הרשת הישירה נסגרת") }
 
     fun close() {
         val links = synchronized(gate) {

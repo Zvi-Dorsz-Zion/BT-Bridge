@@ -185,6 +185,9 @@ public sealed class BrowserHost
         return IsHeld(profile);
     }
 
+    /// <summary>A separate browser is open now, for a viewer, a tab in the background or a download.</summary>
+    public static bool AnyUsed { get { lock (Hosts) return Hosts.Values.Any(h => h._alive); } }
+
     /// <summary>Someone is using this browser now (without a window).</summary>
     public static bool IsUsed(string exe)
     {

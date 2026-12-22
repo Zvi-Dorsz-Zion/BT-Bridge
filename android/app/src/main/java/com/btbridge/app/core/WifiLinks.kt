@@ -63,6 +63,7 @@ class WifiLinks(
                 val arr = ev.optJSONArray("ips")
                 s.peerIps = if (arr == null) emptyList() else (0 until arr.length()).map { arr.getString(it) }
                 s.peerPort = ev.optInt("port")
+                s.peerInternetOnWifi = ev.optBoolean("wifinet", true)
                 if (s.initiator && !s.hasWifi) pool.execute { tryConnect(s, notifyFail = true) }
             }
             "net-fail" -> if (!s.initiator && !s.hasWifi) pool.execute { tryConnect(s, notifyFail = false) }

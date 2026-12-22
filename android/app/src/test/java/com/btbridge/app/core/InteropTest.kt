@@ -365,7 +365,8 @@ class InteropTest {
             assertTrue(line, winOut.any { it == "$line-DONE" })
         }
         val sock = Socket(InetAddress.getLoopbackAddress(), port)
-        val hr = Handshake.client(sock.getInputStream(), sock.getOutputStream(), node.me, node.store, "android", "AABBCCDDEE01") { _, _ -> PasswordAnswer(password, true) }
+        val hr = Handshake.client(sock.getInputStream(), sock.getOutputStream(), node.me, node.store, "android", "AABBCCDDEE01",
+            AskPassword { _, _ -> PasswordAnswer(password, true) })
         val s = node.add(hr, true, sock)
         val proxy = LocalProxy { s }.also { it.start() }
         try {
