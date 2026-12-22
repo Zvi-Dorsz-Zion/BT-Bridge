@@ -7,6 +7,10 @@ namespace BtBridge.Core;
 internal sealed class PageState
 {
     public PageWatch? Watch;
+    /// <summary>The live copy of the tab, if the viewer can draw one.</summary>
+    public LivePage? Live;
+    /// <summary>The viewer chose to see this tab as a picture.</summary>
+    public volatile bool AsPicture;
     /// <summary>There is a page to go back or forward to.</summary>
     public volatile bool Back, Fwd;
     public volatile bool Loading;
@@ -51,7 +55,7 @@ internal sealed class PageWatch
 
     public async Task StartAsync()
     {
-        _tab.OnFrameEvent = OnEvent;
+        _tab.OnFrameEvent += OnEvent;
         _tab.Fire("Target.setAutoAttach", AttachToFrames());
         await Install(null, _tab.Id).ConfigureAwait(false);
     }

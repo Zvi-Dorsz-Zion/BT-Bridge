@@ -26,6 +26,8 @@ public sealed class RemoteBrowser : IScreenGrabber, IInputSink, IDisposable
     /// <summary>The viewer shows a browser's own screen around the page (PROTOCOL.md section 7, "web").</summary>
     private readonly bool _ui;
     private readonly SiteChoices? _sites;
+    /// <summary>The viewer can draw the page itself from what it is made of (PROTOCOL.md section 7, "live").</summary>
+    private readonly bool _live;
     private string _lastPage = "";
     private byte[]? _frame;
     /// <summary>The page's size in the picture that is shown now.</summary>
@@ -62,7 +64,7 @@ public sealed class RemoteBrowser : IScreenGrabber, IInputSink, IDisposable
 
     public string Url { get; private set; } = "";
 
-    private RemoteBrowser(BrowserHost host, string home, bool withTabs, int vw, int vh, bool touch, bool ui, SiteChoices? sites)
+    private RemoteBrowser(BrowserHost host, string home, bool withTabs, int vw, int vh, bool touch, bool ui, SiteChoices? sites, bool live)
     {
         _host = host;
         _home = home;
@@ -72,6 +74,7 @@ public sealed class RemoteBrowser : IScreenGrabber, IInputSink, IDisposable
         _touch = touch;
         _ui = ui;
         _sites = sites;
+        _live = live && ui && touch;
     }
 
     /// <summary>
@@ -80,11 +83,12 @@ public sealed class RemoteBrowser : IScreenGrabber, IInputSink, IDisposable
     /// <paramref name="touch"/>: the viewer sends touches (a finger drag scrolls the page, as on a phone) instead of mouse events.
     /// <paramref name="withTabs"/>: the viewer can show several tabs; otherwise a link to a new tab opens in the same one.
     /// <paramref name="ui"/>: the viewer has a browser's own screen around the page, and gets <see cref="PageNews"/> for it.
+    /// <paramref name="live"/>: it draws a live copy of the page instead of pictures. Only together with touch and ui.
     /// </summary>
     public static async Task<RemoteBrowser> StartAsync(string prefer, string downloadDir, string startUrl, int vw, int vh, bool touch = false,
-        bool withTabs = false, bool ui = false, SiteChoices? sites = null)
+        bool withTabs = false, bool ui = false, SiteChoices? sites = null, bool live = false)
     {
-        var b = new RemoteBrowser(await BrowserHost.UseAsync(prefer, downloadDir), startUrl, withTabs, vw, vh, touch, ui, sites);
+        var b = new RemoteBrowser(await BrowserHost.UseAsync(prefer, downloadDir), startUrl, withTabs, vw, vh, touch, ui, sites, live);
         try
         {
             b._host.Listen(b.OnBrowserEvent);
@@ -117,7 +121,17 @@ public sealed class RemoteBrowser : IScreenGrabber, IInputSink, IDisposable
             if (_touch) await c.Call("Emulation.setTouchEmulationEnabled", new JsonObject { ["enabled"] = true, ["maxTouchPoints"] = 1 }).ConfigureAwait(false);
             if (_ui)
             {
-                c.Page.Watch = new PageWatch(c, o => { if (c == _active) PageNews?.Invoke(o); });
+                c.Page.Watch = new PageWatch(c, o =>
+                {
+                    // Over a copy the viewer's finger moves the copy, and it knows by itself when that is at its top.
+                    if (c == _active && !(Copies(c) && o["pull"] != null)) PageNews?.Invoke(o);
+                });
+                if (_live)
+                {
+                    c.Page.Live = new LivePage(c, Shrink);
+                    c.Page.Live.CantChanged += () => { if (c == _active) Show(c); };
+                    await c.Page.Live.StartAsync().ConfigureAwait(false);
+                }
                 await c.Page.Watch.StartAsync().ConfigureAwait(false);
                 c.Fire("Security.enable");
             }
@@ -130,7 +144,7 @@ public sealed class RemoteBrowser : IScreenGrabber, IInputSink, IDisposable
         catch
         {
             _host.CloseTarget(c.Id);
-            _host.Forget(c);
+            Forget(c);
             throw;
         }
     }
@@ -140,16 +154,106 @@ public sealed class RemoteBrowser : IScreenGrabber, IInputSink, IDisposable
         ["width"] = c.Page.W = _vw, ["height"] = c.Page.H = _vh, ["deviceScaleFactor"] = Scale, ["mobile"] = true,
     };
 
+    private void Forget(BrowserConn c)
+    {
+        c.Page.Live?.Dispose();
+        _host.Forget(c);
+    }
+
+    // ---------------------------------------------------------------- picture or live copy
+
+    /// <summary>This tab is shown as a copy, and not as pictures.</summary>
+    private static bool Copies(BrowserConn c) => c.Page.Live is { Cant: null } && !c.Page.AsPicture;
+
+    /// <summary>The copy that the viewer sees now. Null: it sees pictures.</summary>
+    internal LivePage? LiveNow => _active is { } c && Copies(c) ? c.Page.Live : null;
+
+    /// <summary>What is shown changed: another tab, or a picture in place of a copy, or the other way around.</summary>
+    internal event Action? ShownChanged;
+
+    private string _lastLive = "";
+    private readonly object _showGate = new();
+
+    /// <summary>Starts what the tab is shown with, and stops the other way.</summary>
+    private void Show(BrowserConn c)
+    {
+        lock (_showGate)
+        {
+            if (c != _active) return;
+            if (Copies(c))
+            {
+                c.Fire("Page.stopScreencast");
+                c.Page.Live!.Start();
+            }
+            else
+            {
+                c.Page.Live?.Stop();
+                // Not the last picture of whatever was shown before.
+                if (_live) lock (_frameGate) _frame = null;
+                // The pictures come in the size the page is drawn in, also after it changes.
+                c.Fire("Page.startScreencast", new JsonObject { ["format"] = "jpeg", ["quality"] = 85 });
+            }
+        }
+        if (!_live) return;
+        ShownChanged?.Invoke();
+        PushLive();
+    }
+
+    /// <summary>Tells the viewer whether it gets a copy or pictures now (only when that changed).</summary>
+    public void PushLive(bool force = false)
+    {
+        if (!_live) return;
+        var c = _active;
+        var o = new JsonObject { ["on"] = Copies(c) };
+        if (c.Page.Live?.Cant is { } why) o["why"] = why;
+        var text = o.ToJsonString();
+        lock (_showGate)
+        {
+            if (!force && text == _lastLive) return;
+            _lastLive = text;
+        }
+        PageNews?.Invoke(new JsonObject { ["live"] = o });
+    }
+
+    // Pictures are made smaller in an empty tab of the browser: it knows every kind of picture that a page can have.
+    private BrowserConn? _lab;
+    private readonly SemaphoreSlim _labGate = new(1);
+
+    private async Task<(byte[] Body, int W, int H)?> Shrink(byte[] picture, int width)
+    {
+        await _labGate.WaitAsync().ConfigureAwait(false);
+        try
+        {
+            if (_disposed) return null;
+            _lab ??= await _host.CreateTab(100, 100, (_, _, _) => { }).ConfigureAwait(false);
+            var r = await _lab.Eval("(async()=>{const b=await createImageBitmap(new Blob([Uint8Array.from(atob('" + Convert.ToBase64String(picture) + "'),c=>c.charCodeAt(0))]));"
+                + $"const w=Math.max(1,Math.min(b.width,{width})),h=Math.max(1,Math.round(b.height*w/b.width)),c=new OffscreenCanvas(w,h),x=c.getContext('2d');"
+                + "x.imageSmoothingQuality='high';x.drawImage(b,0,0,w,h);const u=new Uint8Array(await(await c.convertToBlob({type:'image/webp',quality:.72})).arrayBuffer());"
+                + "let s='';for(let i=0;i<u.length;i+=8192)s+=String.fromCharCode(...u.subarray(i,i+8192));return b.width+' '+b.height+' '+btoa(s)})()", wait: true).ConfigureAwait(false);
+            var p = r.Split(' ');
+            return p.Length == 3 ? (Convert.FromBase64String(p[2]), int.Parse(p[0]), int.Parse(p[1])) : null;
+        }
+        catch (Exception ex)
+        {
+            Log.Write("browser picture: " + ex.Message); // it goes as it is
+            return null;
+        }
+        finally { _labGate.Release(); }
+    }
+
     /// <summary>Shows this tab. Only the shown tab sends pictures; the others keep running without using the link.</summary>
     private void Select(BrowserConn c)
     {
         var old = _active;
-        if (old != null && old != c) old.Fire("Page.stopScreencast");
+        if (old != null && old != c)
+        {
+            old.Fire("Page.stopScreencast");
+            old.Page.Live?.Stop();
+        }
         _active = c;
         if (c.Page.W != _vw || c.Page.H != _vh) c.Fire("Emulation.setDeviceMetricsOverride", Size(c));
         c.Fire("Page.bringToFront");
-        // The pictures come in the size the page is drawn in, also after it changes.
-        c.Fire("Page.startScreencast", new JsonObject { ["format"] = "jpeg", ["quality"] = 85 });
+        Show(c);
         Url = c.Url;
         PageChanged?.Invoke(c.Url, c.Title);
         PushTabs();
@@ -304,7 +408,7 @@ public sealed class RemoteBrowser : IScreenGrabber, IInputSink, IDisposable
                     if (gone == _active && _tabs.Count > 0 && !_disposed)
                         next = _tabs.FirstOrDefault(x => x.Id == gone.Page.Opener) ?? _tabs[Math.Min(at, _tabs.Count - 1)];
                 }
-                _host.Forget(gone);
+                Forget(gone);
                 if (!_disposed) RememberClosed(gone); // when the viewer leaves, Dispose does it
                 if (next != null) Select(next);
                 else if (none)
@@ -380,6 +484,7 @@ public sealed class RemoteBrowser : IScreenGrabber, IInputSink, IDisposable
 
     private void OnUiEvent(BrowserConn c, string method, JsonObject p)
     {
+        c.Page.Live?.OnEvent(null, method, p);
         c.Page.Watch?.OnEvent(null, method, p);
         bool main = p["frameId"]?.GetValue<string>() == c.Id;
         switch (method)
@@ -503,6 +608,30 @@ public sealed class RemoteBrowser : IScreenGrabber, IInputSink, IDisposable
         PageNews?.Invoke(new JsonObject { ["download"] = BrowserPages.ToJson(d) });
     }
 
+    /// <summary>What is different when the viewer draws the page itself. False: it is as always.</summary>
+    private bool LiveInput(string? t, JsonObject ev)
+    {
+        if (!_live) return false;
+        var c = _active;
+        switch (t)
+        {
+            case "live":
+                bool picture = ev["on"]?.GetValue<bool>() != true;
+                if (c.Page.AsPicture == picture) return true;
+                c.Page.AsPicture = picture;
+                Show(c);
+                return true;
+            case "node-tap" or "node-scroll":
+                LiveNow?.Input(ev);
+                return true;
+            // Places in a picture mean nothing in a copy. One may still be on its way when the copy came.
+            case "click" or "down" or "move" or "up" or "wheel":
+                return Copies(c);
+            default:
+                return false;
+        }
+    }
+
     /// <summary>What only the browser's screen sends. False: it is something else.</summary>
     private bool UiInput(string? t, JsonObject ev)
     {
@@ -537,6 +666,8 @@ public sealed class RemoteBrowser : IScreenGrabber, IInputSink, IDisposable
                         var q = ev["s"]?.GetValue<string>() ?? "";
                         if (q.Length > 200) q = q[..200];
                         if (await c.Page.Watch!.Find(q, Math.Clamp(ev["step"]?.GetValue<int>() ?? 0, -1, 1)).ConfigureAwait(false) is not { } r || c != _active) return;
+                        // The marks aren't a part of the page: they go to the copy by themselves.
+                        LiveNow?.Look();
                         r["q"] = q;
                         PageNews?.Invoke(new JsonObject { ["find"] = r });
                         break;
@@ -618,7 +749,7 @@ public sealed class RemoteBrowser : IScreenGrabber, IInputSink, IDisposable
             });
             return;
         }
-        if (UiInput(ev["t"]?.GetValue<string>(), ev)) return;
+        if (LiveInput(ev["t"]?.GetValue<string>(), ev) || UiInput(ev["t"]?.GetValue<string>(), ev)) return;
         // Picture pixels → page pixels. The browser takes page pixels of the page's own layout, so on a page shown shrunk
         // (page scale below 1) a tap must be divided by that too, or it lands up and to the left of the finger.
         double k = _pageScale;
@@ -770,6 +901,7 @@ public sealed class RemoteBrowser : IScreenGrabber, IInputSink, IDisposable
             _disposed = true;
             mine = _tabs.ToArray();
         }
+        foreach (var c in mine) c.Page.Live?.Dispose();
         _host.Ended -= OnHostEnded;
         _host.DownloadChanged -= OnDownload;
         foreach (var c in mine) RememberClosed(c);
@@ -779,6 +911,11 @@ public sealed class RemoteBrowser : IScreenGrabber, IInputSink, IDisposable
             return;
         }
         foreach (var c in mine) _host.CloseTarget(c.Id);
+        if (_lab is { } lab)
+        {
+            _host.CloseTarget(lab.Id);
+            _host.Forget(lab);
+        }
         // Listening goes on until they are gone: a page that asks "leave?" is answered, and a window it opens is closed.
         _ = Task.Run(async () =>
         {
@@ -786,7 +923,7 @@ public sealed class RemoteBrowser : IScreenGrabber, IInputSink, IDisposable
             for (int i = 0; i < 50 && Left(); i++) await Task.Delay(100).ConfigureAwait(false);
             _host.Unlisten(OnBrowserEvent);
             lock (_tabs) mine = _tabs.ToArray();
-            foreach (var c in mine) _host.Forget(c);
+            foreach (var c in mine) Forget(c);
         });
     }
 }

@@ -27,6 +27,12 @@
     <EmbeddedResource Include="..\..\BtBridge.apk" LogicalName="phone.apk" />
   </ItemGroup>
 
+  <!-- What runs inside the page for the live copy of it (Core\LivePage.cs). -->
+  <ItemGroup>
+    <EmbeddedResource Include="Live\record.js" LogicalName="live.record.js" />
+    <EmbeddedResource Include="Live\source.js" LogicalName="live.source.js" />
+  </ItemGroup>
+
   <ItemGroup>
     <PackageReference Include="InTheHand.Net.Bluetooth" Version="4.1.40" />
     <PackageReference Include="QRCoder" Version="1.6.0" />
