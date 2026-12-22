@@ -30,6 +30,19 @@ class WebAddressTest {
     }
 
     @Test
+    fun googleSignIn() {
+        val url = "https://accounts.google.com/v3/signin/rejected?continue=https%3A%2F%2Fmail.google.com%2Fmail%2F%3Fa%3D1&hl=iw#x"
+        assertEquals(true, WebAddress.isGoogleSignIn(url))
+        assertEquals("https://mail.google.com/mail/?a=1", WebAddress.afterSignIn(url))
+        for (other in listOf("https://www.google.com/", "https://accounts.google.com.example.com/", "https://example.com/?u=accounts.google.com", ""))
+            assertEquals(other, false, WebAddress.isGoogleSignIn(other))
+        // Not another step of the same, and nothing that isn't a site.
+        for (next in listOf("https%3A%2F%2Faccounts.google.com%2Fo%2Foauth2", "javascript%3Aalert(1)", "%zz", ""))
+            assertEquals(next, null, WebAddress.afterSignIn("https://accounts.google.com/signin?continue=$next"))
+        assertEquals(null, WebAddress.afterSignIn("https://accounts.google.com/"))
+    }
+
+    @Test
     fun fileNames() {
         fun name(url: String, d: String? = null, mime: String? = null) = WebAddress.fileName(url, d, mime) { if (it == "application/pdf") "pdf" else null }
         assertEquals("דוח שנתי.pdf", name("https://a.com/x", "attachment; filename=\"a.pdf\"; filename*=UTF-8''%D7%93%D7%95%D7%97%20%D7%A9%D7%A0%D7%AA%D7%99.pdf"))

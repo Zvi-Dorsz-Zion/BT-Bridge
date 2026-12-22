@@ -117,6 +117,14 @@ private class FastTab(val id: String, val view: PullWebView, val child: Boolean)
     val page: PageState get() = PageState(back, forward, loading, if (problem != null) "neutral" else if (url.startsWith("https", true)) "secure" else "", mobile)
 }
 
+/** What the user was on the way to: by the address, or else the page from which the sign-in was opened. */
+private fun pageAfterSignIn(t: FastTab): String {
+    WebAddress.afterSignIn(t.url)?.let { return it }
+    val list = t.view.copyBackForwardList()
+    for (i in list.currentIndex - 1 downTo 0) list.getItemAtIndex(i).url.let { if (BrowserPages.isWeb(it) && !WebAddress.isGoogleSignIn(it)) return it }
+    return t.url
+}
+
 /** How far (dp) the finger pulls the page down to refresh it, as in the picture. */
 private const val PULL_DP = 110
 
@@ -506,6 +514,12 @@ fun FastBrowserScreen(fp: String, s: Session?, first: String?, onPicture: (url: 
             )
             if (s == null) Text("המחשב לא מחובר. הדפים יחזרו לפעול כשהחיבור יחזור.", Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.errorContainer).padding(12.dp, 6.dp),
                 color = MaterialTheme.colorScheme.onErrorContainer, style = MaterialTheme.typography.bodySmall)
+            // Said before a name and a password are typed for nothing.
+            else if (t != null && WebAddress.isGoogleSignIn(url) && s.has("browser")) Column(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.secondaryContainer).padding(12.dp, 6.dp)) {
+                Text("גוגל לא מאפשרת להיכנס לחשבון במצב המהיר. בדפדפן בתמונה משתמשים בחשבון שמחובר במחשב.",
+                    color = MaterialTheme.colorScheme.onSecondaryContainer, style = MaterialTheme.typography.bodySmall)
+                TextButton(onClick = { onPicture(pageAfterSignIn(t), false) }) { Text("פתח בתמונה") }
+            }
 
             Box(Modifier.fillMaxWidth().weight(1f)) {
                 val view = t?.view

@@ -35,6 +35,14 @@ object WebAddress {
         return parts.joinToString(".")
     }
 
+    /** Where people sign in to a Google account. Google refuses that on purpose in a browser that is part of an app. */
+    fun isGoogleSignIn(url: String) = BrowserPages.isWeb(url) && host(url) == "accounts.google.com"
+
+    /** The page that the sign-in goes on to, when its address says so. */
+    fun afterSignIn(url: String): String? = url.substringBefore('#').substringAfter('?', "").split('&')
+        .firstOrNull { it.startsWith("continue=") }?.let { runCatching { URLDecoder.decode(it.substringAfter('='), "UTF-8") }.getOrNull() }
+        ?.takeIf { BrowserPages.isWeb(it) && !isGoogleSignIn(it) }
+
     /** The name for a file that a site sends: from its headers, or from the address. Safe to use as a file's name. */
     fun fileName(url: String, disposition: String?, mime: String?, extensionOf: (String) -> String?): String {
         val d = disposition ?: ""
