@@ -166,10 +166,49 @@ static class AppTests
         return fails == 0 ? 0 : 1;
     }
 
-    public static async Task<int> RunBrowser(string prefer)
+    /// <param name="part">One part of the test ("first", "login", "tabs", "shared", "pages", "web", "touch"), or "" for all of it.</param>
+    public static async Task<int> RunBrowser(string prefer, string part = "")
     {
         // Never the real profile: the user's logins live there.
         BrowserHost.ProfileDir = Path.Combine(Path.GetTempPath(), "btb-test-profile");
+        int bad = 0;
+        foreach (var (name, run) in new (string, Func<Task<int>>)[]
+        {
+            ("first", () => RunBrowserFirst(prefer)), ("login", () => RunBrowserKeepsLogin(prefer)), ("tabs", () => RunBrowserTabs(prefer)),
+            ("shared", () => RunBrowserShared(prefer)), ("pages", () => RunBrowserPages(prefer)), ("web", () => RunBrowserWeb(prefer)),
+            ("touch", async () => await RunBrowserTouch(prefer) + await RunBrowserShrunk(prefer, touch: true) + await RunBrowserShrunk(prefer, touch: false)),
+        })
+            if (part.Length == 0 || part == name) bad += await run();
+        Console.WriteLine(bad == 0 ? "OK" : "FAIL");
+        return bad == 0 ? 0 : 1;
+    }
+
+    /// <summary>
+    /// A small site for the tests, until its listener stops. Each connection by itself: browsers also open some ahead of time and
+    /// close them without asking for anything, and these must not end the site.
+    /// </summary>
+    private static Task Serve(System.Net.Sockets.TcpListener site, Func<string, string> answer) => Task.Run(async () =>
+    {
+        async Task One(System.Net.Sockets.TcpClient c)
+        {
+            using (c)
+                try
+                {
+                    var buf = new byte[8192];
+                    int n = await c.GetStream().ReadAsync(buf);
+                    if (n > 0) await c.GetStream().WriteAsync(System.Text.Encoding.UTF8.GetBytes(answer(System.Text.Encoding.ASCII.GetString(buf, 0, n))));
+                }
+                catch { }
+        }
+        try { while (true) _ = One(await site.AcceptTcpClientAsync()); }
+        catch { }
+    });
+
+    private static string Page(string html, string headers = "") =>
+        $"HTTP/1.1 200 OK\r\n{headers}Content-Type: text/html\r\nContent-Length: {System.Text.Encoding.UTF8.GetByteCount(html)}\r\nConnection: close\r\n\r\n{html}";
+
+    private static async Task<int> RunBrowserFirst(string prefer)
+    {
         const string html = "<meta name=viewport content='width=device-width,initial-scale=1'><body style='margin:0'>"
             + "<button style='position:absolute;left:10px;top:10px;width:200px;height:60px' onclick=\"document.title='clicked'\">x</button>"
             + "<input style='position:absolute;left:10px;top:100px;width:200px;height:40px' oninput=\"document.title='typed:'+this.value\">"
@@ -196,6 +235,8 @@ static class AppTests
             Console.WriteLine($"SHARP {(mon.W == 800 && mon.H == 1400 ? "ok" : $"FAILED ({mon.W}x{mon.H})")}");
             if (mon.W != 800) fails++;
 
+            // On a busy computer the browser may drop a click that comes milliseconds after the first picture. No finger is that fast.
+            Thread.Sleep(500);
             b.Input(new JsonObject { ["t"] = "click", ["b"] = 0, ["n"] = 1 }, mon, 200, 80, false);
             ok = Wait(() => title == "clicked");
             Console.WriteLine($"CLICK {(ok ? "ok" : "FAILED, title=" + title)}");
@@ -222,16 +263,7 @@ static class AppTests
         }
         finally { b.Dispose(); }
         BrowserHost.WaitClosed(TimeSpan.FromSeconds(15));
-        fails += await RunBrowserKeepsLogin(prefer);
-        fails += await RunBrowserTabs(prefer);
-        fails += await RunBrowserShared(prefer);
-        fails += await RunBrowserPages(prefer);
-        fails += await RunBrowserWeb(prefer);
-        fails += await RunBrowserTouch(prefer);
-        fails += await RunBrowserShrunk(prefer, touch: true);
-        fails += await RunBrowserShrunk(prefer, touch: false);
-        Console.WriteLine(fails == 0 ? "OK" : "FAIL");
-        return fails == 0 ? 0 : 1;
+        return fails;
     }
 
     /// <summary>
@@ -542,21 +574,7 @@ static class AppTests
         var site = new System.Net.Sockets.TcpListener(System.Net.IPAddress.Loopback, 0);
         site.Start();
         int sitePort = ((System.Net.IPEndPoint)site.LocalEndpoint).Port;
-        _ = Task.Run(async () =>
-        {
-            try
-            {
-                while (true)
-                {
-                    using var c = await site.AcceptTcpClientAsync();
-                    var st = c.GetStream();
-                    await st.ReadAsync(new byte[4096]);
-                    var body = "<title>linked</title>";
-                    await st.WriteAsync(System.Text.Encoding.ASCII.GetBytes("HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: " + body.Length + "\r\nConnection: close\r\n\r\n" + body));
-                }
-            }
-            catch { }
-        });
+        _ = Serve(site, _ => Page("<title>linked</title>"));
         string first = $"<title>one</title><a id=a target=_blank style='position:absolute;left:0;top:0;width:300px;height:200px;display:block' href=\"http://127.0.0.1:{sitePort}/\">x</a>";
         const string meta = "<meta name=viewport content='width=device-width,initial-scale=1'>";
         var dir = Path.Combine(Path.GetTempPath(), "btb-browser-test");
@@ -618,22 +636,8 @@ static class AppTests
         var site = new System.Net.Sockets.TcpListener(System.Net.IPAddress.Loopback, 0);
         site.Start();
         int port = ((System.Net.IPEndPoint)site.LocalEndpoint).Port;
-        _ = Task.Run(async () =>
-        {
-            try
-            {
-                while (true)
-                {
-                    using var c = await site.AcceptTcpClientAsync();
-                    var st = c.GetStream();
-                    await st.ReadAsync(new byte[8192]);
-                    var body = "<title>live</title><meta name=viewport content='width=device-width,initial-scale=1'>"
-                        + "<h1 id=n>0</h1><script>var k=0;setInterval(function(){k++;n.textContent=k;document.body.style.background=k%2?'#fff':'#36c'},100)</script>";
-                    await st.WriteAsync(System.Text.Encoding.ASCII.GetBytes("HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: " + body.Length + "\r\nConnection: close\r\n\r\n" + body));
-                }
-            }
-            catch { }
-        });
+        _ = Serve(site, _ => Page("<title>live</title><meta name=viewport content='width=device-width,initial-scale=1'>"
+            + "<h1 id=n>0</h1><script>var k=0;setInterval(function(){k++;n.textContent=k;document.body.style.background=k%2?'#fff':'#36c'},100)</script>"));
         var url = $"http://127.0.0.1:{port}/";
         var dir = Path.Combine(Path.GetTempPath(), "btb-browser-test");
         int fails = 0;
@@ -727,22 +731,7 @@ static class AppTests
         var site = new System.Net.Sockets.TcpListener(System.Net.IPAddress.Loopback, 0);
         site.Start();
         int port = ((System.Net.IPEndPoint)site.LocalEndpoint).Port;
-        _ = Task.Run(async () =>
-        {
-            try
-            {
-                while (true)
-                {
-                    using var c = await site.AcceptTcpClientAsync();
-                    var st = c.GetStream();
-                    await st.ReadAsync(new byte[8192]);
-                    var body = System.Text.Encoding.UTF8.GetBytes("<meta charset=utf-8><title>דף ניסיון</title>x");
-                    await st.WriteAsync(System.Text.Encoding.ASCII.GetBytes("HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: " + body.Length + "\r\nConnection: close\r\n\r\n"));
-                    await st.WriteAsync(body);
-                }
-            }
-            catch { }
-        });
+        _ = Serve(site, _ => Page("<meta charset=utf-8><title>דף ניסיון</title>x"));
         var home = $"http://127.0.0.1:{port}/";
         // The mark is new in every run: the test profile stays from one run to the next.
         var mark = "m" + DateTime.Now.Ticks;
@@ -851,24 +840,11 @@ static class AppTests
         server.Start();
         int port = ((System.Net.IPEndPoint)server.LocalEndpoint).Port;
         string lastCookie = "";
-        var loop = Task.Run(async () =>
+        var loop = Serve(server, req =>
         {
-            try
-            {
-                while (true)
-                {
-                    using var c = await server.AcceptTcpClientAsync();
-                    var st = c.GetStream();
-                    var buf = new byte[8192];
-                    int n = await st.ReadAsync(buf);
-                    var req = System.Text.Encoding.ASCII.GetString(buf, 0, n);
-                    if (!req.StartsWith("GET / ")) { await st.WriteAsync(System.Text.Encoding.ASCII.GetBytes("HTTP/1.1 404 x\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")); continue; }
-                    foreach (var line in req.Split("\r\n")) if (line.StartsWith("Cookie:")) lastCookie = line;
-                    var body = "<title>ok</title>";
-                    await st.WriteAsync(System.Text.Encoding.ASCII.GetBytes("HTTP/1.1 200 OK\r\nSet-Cookie: stay=1; Max-Age=86400; Path=/\r\nContent-Type: text/html\r\nContent-Length: " + body.Length + "\r\nConnection: close\r\n\r\n" + body));
-                }
-            }
-            catch { }
+            if (!req.StartsWith("GET / ")) return "HTTP/1.1 404 x\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
+            foreach (var line in req.Split("\r\n")) if (line.StartsWith("Cookie:")) lastCookie = line;
+            return Page("<title>ok</title>", "Set-Cookie: stay=1; Max-Age=86400; Path=/\r\n");
         });
         int fails = 0;
         try
