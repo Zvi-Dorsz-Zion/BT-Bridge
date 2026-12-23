@@ -97,6 +97,8 @@ public sealed class AppSettings
     public string DownloadDir { get; set; } = Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "Downloads", "גשר בלוטוס");
     public bool CloseToTray { get; set; } = true;
+    /// <summary>The colors of the windows: "light", "dark", or "auto" (as Windows is set for apps).</summary>
+    public string Theme { get; set; } = "auto";
     /// <summary>Files opened only for viewing (and clipboard copies) are deleted after this many hours.</summary>
     public int ViewCleanupHours { get; set; } = 1;
     /// <summary>Reconnects by itself to known devices that are in range.</summary>

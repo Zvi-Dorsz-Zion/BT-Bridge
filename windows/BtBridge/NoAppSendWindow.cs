@@ -76,6 +76,7 @@ public sealed class NoAppSendWindow : Window
         root.Children.Add(_web);
         root.Children.Add(_bt);
         Content = root;
+        Look.Dress(this, scroll: true);
 
         ShowSummary();
         _timer.Tick += (_, _) => Tick();
@@ -88,10 +89,7 @@ public sealed class NoAppSendWindow : Window
         };
     }
 
-    private static TextBlock Note(string s) => new()
-    {
-        Text = s, TextWrapping = TextWrapping.Wrap, FontSize = 12, Foreground = (Brush)Application.Current.Resources["Muted"], Margin = new Thickness(0, 4, 0, 0),
-    };
+    private static TextBlock Note(string s) => Look.Note(s, 4);
 
     // ---------------------------------------------------------------- choosing files
 

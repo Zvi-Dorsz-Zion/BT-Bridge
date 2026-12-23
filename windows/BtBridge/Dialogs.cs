@@ -9,8 +9,10 @@ namespace BtBridge;
 public class DialogBase : Window
 {
     protected readonly StackPanel Body = new() { Margin = new Thickness(20, 16, 20, 8) };
-    protected readonly TextBlock Error = new() { Foreground = Brushes.Firebrick, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 6, 0, 0), Visibility = Visibility.Collapsed };
+    protected readonly TextBlock Error = new TextBlock { TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 6, 0, 0), Visibility = Visibility.Collapsed }.Ink("Danger");
     protected readonly Button OkButton;
+    private readonly DockPanel _root = new();
+    private readonly StackPanel _foot = new();
 
     protected DialogBase(string title, string okText = "אישור")
     {
@@ -28,15 +30,27 @@ public class DialogBase : Window
         OkButton = new Button { Content = okText, IsDefault = true, Style = (Style)Application.Current.Resources["Primary"], MinWidth = 90 };
         OkButton.Click += (_, _) => { if (Validate()) DialogResult = true; };
         var cancel = new Button { Content = "ביטול", IsCancel = true, MinWidth = 90 };
-        var buttons = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Left, Margin = new Thickness(16, 4, 16, 14) };
+        var buttons = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Left, Margin = new Thickness(16, 6, 16, 14) };
         buttons.Children.Add(OkButton);
         buttons.Children.Add(cancel);
+        _foot.Children.Add(buttons);
 
-        var root = new StackPanel();
-        root.Children.Add(Body);
-        root.Children.Add(buttons);
-        Content = root;
+        // The buttons always show; what is above them scrolls when the screen is too short for it.
+        DockPanel.SetDock(_foot, Dock.Bottom);
+        _root.Children.Add(_foot);
+        _root.Children.Add(Look.Scroll(Body));
+        Content = _root;
+        Look.Dress(this);
         Loaded += (_, _) => FocusFirst();
+    }
+
+    /// <summary>Another content instead of <see cref="Body"/>, with the error message under it, next to the buttons.</summary>
+    protected void Fill(UIElement content)
+    {
+        _root.Children.RemoveAt(1);
+        _root.Children.Add(content);
+        Error.Margin = new Thickness(20, 8, 20, 0);
+        _foot.Children.Insert(0, Error);
     }
 
     protected virtual bool Validate() => true;
@@ -166,44 +180,104 @@ public sealed class InputWindow : DialogBase
     }
 }
 
+/// <summary>The settings, by subject: the subjects on the side, and the chosen one next to them. "Save" keeps all of them.</summary>
 public sealed class SettingsWindow : DialogBase
 {
     private readonly TextBox _name = new();
     private readonly TextBox _dir = new() { FlowDirection = FlowDirection.LeftToRight };
-    private readonly ComboBox _cleanup = new() { MinWidth = 120, Margin = new Thickness(6, 0, 0, 0) };
+    private readonly ComboBox _cleanup = new() { MinWidth = 120, HorizontalAlignment = HorizontalAlignment.Left };
     private static readonly (int Hours, string Label)[] CleanupChoices =
         { (1, "שעה"), (6, "6 שעות"), (24, "יום"), (24 * 7, "שבוע") };
-    private readonly CheckBox _tray = new() { Content = "כשסוגרים את החלון, להמשיך לפעול ליד השעון", Margin = new Thickness(0, 10, 0, 0) };
-    private readonly CheckBox _startup = new() { Content = "להפעיל יחד עם המחשב (מוסתר ליד השעון)", Margin = new Thickness(0, 6, 0, 0) };
-    private readonly CheckBox _reconnect = new() { Content = "להתחבר לבד למכשירים מוכרים כשהם בטווח", Margin = new Thickness(0, 6, 0, 0) };
-    private readonly CheckBox _wifiOnly = new()
-    {
-        Content = "וויפי בלבד: לא להשתמש בבלוטוס (שני המכשירים צריכים להיות באותה רשת, והטלפון מתחבר בפעם הראשונה דרך \"חיבור בוויפי\")",
-        Margin = new Thickness(0, 6, 0, 0),
-    };
-    private readonly CheckBox _control = new() { Content = "לאפשר למכשירים מוכרים לצפות במסך המחשב ולשלוט בו", Margin = new Thickness(0, 6, 0, 0) };
-    private readonly CheckBox _direct = new()
-    {
-        Content = "רשת ישירה: כשאין רשת משותפת, להתחבר לנקודה חמה זמנית של הטלפון (להעברות גדולות ולשליטה)",
-        Margin = new Thickness(0, 6, 0, 0),
-    };
-    private readonly CheckBox _clip = new() { Content = "לוח הדבקה משותף: טקסט שמעתיקים באחד המכשירים אפשר להדביק בשני", Margin = new Thickness(0, 6, 0, 0) };
-    private readonly CheckBox _notif = new() { Content = "להציג ליד השעון התראות שמופיעות בטלפון", Margin = new Thickness(0, 6, 0, 0) };
-    private readonly CheckBox _sendTo = new() { Content = "בקליק ימני על קובץ: \"שלח אל ← גשר בלוטוס\" שולח אותו לטלפון", Margin = new Thickness(0, 6, 0, 0) };
-    private readonly ListBox _trusted = new() { Height = 120, DisplayMemberPath = "Label" };
+    private readonly ComboBox _look = new() { MinWidth = 160, HorizontalAlignment = HorizontalAlignment.Left };
+    private static readonly (string Value, string Label)[] LookChoices =
+        { ("auto", "כמו בווינדוס"), ("light", "בהיר"), ("dark", "כהה") };
+    private readonly CheckBox _tray = Check("כשסוגרים את החלון, להמשיך לפעול ליד השעון");
+    private readonly CheckBox _startup = Check("להפעיל יחד עם המחשב (מוסתר ליד השעון)");
+    private readonly CheckBox _reconnect = Check("להתחבר לבד למכשירים מוכרים כשהם בטווח");
+    private readonly CheckBox _wifiOnly = Check("וויפי בלבד: לא להשתמש בבלוטוס");
+    private readonly CheckBox _control = Check("לאפשר למכשירים מוכרים לצפות במסך המחשב ולשלוט בו");
+    private readonly CheckBox _direct = Check("רשת ישירה, כשאין רשת משותפת");
+    private readonly CheckBox _clip = Check("לוח הדבקה משותף");
+    private readonly CheckBox _notif = Check("להציג ליד השעון התראות שמופיעות בטלפון");
+    private readonly CheckBox _sendTo = Check("\"גשר בלוטוס\" בתפריט \"שלח אל\" של ווינדוס");
+    private readonly ListBox _trusted = new() { Height = 150, DisplayMemberPath = "Label" };
+
+    private readonly ListBox _pages = new() { Width = 170, BorderThickness = new Thickness(0), Padding = new Thickness(8) };
+    private readonly ContentControl _page = new() { Focusable = false };
 
     private sealed record TrustedRow(string Fp, string Label);
 
+    private static CheckBox Check(string text) => new() { Content = text, Margin = new Thickness(0, 12, 0, 0) };
+
     public SettingsWindow() : base("הגדרות", "שמור")
     {
-        var st = App.Core.Settings;
-        Body.Children.Add(Text("שם המחשב (כפי שיופיע בטלפון)"));
-        _name.Text = st.DeviceName;
-        Body.Children.Add(_name);
+        SizeToContent = SizeToContent.Manual;
+        ResizeMode = ResizeMode.CanResize;
+        MaxWidth = double.PositiveInfinity;
+        Width = 720;
+        MinWidth = 560;
+        MinHeight = 380;
+        Height = Math.Min(600, MaxHeight);
 
-        Body.Children.Add(Text("תיקיית הורדות", top: 10));
+        _pages.SetResourceReference(BackgroundProperty, "Surface");
+        Page("כללי", "\uE713", General());
+        Page("חיבור", "\uE702", Connection());
+        Page("פרטיות ושליטה", "\uE72E", Privacy());
+        Page("דפדפן", "\uE774", Browser());
+        Page("מכשירים מוכרים", "\uE8EA", Devices());
+        Page("אודות", "\uE946", About());
+        _pages.SelectionChanged += (_, _) => _page.Content = (_pages.SelectedItem as ListBoxItem)?.Tag;
+        _pages.SelectedIndex = 0;
+
+        // The subjects stay in their place, and only the chosen one scrolls.
+        var root = new DockPanel();
+        DockPanel.SetDock(_pages, Dock.Left);
+        root.Children.Add(_pages);
+        root.Children.Add(_page);
+        Body.Children.Clear();
+        Fill(root);
+        LoadTrusted();
+    }
+
+    /// <summary>The first subject, where typing begins.</summary>
+    protected override void FocusFirst() => _name.Focus();
+
+    private void Page(string title, string icon, StackPanel content)
+    {
+        var line = new StackPanel { Orientation = Orientation.Horizontal };
+        line.Children.Add(new TextBlock { Text = icon, FontFamily = (FontFamily)Application.Current.Resources["Icons"], FontSize = 16, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 10, 0) });
+        line.Children.Add(new TextBlock { Text = title });
+        var item = new ListBoxItem { Content = line, Padding = new Thickness(8, 8, 8, 8), Margin = new Thickness(0, 0, 0, 2), Tag = Look.Scroll(content) };
+        System.Windows.Automation.AutomationProperties.SetName(item, title);
+        _pages.Items.Add(item);
+    }
+
+    private static StackPanel NewPage(string title)
+    {
+        var p = new StackPanel { Margin = new Thickness(22, 16, 22, 16) };
+        p.Children.Add(new TextBlock { Text = title, FontSize = 18, FontWeight = FontWeights.SemiBold, Margin = new Thickness(0, 0, 0, 8) });
+        return p;
+    }
+
+    /// <summary>An explanation that belongs to the check box above it.</summary>
+    private static TextBlock Under(string s)
+    {
+        var t = Look.Note(s, 2);
+        t.Margin = new Thickness(26, 2, 0, 0);
+        return t;
+    }
+
+    private StackPanel General()
+    {
+        var st = App.Core.Settings;
+        var p = NewPage("כללי");
+        p.Children.Add(Text("שם המחשב (כפי שיופיע בטלפון)"));
+        _name.Text = st.DeviceName;
+        p.Children.Add(_name);
+
+        p.Children.Add(Text("תיקיית הורדות", top: 12));
         var dirRow = new DockPanel();
-        var browse = new Button { Content = "בחר…" };
+        var browse = new Button { Content = "בחר…", Margin = new Thickness(6, 0, 0, 0) };
         browse.Click += (_, _) =>
         {
             var d = new Microsoft.Win32.OpenFolderDialog { InitialDirectory = Directory.Exists(_dir.Text) ? _dir.Text : "" };
@@ -213,91 +287,112 @@ public sealed class SettingsWindow : DialogBase
         dirRow.Children.Add(browse);
         _dir.Text = st.DownloadDir;
         dirRow.Children.Add(_dir);
-        Body.Children.Add(dirRow);
+        p.Children.Add(dirRow);
 
-        var cleanupRow = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 10, 0, 0) };
-        cleanupRow.Children.Add(new TextBlock { Text = "קבצים שנפתחו רק לצפייה או הועתקו ללוח יימחקו אחרי", VerticalAlignment = VerticalAlignment.Center });
+        p.Children.Add(Text("קבצים שנפתחו רק לצפייה או הועתקו ללוח יימחקו אחרי", top: 12));
         foreach (var c in CleanupChoices) _cleanup.Items.Add(c.Label);
         _cleanup.SelectedIndex = Math.Max(0, Array.FindIndex(CleanupChoices, c => c.Hours == st.ViewCleanupHours));
-        cleanupRow.Children.Add(_cleanup);
-        Body.Children.Add(cleanupRow);
-        Body.Children.Add(new TextBlock
-        {
-            Text = "קבצים שהורדת בכפתור \"הורד\" נשמרים בתיקיית ההורדות ולא נמחקים.",
-            FontSize = 12, Foreground = (Brush)Application.Current.Resources["Muted"], TextWrapping = TextWrapping.Wrap,
-        });
+        p.Children.Add(_cleanup);
+        p.Children.Add(Look.Note("קבצים שהורדת בכפתור \"הורד\" נשמרים בתיקיית ההורדות ולא נמחקים."));
+
+        p.Children.Add(Text("צבעי התוכנה", top: 12));
+        foreach (var c in LookChoices) _look.Items.Add(c.Label);
+        _look.SelectedIndex = Math.Max(0, Array.FindIndex(LookChoices, c => c.Value == st.Theme));
+        p.Children.Add(_look);
 
         _tray.IsChecked = st.CloseToTray;
-        Body.Children.Add(_tray);
+        p.Children.Add(_tray);
         _startup.IsChecked = Startup.Enabled;
-        Body.Children.Add(_startup);
-        _reconnect.IsChecked = st.AutoReconnect;
-        Body.Children.Add(_reconnect);
-        _wifiOnly.IsChecked = st.WifiOnly;
-        _wifiOnly.Content = new TextBlock { Text = (string)_wifiOnly.Content, TextWrapping = TextWrapping.Wrap };
-        Body.Children.Add(_wifiOnly);
-        _control.IsChecked = st.AllowControl;
-        Body.Children.Add(_control);
-        _direct.IsChecked = st.DirectMode != "off";
-        ((CheckBox)_direct).Content = new TextBlock { Text = (string)_direct.Content, TextWrapping = TextWrapping.Wrap };
-        Body.Children.Add(_direct);
-        _clip.IsChecked = st.ShareClipboard;
-        Body.Children.Add(_clip);
-        _notif.IsChecked = st.ShowPhoneNotifications;
-        Body.Children.Add(_notif);
+        p.Children.Add(_startup);
         _sendTo.IsChecked = st.SendToMenu;
-        Body.Children.Add(_sendTo);
-        Body.Children.Add(new TextBlock
-        {
-            Text = "מצב \"בלי להפריע\" (שלב 3): כדי שהטלפון יעבוד על מסך משלו, הוסף למחשב מסך וירטואלי " +
-                   "(יש מנהלי התקן חינמיים למסך וירטואלי), ובחר אותו בטלפון במסך השליטה. " +
-                   "שם אפשר גם לסמן \"אל תזיז לי את העכבר\".",
-            TextWrapping = TextWrapping.Wrap,
-            FontSize = 12,
-            Foreground = (Brush)Application.Current.Resources["Muted"],
-            Margin = new Thickness(0, 6, 0, 0),
-        });
+        p.Children.Add(_sendTo);
+        p.Children.Add(Under("קליק ימני על קובץ, ואז \"שלח אל ← גשר בלוטוס\", שולח אותו לטלפון."));
+        return p;
+    }
 
-        var pw = new Button { Content = "שינוי הסיסמה של המחשב…", HorizontalAlignment = HorizontalAlignment.Left, Margin = new Thickness(0, 12, 0, 0) };
+    private StackPanel Connection()
+    {
+        var st = App.Core.Settings;
+        var p = NewPage("חיבור");
+        _reconnect.IsChecked = st.AutoReconnect;
+        p.Children.Add(_reconnect);
+        _direct.IsChecked = st.DirectMode != "off";
+        p.Children.Add(_direct);
+        p.Children.Add(Under("המחשב מתחבר לנקודה חמה זמנית של הטלפון, להעברות גדולות ולשליטה."));
+        _wifiOnly.IsChecked = st.WifiOnly;
+        p.Children.Add(_wifiOnly);
+        p.Children.Add(Under("שני המכשירים צריכים להיות באותה רשת. בפעם הראשונה הטלפון מתחבר דרך \"הוסף מכשיר\" ואז \"חיבור בוויפי\"."));
+        return p;
+    }
+
+    private StackPanel Privacy()
+    {
+        var st = App.Core.Settings;
+        var p = NewPage("פרטיות ושליטה");
+        var pw = new Button { Content = "שינוי הסיסמה של המחשב…", HorizontalAlignment = HorizontalAlignment.Left, Margin = new Thickness(0) };
         pw.Click += (_, _) => new SetPasswordWindow(false) { Owner = this }.ShowDialog();
-        Body.Children.Add(pw);
-        var browser = new Button { Content = "הדפדפן הנפרד: חשבון ובחירת דפדפן…", HorizontalAlignment = HorizontalAlignment.Left, Margin = new Thickness(0, 6, 0, 0) };
-        browser.Click += (_, _) => new SeparateBrowserWindow { Owner = this }.ShowDialog();
-        Body.Children.Add(browser);
-        var everyday = new Button { Content = "הדפדפן הרגיל בטלפון: הוספת התוסף…", HorizontalAlignment = HorizontalAlignment.Left, Margin = new Thickness(0, 6, 0, 0) };
-        everyday.Click += (_, _) => new EverydayBrowserWindow { Owner = this }.ShowDialog();
-        Body.Children.Add(everyday);
-        if (SiteMaker.Available)
-        {
-            var maker = new Button { Content = "יצירת אפליקציה לטלפון מאתר…", HorizontalAlignment = HorizontalAlignment.Left, Margin = new Thickness(0, 6, 0, 0) };
-            maker.Click += (_, _) => new SiteMakerWindow { Owner = this }.ShowDialog();
-            Body.Children.Add(maker);
-        }
-        if (SiteMaker.EditorAvailable)
-        {
-            var editor = new Button { Content = "אפליקציה קיימת דרך המחשב (ניסיוני)…", HorizontalAlignment = HorizontalAlignment.Left, Margin = new Thickness(0, 6, 0, 0) };
-            editor.ToolTip = "עריכת קובץ APK, כך שהאינטרנט של האפליקציה יגיע מהמחשב. נפתח בדפדפן שלך, ולא שולח כלום.";
-            editor.Click += (_, _) =>
-            {
-                try { System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(SiteMaker.PrepareEditor()) { UseShellExecute = true }); }
-                catch (Exception ex) { Log.Write("app editor: " + ex); MessageBox.Show(this, "הדף לא נפתח: " + Heb.Of(ex), Title); }
-            };
-            Body.Children.Add(editor);
-        }
+        p.Children.Add(pw);
+        p.Children.Add(Look.Note("מכשיר שמתחבר למחשב בפעם הראשונה מתבקש להזין אותה."));
 
-        Body.Children.Add(Text("מכשירים מוכרים (מתחברים בלי סיסמה)", bold: true, top: 14));
-        Body.Children.Add(_trusted);
-        var forget = new Button { Content = "הסר מכשיר מוכר", HorizontalAlignment = HorizontalAlignment.Left };
+        _control.IsChecked = st.AllowControl;
+        p.Children.Add(_control);
+        p.Children.Add(Under("כדי שהטלפון יעבוד על מסך משלו ולא יפריע לך, אפשר להוסיף למחשב מסך וירטואלי (יש מנהלי התקן חינמיים), " +
+                             "ולבחור אותו בטלפון במסך השליטה. שם אפשר גם לסמן \"אל תזיז לי את העכבר\"."));
+        _clip.IsChecked = st.ShareClipboard;
+        p.Children.Add(_clip);
+        p.Children.Add(Under("טקסט שמעתיקים באחד המכשירים אפשר להדביק בשני."));
+        _notif.IsChecked = st.ShowPhoneNotifications;
+        p.Children.Add(_notif);
+        return p;
+    }
+
+    private StackPanel Browser()
+    {
+        var p = NewPage("דפדפן");
+        p.Children.Add(Text("הדפדפן הנפרד", bold: true));
+        p.Children.Add(Look.Note("הדפדפן שהטלפון גולש בו דרך המחשב. הוא פועל ברקע, ולא נראה על המסך.", 0));
+        var browser = new Button { Content = "חשבון ובחירת דפדפן…", HorizontalAlignment = HorizontalAlignment.Left, Margin = new Thickness(0, 8, 0, 0) };
+        browser.Click += (_, _) => new SeparateBrowserWindow { Owner = this }.ShowDialog();
+        p.Children.Add(browser);
+
+        p.Children.Add(Text("הדפדפן הרגיל בטלפון", bold: true, top: 18));
+        p.Children.Add(Look.Note("כדי לראות בטלפון את הכרטיסיות שפתוחות עכשיו בכרום או באדג' שלך, מוסיפים להם תוסף, פעם אחת.", 0));
+        var everyday = new Button { Content = "הוספת התוסף…", HorizontalAlignment = HorizontalAlignment.Left, Margin = new Thickness(0, 8, 0, 0) };
+        everyday.Click += (_, _) => new EverydayBrowserWindow { Owner = this }.ShowDialog();
+        p.Children.Add(everyday);
+        return p;
+    }
+
+    private StackPanel Devices()
+    {
+        var st = App.Core.Settings;
+        var p = NewPage("מכשירים מוכרים");
+        p.Children.Add(Look.Note("המכשירים האלה מתחברים בלי סיסמה.", 0));
+        _trusted.Margin = new Thickness(0, 8, 0, 6);
+        p.Children.Add(_trusted);
+        var forget = new Button { Content = "הסר מכשיר מוכר", HorizontalAlignment = HorizontalAlignment.Left, Margin = new Thickness(0), IsEnabled = false };
+        _trusted.SelectionChanged += (_, _) => forget.IsEnabled = _trusted.SelectedItem != null;
         forget.Click += (_, _) =>
         {
-            if (_trusted.SelectedItem is TrustedRow r) { st.Forget(r.Fp); LoadTrusted(); }
+            if (_trusted.SelectedItem is not TrustedRow r) return;
+            if (MessageBox.Show(this, $"להסיר את \"{st.NameFor(r.Fp, "המכשיר")}\" מהמכשירים המוכרים?\nבחיבור הבא תידרש שוב סיסמה.", "הסרת מכשיר מוכר",
+                    MessageBoxButton.YesNo, MessageBoxImage.Question, MessageBoxResult.No,
+                    MessageBoxOptions.RtlReading | MessageBoxOptions.RightAlign) != MessageBoxResult.Yes) return;
+            st.Forget(r.Fp);
+            LoadTrusted();
         };
-        Body.Children.Add(forget);
-        Body.Children.Add(Text($"טביעת האצבע של המחשב הזה: {Crypto.FingerprintDigits(App.Core.Me.Fp)}", top: 10));
-        Body.Children.Add(Text($"גרסה {AppInfo.Version}"));
-        Body.Children.Add(Text("ההעתק החי בדפדפן בנוי על rrweb (רישיון MIT, ‏github.com/rrweb-io/rrweb)."));
-        Body.Children.Add(Error);
-        LoadTrusted();
+        p.Children.Add(forget);
+        p.Children.Add(Text("טביעת האצבע של המחשב הזה", bold: true, top: 16));
+        p.Children.Add(Text(Crypto.FingerprintDigits(App.Core.Me.Fp)));
+        return p;
+    }
+
+    private static StackPanel About()
+    {
+        var p = NewPage("אודות");
+        p.Children.Add(Text($"גשר בלוטוס, גרסה {AppInfo.Version}"));
+        p.Children.Add(Text("ההעתק החי בדפדפן בנוי על rrweb (רישיון MIT, \u200fgithub.com/rrweb-io/rrweb).", top: 8));
+        return p;
     }
 
     private void LoadTrusted() =>
@@ -306,13 +401,13 @@ public sealed class SettingsWindow : DialogBase
 
     protected override bool Validate()
     {
-        if (_name.Text.Trim().Length == 0) { ShowError("הזן שם למחשב"); return false; }
+        if (_name.Text.Trim().Length == 0) { _pages.SelectedIndex = 0; ShowError("הזן שם למחשב"); return false; }
         // A full path only: an empty or partial one would put received files somewhere unexpected (or nowhere).
         var dir = _dir.Text.Trim();
         bool dirOk;
         try { dirOk = Path.IsPathFullyQualified(dir) && dir.IndexOfAny(Path.GetInvalidPathChars()) < 0; }
         catch { dirOk = false; }
-        if (!dirOk) { ShowError("תיקיית הקבצים שמתקבלים צריכה להיות נתיב מלא, שמתחיל באות של כונן. אפשר לבחור אותה בכפתור \"בחר…\"."); return false; }
+        if (!dirOk) { _pages.SelectedIndex = 0; ShowError("תיקיית הקבצים שמתקבלים צריכה להיות נתיב מלא, שמתחיל באות של כונן. אפשר לבחור אותה בכפתור \"בחר…\"."); return false; }
         var st = App.Core.Settings;
         st.DeviceName = _name.Text.Trim();
         st.DownloadDir = _dir.Text.Trim();
@@ -326,7 +421,9 @@ public sealed class SettingsWindow : DialogBase
         st.ShowPhoneNotifications = _notif.IsChecked == true;
         bool sendToChanged = st.SendToMenu != (_sendTo.IsChecked == true);
         st.SendToMenu = _sendTo.IsChecked == true;
+        st.Theme = LookChoices[Math.Max(0, _look.SelectedIndex)].Value;
         st.Save();
+        Look.Apply(st.Theme);
         App.Core.ApplyWifiOnly();
         if (sendToChanged) ShellSend.Sync(st.SendToMenu);
         if (!st.AllowControl)

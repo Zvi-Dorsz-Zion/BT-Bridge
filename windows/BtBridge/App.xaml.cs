@@ -45,6 +45,7 @@ public partial class App : Application
         };
 
         Core = new Bridge();
+        Look.Start(Core.Settings.Theme);
         if (!Core.Settings.HasPassword)
         {
             var dlg = new SetPasswordWindow(firstRun: true);

@@ -4,71 +4,104 @@
         xmlns:local="clr-namespace:BtBridge"
         Title="גשר בלוטוס" Height="740" Width="1160" MinWidth="800" MinHeight="500"
         FlowDirection="RightToLeft" FontFamily="Segoe UI" FontSize="14"
-        Background="#F5F7FA" WindowStartupLocation="CenterScreen" AllowDrop="True"
+        Background="{DynamicResource Bg}" Foreground="{DynamicResource Text}" WindowStartupLocation="CenterScreen" AllowDrop="True"
         PreviewKeyDown="Window_PreviewKeyDown">
+    <!-- The window is right to left, so everything in it is mirrored: Dock="Left" is the right side of the screen, where a line begins. -->
     <Window.Resources>
         <BooleanToVisibilityConverter x:Key="Vis" />
+        <local:FileIcon x:Key="FileIcon" />
         <DataTemplate DataType="{x:Type local:DeviceHeader}">
             <DockPanel Margin="0,10,0,2">
-                <Button DockPanel.Dock="Left" Content="{Binding Action}" Visibility="{Binding ActionVisibility}"
-                        Click="HeaderAction_Click" Padding="6,0" Margin="0" FontSize="12" Background="Transparent" BorderThickness="0"
-                        Foreground="{StaticResource Accent}" />
-                <TextBlock Text="{Binding Title}" FontWeight="SemiBold" Foreground="{StaticResource Muted}" FontSize="12" />
+                <Button DockPanel.Dock="Right" Content="{Binding Action}" Visibility="{Binding ActionVisibility}" Style="{StaticResource Quiet}"
+                        Click="HeaderAction_Click" Padding="8,1" Margin="0" FontSize="12" Foreground="{DynamicResource AccentInk}" />
+                <TextBlock Text="{Binding Title}" FontWeight="SemiBold" Foreground="{DynamicResource Muted}" FontSize="12" VerticalAlignment="Center" />
             </DockPanel>
         </DataTemplate>
         <DataTemplate DataType="{x:Type local:DeviceItem}">
-            <StackPanel Margin="2,5">
-                <TextBlock Text="{Binding Name}" FontWeight="SemiBold" />
-                <TextBlock Text="{Binding Sub}" Foreground="{Binding SubBrush}" FontSize="12" />
-            </StackPanel>
+            <DockPanel Margin="0,3">
+                <TextBlock Text="{Binding Glyph}" FontFamily="{StaticResource Icons}" FontSize="20" VerticalAlignment="Center" Margin="2,0,10,0"
+                           Foreground="{DynamicResource Muted}" />
+                <StackPanel>
+                    <TextBlock Text="{Binding Name}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
+                    <TextBlock x:Name="Sub" Text="{Binding Sub}" Foreground="{DynamicResource Muted}" FontSize="12" TextTrimming="CharacterEllipsis" />
+                </StackPanel>
+            </DockPanel>
+            <DataTemplate.Triggers>
+                <DataTrigger Binding="{Binding IsConnected}" Value="True">
+                    <Setter TargetName="Sub" Property="Foreground" Value="{DynamicResource Success}" />
+                </DataTrigger>
+            </DataTemplate.Triggers>
         </DataTemplate>
-        <Style x:Key="DeviceContainer" TargetType="ListBoxItem">
-            <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+        <Style x:Key="DeviceContainer" TargetType="ListBoxItem" BasedOn="{StaticResource {x:Type ListBoxItem}}">
+            <Setter Property="AutomationProperties.Name" Value="{Binding ReadAs}" />
             <Style.Triggers>
+                <!-- A title in the list: nothing to pick, only the button in it works. -->
                 <DataTrigger Binding="{Binding IsHeader}" Value="True">
                     <Setter Property="Focusable" Value="False" />
                     <Setter Property="IsHitTestVisible" Value="True" />
+                    <Setter Property="Template">
+                        <Setter.Value>
+                            <ControlTemplate TargetType="ListBoxItem"><ContentPresenter Margin="6,0,0,0" /></ControlTemplate>
+                        </Setter.Value>
+                    </Setter>
                 </DataTrigger>
             </Style.Triggers>
+        </Style>
+        <Style x:Key="FileRow" TargetType="ListViewItem" BasedOn="{StaticResource {x:Type ListViewItem}}">
+            <Setter Property="AutomationProperties.Name" Value="{Binding Name}" />
         </Style>
     </Window.Resources>
     <Grid>
         <Grid.ColumnDefinitions>
-            <ColumnDefinition Width="290" />
+            <ColumnDefinition Width="280" />
             <ColumnDefinition Width="*" />
         </Grid.ColumnDefinitions>
-        <Grid.RowDefinitions>
-            <RowDefinition Height="*" />
-            <RowDefinition Height="200" />
-        </Grid.RowDefinitions>
 
         <!-- Devices -->
-        <Border Grid.RowSpan="2" Background="White" BorderBrush="{StaticResource Line}" BorderThickness="0,0,1,0">
-            <DockPanel Margin="14">
-                <StackPanel DockPanel.Dock="Top">
+        <Border Background="{DynamicResource Surface}" BorderBrush="{DynamicResource Line}" BorderThickness="0,0,1,0">
+            <DockPanel Margin="12">
+                <StackPanel DockPanel.Dock="Top" Margin="4,0">
                     <TextBlock Text="גשר בלוטוס" FontSize="22" FontWeight="SemiBold" />
-                    <TextBlock x:Name="ListenText" Foreground="{StaticResource Muted}" TextWrapping="Wrap" Margin="0,2,0,6" />
+                    <TextBlock x:Name="ListenText" Foreground="{DynamicResource Muted}" TextWrapping="Wrap" FontSize="12.5" Margin="0,2,0,4" />
                 </StackPanel>
                 <StackPanel DockPanel.Dock="Bottom">
+                    <Button x:Name="ConnectBtn" Content="התחבר" Style="{StaticResource Primary}" local:Ui.Icon="&#xE703;" Click="Connect_Click" />
+                    <Button x:Name="DisconnectBtn" Content="נתק" local:Ui.Icon="&#xE711;" Click="Disconnect_Click" Visibility="Collapsed" />
+                    <Button x:Name="AddBtn" Content="הוסף מכשיר" local:Ui.Icon="&#xE710;" Click="DropDown_Click" ToolTip="חיבור של טלפון חדש, בבלוטוס או בוויפי">
+                        <Button.ContextMenu>
+                            <ContextMenu>
+                                <MenuItem Header="חפש וצמד מכשיר חדש…" local:Ui.Icon="&#xE702;" Click="PairNew_Click" />
+                                <MenuItem Header="חיבור בוויפי…" local:Ui.Icon="&#xE701;" Click="WifiConnect_Click" ToolTip="מחבר טלפון דרך הרשת, בלי בלוטוס: הטלפון סורק קוד או מקליד כתובת" />
+                            </ContextMenu>
+                        </Button.ContextMenu>
+                    </Button>
                     <UniformGrid Columns="2">
-                        <Button x:Name="ConnectBtn" Content="התחבר" Style="{StaticResource Primary}" Click="Connect_Click" />
-                        <Button x:Name="DisconnectBtn" Content="נתק" Click="Disconnect_Click" />
+                        <Button x:Name="ToolsBtn" Content="כלים" local:Ui.Icon="&#xE90F;" Click="DropDown_Click" ToolTip="שליחה למכשיר בלי התוכנה, ויצירת אפליקציות לטלפון">
+                            <Button.ContextMenu>
+                                <ContextMenu>
+                                    <MenuItem Header="שלח למכשיר בלי התוכנה…" local:Ui.Icon="&#xE724;" Click="NoAppSend_Click"
+                                              ToolTip="שולח קבצים למכשיר שלא מותקן בו גשר בלוטוס: קישור לדפדפן בוויפי, או שליחה רגילה בבלוטוס" />
+                                    <MenuItem x:Name="MenuMaker" Header="יצירת אפליקציה לטלפון מאתר…" local:Ui.Icon="&#xE774;" Click="SiteMaker_Click"
+                                              ToolTip="נותנים כתובת של אתר, ומקבלים אפליקציה לטלפון שפותחת אותו דרך המחשב" />
+                                    <MenuItem x:Name="MenuEditor" Header="אפליקציה קיימת דרך המחשב (ניסיוני)…" local:Ui.Icon="&#xE70F;" Click="AppEditor_Click"
+                                              ToolTip="עריכת קובץ APK, כך שהאינטרנט של האפליקציה יגיע מהמחשב. נפתח בדפדפן שלך, ולא שולח כלום." />
+                                </ContextMenu>
+                            </Button.ContextMenu>
+                        </Button>
+                        <Button Content="הגדרות" local:Ui.Icon="&#xE713;" Click="Settings_Click" />
                     </UniformGrid>
-                    <Button Content="חפש וצמד מכשיר חדש…" Click="PairNew_Click" />
-                    <Button Content="חיבור בוויפי…" Click="WifiConnect_Click" ToolTip="מחבר טלפון דרך הרשת, בלי בלוטוס: הטלפון סורק קוד או מקליד כתובת" />
-                    <Button Content="שלח למכשיר בלי התוכנה…" Click="NoAppSend_Click" ToolTip="שולח קבצים למכשיר שלא מותקן בו גשר בלוטוס: קישור לדפדפן בוויפי, או שליחה רגילה בבלוטוס" />
-                    <Button Content="הגדרות" Click="Settings_Click" />
                 </StackPanel>
-                <ListBox x:Name="DeviceList" BorderThickness="0" SelectionChanged="DeviceList_SelectionChanged"
+                <ListBox x:Name="DeviceList" BorderThickness="0" Padding="0" SelectionChanged="DeviceList_SelectionChanged"
+                         ScrollViewer.HorizontalScrollBarVisibility="Disabled"
                          MouseDoubleClick="DeviceList_MouseDoubleClick" ItemContainerStyle="{StaticResource DeviceContainer}"
                          ContextMenuOpening="DeviceList_ContextMenuOpening">
                     <ListBox.ContextMenu>
                         <ContextMenu>
-                            <MenuItem x:Name="MenuConnect" Header="התחבר" Click="Connect_Click" />
-                            <MenuItem x:Name="MenuDisconnect" Header="נתק" Click="Disconnect_Click" />
-                            <MenuItem Header="שנה כינוי…" Click="Rename_Device_Click" />
+                            <MenuItem x:Name="MenuConnect" Header="התחבר" local:Ui.Icon="&#xE703;" Click="Connect_Click" />
+                            <MenuItem x:Name="MenuDisconnect" Header="נתק" local:Ui.Icon="&#xE711;" Click="Disconnect_Click" />
+                            <MenuItem Header="שנה כינוי…" local:Ui.Icon="&#xE8AC;" Click="Rename_Device_Click" />
                             <MenuItem x:Name="MenuForget" Header="שכח מכשיר (בפעם הבאה תידרש סיסמה)" Click="Forget_Click" />
-                            <MenuItem x:Name="MenuRemove" Header="הסר מכשיר מהרשימה…" Click="RemoveDevice_Click" />
+                            <MenuItem x:Name="MenuRemove" Header="הסר מכשיר מהרשימה…" local:Ui.Icon="&#xE74D;" Click="RemoveDevice_Click" />
                             <Separator />
                             <MenuItem x:Name="MenuLog" Header="הצג את היומן של המכשיר (לבירור תקלות)" Click="DeviceLog_Click" />
                         </ContextMenu>
@@ -77,173 +110,232 @@
             </DockPanel>
         </Border>
 
-        <!-- Explorer -->
-        <DockPanel Grid.Column="1" Margin="14,14,14,6">
-            <DockPanel DockPanel.Dock="Top" Margin="0,0,0,8">
-                <StackPanel x:Name="SessionActions" DockPanel.Dock="Left" Orientation="Horizontal">
-                    <Button x:Name="PhoneScreenBtn" Content="📱 מסך הטלפון" Click="PhoneScreen_Click" ToolTip="צפייה ושליטה במסך הטלפון" />
-                    <Button Content="📤 שלח למכשיר…" Click="SendTo_Click" ToolTip="שולח קבצים לתיקיית ההורדות של המכשיר" />
-                    <Button x:Name="RingBtn" Content="🔔 צלצל לטלפון" Click="Ring_Click" ToolTip="הטלפון יצלצל 30 שניות, גם כשהוא על שקט" />
-                    <Button x:Name="NotesBtn" Content="💬 התראות מהטלפון" Click="Notes_Click" ToolTip="לענות על הודעות, לפתוח או לסגור התראות של הטלפון" />
-                    <Button x:Name="PhoneAppsBtn" Content="📲 אפליקציות" Click="PhoneApps_Click" ToolTip="פתיחת אפליקציה בטלפון" />
-                </StackPanel>
-                <StackPanel>
-                    <TextBlock x:Name="HeaderText" FontSize="18" FontWeight="SemiBold" />
-                    <TextBlock x:Name="HeaderSub" Foreground="{StaticResource Muted}" FontSize="12" />
-                </StackPanel>
+        <Grid x:Name="Main" Grid.Column="1" SizeChanged="Main_SizeChanged">
+            <Grid.RowDefinitions>
+                <RowDefinition Height="*" />
+                <RowDefinition Height="Auto" />
+            </Grid.RowDefinitions>
+
+            <!-- No device is connected: what to do now, instead of buttons that don't work -->
+            <StackPanel x:Name="EmptyState" HorizontalAlignment="Center" VerticalAlignment="Center" MaxWidth="460" Margin="20">
+                <TextBlock Text="&#xE8EA;" FontFamily="{StaticResource Icons}" FontSize="52" Foreground="{DynamicResource Muted}" HorizontalAlignment="Center" />
+                <TextBlock x:Name="EmptyTitle" FontSize="20" FontWeight="SemiBold" TextAlignment="Center" TextWrapping="Wrap" Margin="0,14,0,4" />
+                <TextBlock x:Name="EmptyText" Foreground="{DynamicResource Muted}" TextAlignment="Center" TextWrapping="Wrap" />
+                <Button x:Name="EmptyConnectBtn" Content="התחבר" Style="{StaticResource Primary}" local:Ui.Icon="&#xE703;" Click="Connect_Click"
+                        HorizontalAlignment="Center" Padding="22,8" Margin="0,16,0,0" />
+            </StackPanel>
+
+            <!-- Explorer -->
+            <DockPanel x:Name="Explorer" Margin="14,12,14,6" Visibility="Collapsed">
+                <DockPanel DockPanel.Dock="Top" Margin="0,0,0,8">
+                    <StackPanel x:Name="SessionActions" DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
+                        <Button x:Name="PhoneScreenBtn" Content="מסך הטלפון" local:Ui.Icon="&#xE8EA;" Click="PhoneScreen_Click" ToolTip="מסך הטלפון: צפייה ושליטה" />
+                        <Button Content="שלח קבצים…" local:Ui.Icon="&#xE724;" Click="SendTo_Click" ToolTip="שלח קבצים לתיקיית ההורדות של המכשיר" />
+                        <Button x:Name="NotesBtn" Content="התראות" local:Ui.Icon="&#xE8BD;" Click="Notes_Click" ToolTip="התראות מהטלפון: לענות על הודעות, לפתוח או לסגור" />
+                        <Button x:Name="PhoneAppsBtn" Content="אפליקציות" local:Ui.Icon="&#xE71D;" Click="PhoneApps_Click" ToolTip="פתיחת אפליקציה בטלפון" />
+                        <Button x:Name="RingBtn" Content="צלצל" local:Ui.Icon="&#xEA8F;" Click="Ring_Click" ToolTip="צלצל לטלפון: 30 שניות, גם כשהוא על שקט" />
+                    </StackPanel>
+                    <StackPanel VerticalAlignment="Center" Margin="3,0,10,0">
+                        <TextBlock x:Name="HeaderText" FontSize="18" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
+                        <TextBlock x:Name="HeaderSub" Foreground="{DynamicResource Muted}" FontSize="12" TextTrimming="CharacterEllipsis" />
+                    </StackPanel>
+                </DockPanel>
+                <Border x:Name="VersionNotice" DockPanel.Dock="Top" Visibility="Collapsed" Background="{DynamicResource NoticeBg}" BorderBrush="{DynamicResource NoticeLine}"
+                        BorderThickness="1" CornerRadius="6" Padding="10,6" Margin="3,0,3,8">
+                    <DockPanel>
+                        <Button x:Name="SendUpdateBtn" DockPanel.Dock="Right" Content="שלח עדכון לטלפון" Click="SendUpdate_Click"
+                                Style="{StaticResource Primary}" Margin="8,0,0,0" />
+                        <TextBlock x:Name="VersionText" TextWrapping="Wrap" VerticalAlignment="Center" Foreground="{DynamicResource NoticeText}" />
+                    </DockPanel>
+                </Border>
+
+                <!-- Where we are, and searching in it -->
+                <Grid x:Name="PlaceBar" DockPanel.Dock="Top" Margin="0,0,0,2">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="3*" />
+                        <ColumnDefinition Width="2*" MaxWidth="300" />
+                    </Grid.ColumnDefinitions>
+                    <StackPanel Orientation="Horizontal">
+                        <Button local:Ui.Icon="&#xE72A;" Style="{StaticResource Quiet}" Padding="9,5" Click="Back_Click" ToolTip="חזור לתיקייה הקודמת" />
+                        <Button local:Ui.Icon="&#xE74A;" Style="{StaticResource Quiet}" Padding="9,5" Click="Up_Click" ToolTip="לתיקייה שמעל" />
+                        <Button local:Ui.Icon="&#xE72C;" Style="{StaticResource Quiet}" Padding="9,5" Click="Refresh_Click" ToolTip="רענן: טען מחדש את התיקייה (F5)" />
+                    </StackPanel>
+                    <TextBox x:Name="PathBox" Grid.Column="1" FlowDirection="LeftToRight" KeyDown="PathBox_KeyDown" Margin="4,3" ToolTip="הקלד נתיב ולחץ אנטר"
+                             AutomationProperties.Name="נתיב" />
+                    <Grid Grid.Column="2" Margin="4,3,3,3">
+                        <TextBox x:Name="SearchBox" KeyDown="SearchBox_KeyDown" TextChanged="SearchBox_TextChanged" Padding="7,5,34,5"
+                                 AutomationProperties.Name="חיפוש בתיקייה הזו"
+                                 ToolTip="חיפוש לפי חלק מהשם, בתיקייה הזו ובכל תתי-התיקיות. אנטר מחפש, אסקייפ חוזר." />
+                        <TextBlock x:Name="SearchHint" Text="חיפוש בתיקייה הזו…" IsHitTestVisible="False" Margin="10,0,34,0" TextTrimming="CharacterEllipsis"
+                                   VerticalAlignment="Center" Foreground="{DynamicResource Muted}" />
+                        <Button local:Ui.Icon="&#xE721;" Style="{StaticResource Quiet}" Click="Search_Click" Margin="2" Padding="7,0" HorizontalAlignment="Right"
+                                ToolTip="חפש בתיקייה הזו ובכל תתי-התיקיות שלה" />
+                    </Grid>
+                </Grid>
+
+                <!-- What can be done. The actions on marked items appear when something is marked. -->
+                <WrapPanel x:Name="Toolbar" DockPanel.Dock="Top">
+                    <Button x:Name="UploadBtn" Content="העלאה" local:Ui.Icon="&#xE898;" Click="DropDown_Click" ToolTip="העלאה לתיקייה הזו. אפשר גם לגרור לכאן, או להדביק">
+                        <Button.ContextMenu>
+                            <ContextMenu>
+                                <MenuItem Header="העלה קבצים…" local:Ui.Icon="&#xE8A5;" Click="UploadFiles_Click" />
+                                <MenuItem Header="העלה תיקייה…" local:Ui.Icon="&#xE8B7;" Click="UploadFolder_Click" />
+                            </ContextMenu>
+                        </Button.ContextMenu>
+                    </Button>
+                    <Button Content="תיקייה חדשה" local:Ui.Icon="&#xE8F4;" Click="NewFolder_Click" ToolTip="תיקייה חדשה" />
+                    <Button x:Name="SavedBtn" Content="שמורים" local:Ui.Icon="&#xE734;" Click="Saved_Click" ToolTip="שמורים: תיקיות וקבצים ששמרת במכשיר הזה" />
+                    <Button Content="בחר הכל" local:Ui.Icon="&#xE8B3;" Click="SelectAll_Click" ToolTip="בחר הכל. אפשר גם לסמן כמה פריטים בתיבות הסימון שליד השמות, או בגרירה עם העכבר" />
+                    <StackPanel x:Name="SelectionActions" Orientation="Horizontal" Visibility="Collapsed">
+                        <Border Width="1" Margin="7,8" Background="{DynamicResource LineStrong}" Opacity="0.6" />
+                        <Button Content="הורד" local:Ui.Icon="&#xE896;" Click="Download_Click" Style="{StaticResource Primary}" ToolTip="הורד למחשב, לתיקיית ההורדות" />
+                        <Button Content="פתח" local:Ui.Icon="&#xE8E5;" Click="Open_Click" ToolTip="פתח" />
+                        <Button x:Name="RenameBtn" Content="שנה שם" local:Ui.Icon="&#xE8AC;" Click="Rename_Click" ToolTip="שנה שם (F2)" />
+                        <Button Content="מחק" local:Ui.Icon="&#xE74D;" Click="Delete_Click" Style="{StaticResource Dangerous}" ToolTip="מחק את הפריטים שנבחרו" />
+                    </StackPanel>
+                </WrapPanel>
+                <DockPanel DockPanel.Dock="Top" Margin="4,4,4,4">
+                    <TextBlock x:Name="SelectionText" DockPanel.Dock="Left" FontSize="12" Foreground="{DynamicResource AccentInk}" VerticalAlignment="Center" />
+                    <CheckBox x:Name="FoldersFirstBox" DockPanel.Dock="Right" Content="תיקיות קודם" FontSize="12" Margin="8,0,0,0"
+                              Visibility="Collapsed" Checked="FoldersFirst_Changed" Unchecked="FoldersFirst_Changed"
+                              ToolTip="מסומן: התיקיות למעלה ואחריהן הקבצים. לא מסומן: הכול מעורב לפי המיון, כמו בסייר הקבצים. הבחירה נשמרת לכל תיקייה." />
+                    <TextBlock x:Name="SortText" FontSize="12" Foreground="{DynamicResource Muted}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center"
+                               ToolTip="לחיצה על כותרת עמודה משנה את המיון. הבחירה נשמרת לכל תיקייה." />
+                </DockPanel>
+                <Grid>
+                    <ListView x:Name="FileList" SelectionMode="Extended" AllowDrop="True" ItemContainerStyle="{StaticResource FileRow}"
+                              MouseDoubleClick="FileList_MouseDoubleClick" Drop="FileList_Drop" DragOver="FileList_DragOver"
+                              KeyDown="FileList_KeyDown" GridViewColumnHeader.Click="Header_Click" SelectionChanged="FileList_SelectionChanged"
+                              ContextMenuOpening="FileList_ContextMenuOpening"
+                              PreviewMouseLeftButtonDown="FileList_MarqueeDown" PreviewMouseMove="FileList_MarqueeMove"
+                              PreviewMouseLeftButtonUp="FileList_MarqueeUp" LostMouseCapture="FileList_LostCapture">
+                        <ListView.ContextMenu>
+                            <ContextMenu>
+                                <MenuItem Header="פתח" local:Ui.Icon="&#xE8E5;" Click="Open_Click" />
+                                <MenuItem x:Name="MenuOpenFolder" Header="פתח את התיקייה שמכילה" local:Ui.Icon="&#xE8B7;" Click="OpenContainingFolder_Click" />
+                                <MenuItem Header="העתק (להדבקה בסייר הקבצים)" local:Ui.Icon="&#xE8C8;" InputGestureText="Ctrl+C" Click="Copy_Click" />
+                                <MenuItem Header="הורד" local:Ui.Icon="&#xE896;" Click="Download_Click" />
+                                <MenuItem Header="שנה שם" local:Ui.Icon="&#xE8AC;" InputGestureText="F2" Click="Rename_Click" />
+                                <MenuItem Header="מחק" local:Ui.Icon="&#xE74D;" InputGestureText="Delete" Click="Delete_Click" />
+                                <Separator />
+                                <MenuItem x:Name="MenuSave" Header="הוסף לשמורים" local:Ui.Icon="&#xE734;" Click="SaveItems_Click" />
+                                <MenuItem x:Name="MenuUnsave" Header="הסר מהשמורים" local:Ui.Icon="&#xE8D9;" Click="UnsaveItems_Click" />
+                                <Separator />
+                                <MenuItem Header="העתק נתיב" Click="CopyRemotePath_Click" />
+                                <MenuItem Header="הדבק (העלה לכאן)" local:Ui.Icon="&#xE77F;" InputGestureText="Ctrl+V" Click="Paste_Click" />
+                                <MenuItem Header="תיקייה חדשה" local:Ui.Icon="&#xE8F4;" Click="NewFolder_Click" />
+                            </ContextMenu>
+                        </ListView.ContextMenu>
+                        <ListView.View>
+                            <GridView>
+                                <!-- A tick box on each row: several items can be marked with the mouse alone, no Ctrl needed. -->
+                                <GridViewColumn Width="38">
+                                    <GridViewColumn.Header>
+                                        <CheckBox x:Name="AllBox" Click="AllBox_Click" ToolTip="סמן הכל / בטל סימון" AutomationProperties.Name="סמן הכל" />
+                                    </GridViewColumn.Header>
+                                    <GridViewColumn.CellTemplate>
+                                        <DataTemplate>
+                                            <CheckBox Focusable="False" AutomationProperties.Name="סמן"
+                                                      IsChecked="{Binding IsSelected, RelativeSource={RelativeSource AncestorType=ListViewItem}}" />
+                                        </DataTemplate>
+                                    </GridViewColumn.CellTemplate>
+                                </GridViewColumn>
+                                <GridViewColumn x:Name="NameColumn" Header="שם" Width="400">
+                                    <GridViewColumn.CellTemplate>
+                                        <DataTemplate>
+                                            <DockPanel>
+                                                <TextBlock Text="{Binding Converter={StaticResource FileIcon}}" FontFamily="{StaticResource Icons}" FontSize="16" Margin="0,0,8,0"
+                                                           VerticalAlignment="Center" Foreground="{DynamicResource AccentInk}" />
+                                                <TextBlock Text="{Binding Name}" TextTrimming="CharacterEllipsis" />
+                                            </DockPanel>
+                                        </DataTemplate>
+                                    </GridViewColumn.CellTemplate>
+                                </GridViewColumn>
+                                <GridViewColumn Header="גודל" Width="92" DisplayMemberBinding="{Binding SizeText}" />
+                                <GridViewColumn Header="תאריך שינוי" Width="145" DisplayMemberBinding="{Binding DateText}" />
+                                <!-- Shown only for search results: where each one is. -->
+                                <GridViewColumn x:Name="FolderColumn" Header="תיקייה" Width="0" DisplayMemberBinding="{Binding Folder}" />
+                            </GridView>
+                        </ListView.View>
+                    </ListView>
+                    <TextBlock x:Name="Placeholder" HorizontalAlignment="Center" VerticalAlignment="Center" TextAlignment="Center" IsHitTestVisible="False"
+                               Foreground="{DynamicResource Muted}" FontSize="16" TextWrapping="Wrap" MaxWidth="480" />
+                    <!-- The selection rectangle drawn while dragging with the mouse, as in File Explorer. -->
+                    <Canvas IsHitTestVisible="False" ClipToBounds="True">
+                        <Rectangle x:Name="Marquee" Visibility="Collapsed" Stroke="#3B82F6" StrokeThickness="1" Fill="#333B82F6" />
+                    </Canvas>
+                </Grid>
             </DockPanel>
-            <Border x:Name="VersionNotice" DockPanel.Dock="Top" Visibility="Collapsed" Background="#FEF3C7" BorderBrush="#F59E0B"
-                    BorderThickness="1" CornerRadius="4" Padding="10,6" Margin="3,0,3,8">
-                <DockPanel>
-                    <Button x:Name="SendUpdateBtn" DockPanel.Dock="Left" Content="שלח עדכון לטלפון" Click="SendUpdate_Click"
-                            Style="{StaticResource Primary}" Margin="8,0,0,0" />
-                    <TextBlock x:Name="VersionText" TextWrapping="Wrap" VerticalAlignment="Center" />
+
+            <!-- Transfers: one line while there are none, and never so tall that the files have no room -->
+            <Border Grid.Row="1" Background="{DynamicResource Surface}" BorderBrush="{DynamicResource Line}" BorderThickness="0,1,0,0">
+                <DockPanel Margin="14,5">
+                    <DockPanel DockPanel.Dock="Top">
+                        <Button DockPanel.Dock="Right" Content="פתח תיקיית הורדות" Style="{StaticResource Quiet}" Click="OpenDownloads_Click" Padding="8,3" />
+                        <Button x:Name="ClearBtn" DockPanel.Dock="Right" Content="נקה שהסתיימו" Style="{StaticResource Quiet}" Click="ClearTransfers_Click" Padding="8,3" />
+                        <TextBlock Text="העברות" FontWeight="SemiBold" VerticalAlignment="Center" Margin="3,0,0,0" />
+                        <TextBlock x:Name="NoTransfers" Text="אין העברות כרגע" FontSize="12" Foreground="{DynamicResource Muted}" VerticalAlignment="Center" Margin="10,1,0,0" />
+                    </DockPanel>
+                    <ListBox x:Name="TransferList" BorderThickness="0" Padding="0" MaxHeight="170" ScrollViewer.HorizontalScrollBarVisibility="Disabled"
+                             MouseDoubleClick="TransferList_MouseDoubleClick" ContextMenuOpening="TransferList_ContextMenuOpening">
+                        <ListBox.ItemContainerStyle>
+                            <Style TargetType="ListBoxItem" BasedOn="{StaticResource {x:Type ListBoxItem}}">
+                                <Setter Property="AutomationProperties.Name" Value="{Binding Name}" />
+                            </Style>
+                        </ListBox.ItemContainerStyle>
+                        <ListBox.ContextMenu>
+                            <ContextMenu>
+                                <MenuItem x:Name="MenuResume" Header="המשך מאיפה שנעצר" local:Ui.Icon="&#xE768;" Click="TransferResume_Click" />
+                                <MenuItem Header="פתח" local:Ui.Icon="&#xE8E5;" Click="TransferOpen_Click" />
+                                <MenuItem Header="הצג בתיקייה" local:Ui.Icon="&#xE8B7;" Click="TransferShow_Click" />
+                                <MenuItem Header="העתק נתיב" local:Ui.Icon="&#xE8C8;" Click="TransferCopy_Click" />
+                            </ContextMenu>
+                        </ListBox.ContextMenu>
+                        <ListBox.ItemTemplate>
+                            <DataTemplate>
+                                <Grid>
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="26" />
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <Grid.RowDefinitions>
+                                        <RowDefinition Height="Auto" />
+                                        <RowDefinition Height="Auto" />
+                                    </Grid.RowDefinitions>
+                                    <TextBlock x:Name="Way" Grid.RowSpan="2" Text="&#xE896;" FontFamily="{StaticResource Icons}" FontSize="16" VerticalAlignment="Center" Foreground="{DynamicResource Muted}" />
+                                    <DockPanel Grid.Column="1">
+                                        <TextBlock DockPanel.Dock="Right" FontSize="12" Foreground="{DynamicResource Muted}" VerticalAlignment="Center" Margin="10,0,0,0">
+                                            <Run Text="{Binding Speed, Mode=OneWay}" /><Run Text="  " /><Run Text="{Binding SizeText, Mode=OneWay}" /><Run Text="  " /><Run Text="{Binding LinkKind, Mode=OneWay}" />
+                                        </TextBlock>
+                                        <TextBlock Text="{Binding Name}" TextTrimming="CharacterEllipsis" ToolTip="{Binding LocalPath}" />
+                                    </DockPanel>
+                                    <Grid Grid.Row="1" Grid.Column="1" Margin="0,3,0,0">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*" />
+                                            <ColumnDefinition Width="Auto" MaxWidth="330" />
+                                        </Grid.ColumnDefinitions>
+                                        <ProgressBar Value="{Binding Percent, Mode=OneWay}" VerticalAlignment="Center" AutomationProperties.Name="{Binding Name}" />
+                                        <TextBlock Grid.Column="1" Text="{Binding Status}" FontSize="12" TextTrimming="CharacterEllipsis" ToolTip="{Binding Status}" Margin="10,0,0,0" />
+                                    </Grid>
+                                    <Grid Grid.Column="2" Grid.RowSpan="2" MinWidth="38" Margin="6,0,0,0">
+                                        <Button local:Ui.Icon="&#xE711;" Style="{StaticResource Quiet}" Padding="7,3" Margin="0" Click="CancelTransfer_Click" ToolTip="בטל"
+                                                Visibility="{Binding Active, Converter={StaticResource Vis}}" VerticalAlignment="Center" />
+                                        <Button local:Ui.Icon="&#xE72C;" Style="{StaticResource Quiet}" Padding="7,3" Margin="0" Click="TransferResume_Click" ToolTip="המשך מאיפה שנעצר"
+                                                Visibility="{Binding CanResume, Converter={StaticResource Vis}}" VerticalAlignment="Center" />
+                                    </Grid>
+                                </Grid>
+                                <DataTemplate.Triggers>
+                                    <DataTrigger Binding="{Binding Upload}" Value="True">
+                                        <Setter TargetName="Way" Property="Text" Value="&#xE898;" />
+                                    </DataTrigger>
+                                </DataTemplate.Triggers>
+                            </DataTemplate>
+                        </ListBox.ItemTemplate>
+                    </ListBox>
                 </DockPanel>
             </Border>
-            <WrapPanel x:Name="Toolbar" DockPanel.Dock="Top">
-                <Button Content="→ חזור" Click="Back_Click" ToolTip="חזרה לתיקייה הקודמת" />
-                <Button Content="⬆ למעלה" Click="Up_Click" ToolTip="לתיקייה שמעל" />
-                <Button Content="⟳ רענן" Click="Refresh_Click" ToolTip="טען מחדש את התיקייה" />
-                <Button Content="תיקייה חדשה" Click="NewFolder_Click" />
-                <Button Content="העלה קבצים…" Click="UploadFiles_Click" ToolTip="אפשר גם לגרור לכאן, או להדביק" />
-                <Button Content="העלה תיקייה…" Click="UploadFolder_Click" />
-                <Button Content="⬇ הורד" Click="Download_Click" Style="{StaticResource Primary}" />
-                <Button Content="פתח" Click="Open_Click" />
-                <Button Content="שנה שם" Click="Rename_Click" ToolTip="F2" />
-                <Button Content="מחק" Click="Delete_Click" ToolTip="מחיקת הפריטים שנבחרו" />
-                <Button Content="☑ בחר הכל" Click="SelectAll_Click" ToolTip="סימון כל הפריטים. אפשר גם לסמן כמה פריטים בתיבות הסימון שליד השמות, או בגרירה עם העכבר" />
-                <Button x:Name="SavedBtn" Content="★ שמורים" Click="Saved_Click" ToolTip="תיקיות וקבצים ששמרת במכשיר הזה" />
-            </WrapPanel>
-            <DockPanel DockPanel.Dock="Top" Margin="3,6,3,6">
-                <Button DockPanel.Dock="Left" Content="🔍 חפש" Click="Search_Click" Margin="0" Padding="10,2"
-                        ToolTip="מחפש בתיקייה הזו ובכל תתי-התיקיות שלה" />
-                <Grid DockPanel.Dock="Left" Width="230" Margin="6,0,0,0">
-                    <TextBox x:Name="SearchBox" KeyDown="SearchBox_KeyDown" TextChanged="SearchBox_TextChanged"
-                             ToolTip="חיפוש לפי חלק מהשם, בתיקייה הזו ובכל תתי-התיקיות. אנטר מחפש, אסקייפ חוזר." />
-                    <TextBlock x:Name="SearchHint" Text="חיפוש בתיקייה הזו…" IsHitTestVisible="False" Margin="6,0"
-                               VerticalAlignment="Center" Foreground="{StaticResource Muted}" />
-                </Grid>
-                <TextBox x:Name="PathBox" FlowDirection="LeftToRight" KeyDown="PathBox_KeyDown" ToolTip="הקלד נתיב ולחץ אנטר" />
-            </DockPanel>
-            <DockPanel DockPanel.Dock="Top" Margin="4,0,4,4">
-                <TextBlock x:Name="SelectionText" DockPanel.Dock="Left" FontSize="12" Foreground="{StaticResource Accent}" />
-                <CheckBox x:Name="FoldersFirstBox" DockPanel.Dock="Right" Content="תיקיות קודם" FontSize="12" Margin="8,0,0,0"
-                          Visibility="Collapsed" Checked="FoldersFirst_Changed" Unchecked="FoldersFirst_Changed"
-                          ToolTip="מסומן: התיקיות למעלה ואחריהן הקבצים. לא מסומן: הכול מעורב לפי המיון, כמו בסייר הקבצים. הבחירה נשמרת לכל תיקייה." />
-                <TextBlock x:Name="SortText" FontSize="12" Foreground="{StaticResource Muted}" TextTrimming="CharacterEllipsis"
-                           ToolTip="לחיצה על כותרת עמודה משנה את המיון. הבחירה נשמרת לכל תיקייה." />
-            </DockPanel>
-            <Grid>
-                <ListView x:Name="FileList" SelectionMode="Extended" AllowDrop="True" BorderBrush="{StaticResource Line}"
-                          MouseDoubleClick="FileList_MouseDoubleClick" Drop="FileList_Drop" DragOver="FileList_DragOver"
-                          KeyDown="FileList_KeyDown" GridViewColumnHeader.Click="Header_Click" SelectionChanged="FileList_SelectionChanged"
-                          ContextMenuOpening="FileList_ContextMenuOpening"
-                          PreviewMouseLeftButtonDown="FileList_MarqueeDown" PreviewMouseMove="FileList_MarqueeMove"
-                          PreviewMouseLeftButtonUp="FileList_MarqueeUp" LostMouseCapture="FileList_LostCapture">
-                    <ListView.ContextMenu>
-                        <ContextMenu>
-                            <MenuItem Header="פתח" Click="Open_Click" />
-                            <MenuItem x:Name="MenuOpenFolder" Header="פתח את התיקייה שמכילה" Click="OpenContainingFolder_Click" />
-                            <MenuItem Header="העתק (להדבקה בסייר הקבצים)" Click="Copy_Click" />
-                            <MenuItem Header="⬇ הורד" Click="Download_Click" />
-                            <MenuItem Header="שנה שם" Click="Rename_Click" />
-                            <MenuItem Header="מחק" Click="Delete_Click" />
-                            <Separator />
-                            <MenuItem x:Name="MenuSave" Header="★ הוסף לשמורים" Click="SaveItems_Click" />
-                            <MenuItem x:Name="MenuUnsave" Header="הסר מהשמורים" Click="UnsaveItems_Click" />
-                            <Separator />
-                            <MenuItem Header="העתק נתיב" Click="CopyRemotePath_Click" />
-                            <MenuItem Header="הדבק (העלה לכאן)" Click="Paste_Click" />
-                            <MenuItem Header="תיקייה חדשה" Click="NewFolder_Click" />
-                        </ContextMenu>
-                    </ListView.ContextMenu>
-                    <ListView.View>
-                        <GridView>
-                            <!-- A tick box on each row: several items can be marked with the mouse alone, no Ctrl needed. -->
-                            <GridViewColumn Width="34">
-                                <GridViewColumn.Header>
-                                    <CheckBox x:Name="AllBox" Click="AllBox_Click" ToolTip="סמן הכל / בטל סימון" />
-                                </GridViewColumn.Header>
-                                <GridViewColumn.CellTemplate>
-                                    <DataTemplate>
-                                        <CheckBox Focusable="False"
-                                                  IsChecked="{Binding IsSelected, RelativeSource={RelativeSource AncestorType=ListViewItem}}" />
-                                    </DataTemplate>
-                                </GridViewColumn.CellTemplate>
-                            </GridViewColumn>
-                            <GridViewColumn Header="שם" Width="400">
-                                <GridViewColumn.CellTemplate>
-                                    <DataTemplate>
-                                        <StackPanel Orientation="Horizontal">
-                                            <TextBlock Text="{Binding Icon}" Margin="0,0,6,0" />
-                                            <TextBlock Text="{Binding Name}" />
-                                        </StackPanel>
-                                    </DataTemplate>
-                                </GridViewColumn.CellTemplate>
-                            </GridViewColumn>
-                            <GridViewColumn Header="גודל" Width="100" DisplayMemberBinding="{Binding SizeText}" />
-                            <GridViewColumn Header="תאריך שינוי" Width="150" DisplayMemberBinding="{Binding DateText}" />
-                            <!-- Shown only for search results: where each one is. -->
-                            <GridViewColumn x:Name="FolderColumn" Header="תיקייה" Width="0" DisplayMemberBinding="{Binding Folder}" />
-                        </GridView>
-                    </ListView.View>
-                </ListView>
-                <TextBlock x:Name="Placeholder" HorizontalAlignment="Center" VerticalAlignment="Center" TextAlignment="Center"
-                           Foreground="{StaticResource Muted}" FontSize="16" TextWrapping="Wrap" MaxWidth="480" />
-                <!-- The selection rectangle drawn while dragging with the mouse, as in File Explorer. -->
-                <Canvas IsHitTestVisible="False" ClipToBounds="True">
-                    <Rectangle x:Name="Marquee" Visibility="Collapsed" Stroke="#3B82F6" StrokeThickness="1" Fill="#333B82F6" />
-                </Canvas>
-            </Grid>
-        </DockPanel>
-
-        <!-- Transfers -->
-        <Border Grid.Column="1" Grid.Row="1" Background="White" BorderBrush="{StaticResource Line}" BorderThickness="0,1,0,0">
-            <DockPanel Margin="14,8">
-                <DockPanel DockPanel.Dock="Top">
-                    <Button DockPanel.Dock="Left" Content="נקה שהסתיימו" Click="ClearTransfers_Click" Padding="8,2" />
-                    <Button DockPanel.Dock="Left" Content="פתח תיקיית הורדות" Click="OpenDownloads_Click" Padding="8,2" />
-                    <TextBlock Text="העברות" FontWeight="SemiBold" VerticalAlignment="Center" />
-                </DockPanel>
-                <ListBox x:Name="TransferList" BorderThickness="0" HorizontalContentAlignment="Stretch"
-                         MouseDoubleClick="TransferList_MouseDoubleClick" ContextMenuOpening="TransferList_ContextMenuOpening">
-                    <ListBox.ContextMenu>
-                        <ContextMenu>
-                            <MenuItem x:Name="MenuResume" Header="המשך מאיפה שנעצר" Click="TransferResume_Click" />
-                            <MenuItem Header="פתח" Click="TransferOpen_Click" />
-                            <MenuItem Header="הצג בתיקייה" Click="TransferShow_Click" />
-                            <MenuItem Header="העתק נתיב" Click="TransferCopy_Click" />
-                        </ContextMenu>
-                    </ListBox.ContextMenu>
-                    <ListBox.ItemTemplate>
-                        <DataTemplate>
-                            <Grid Margin="0,2">
-                                <Grid.ColumnDefinitions>
-                                    <ColumnDefinition Width="24" />
-                                    <ColumnDefinition Width="2*" />
-                                    <ColumnDefinition Width="140" />
-                                    <ColumnDefinition Width="150" />
-                                    <ColumnDefinition Width="90" />
-                                    <ColumnDefinition Width="60" />
-                                    <ColumnDefinition Width="*" />
-                                    <ColumnDefinition Width="32" />
-                                </Grid.ColumnDefinitions>
-                                <TextBlock Text="{Binding Arrow}" />
-                                <TextBlock Grid.Column="1" Text="{Binding Name}" TextTrimming="CharacterEllipsis" Margin="0,0,8,0" ToolTip="{Binding LocalPath}" />
-                                <ProgressBar Grid.Column="2" Value="{Binding Percent, Mode=OneWay}" Height="10" Margin="0,0,8,0" />
-                                <TextBlock Grid.Column="3" Text="{Binding SizeText}" FontSize="12" Foreground="{StaticResource Muted}" />
-                                <TextBlock Grid.Column="4" Text="{Binding Speed}" FontSize="12" Foreground="{StaticResource Muted}" />
-                                <TextBlock Grid.Column="5" Text="{Binding LinkKind}" FontSize="12" Foreground="{StaticResource Muted}" />
-                                <TextBlock Grid.Column="6" Text="{Binding Status}" FontSize="12" TextTrimming="CharacterEllipsis" ToolTip="{Binding Status}" />
-                                <Button Grid.Column="7" Content="✕" Padding="4,0" Margin="0" Click="CancelTransfer_Click" ToolTip="בטל"
-                                        Visibility="{Binding Active, Converter={StaticResource Vis}}" />
-                                <Button Grid.Column="7" Content="↻" Padding="4,0" Margin="0" Click="TransferResume_Click" ToolTip="המשך מאיפה שנעצר"
-                                        Visibility="{Binding CanResume, Converter={StaticResource Vis}}" />
-                            </Grid>
-                        </DataTemplate>
-                    </ListBox.ItemTemplate>
-                </ListBox>
-            </DockPanel>
-        </Border>
+        </Grid>
     </Grid>
 </Window>

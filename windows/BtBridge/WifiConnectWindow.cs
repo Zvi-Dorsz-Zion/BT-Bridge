@@ -55,6 +55,7 @@ public sealed class WifiConnectWindow : Window
         close.Click += (_, _) => Close();
         root.Children.Add(close);
         Content = root;
+        Look.Dress(this, scroll: true);
 
         App.Core.AcceptNewOverWifi = true;
         App.Core.SessionsChanged += OnSessions;
@@ -75,10 +76,7 @@ public sealed class WifiConnectWindow : Window
 
     private static TextBlock Line(string s, double top = 0) => new() { Text = s, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, top, 0, 4) };
 
-    private static TextBlock Note(string s) => new()
-    {
-        Text = s, TextWrapping = TextWrapping.Wrap, FontSize = 12, Foreground = (Brush)Application.Current.Resources["Muted"], Margin = new Thickness(0, 8, 0, 0),
-    };
+    private static TextBlock Note(string s) => Look.Note(s, 8);
 
     /// <summary>The computer's addresses change when it moves to another network: the code follows them.</summary>
     private void Refresh()
@@ -121,6 +119,6 @@ public sealed class WifiConnectWindow : Window
         _qr.Source = null;
         _qr.Visibility = Visibility.Collapsed;
         _status.Text = $"✓ {App.Core.DisplayName(s)} התחבר.";
-        _status.Foreground = Brushes.SeaGreen;
+        _status.Ink("Success");
     });
 }
