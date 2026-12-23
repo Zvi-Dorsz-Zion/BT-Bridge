@@ -9,6 +9,7 @@ android/local.properties
 android/signing/
 *.apk
 maker/dist/
+site/dist/
 יצירת אפליקציה מאתר.html
 אפליקציה דרך המחשב.html
 *.exe
