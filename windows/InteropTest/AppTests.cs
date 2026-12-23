@@ -166,7 +166,7 @@ static class AppTests
         return fails == 0 ? 0 : 1;
     }
 
-    /// <param name="part">One part of the test ("first", "login", "tabs", "shared", "pages", "web", "touch"), or "" for all of it.</param>
+    /// <param name="part">One part of the test ("first", "login", "tabs", "shared", "pages", "web", "live", "touch"), or "" for all of it.</param>
     public static async Task<int> RunBrowser(string prefer, string part = "")
     {
         // Never the real profile: the user's logins live there.
@@ -175,7 +175,7 @@ static class AppTests
         foreach (var (name, run) in new (string, Func<Task<int>>)[]
         {
             ("first", () => RunBrowserFirst(prefer)), ("login", () => RunBrowserKeepsLogin(prefer)), ("tabs", () => RunBrowserTabs(prefer)),
-            ("shared", () => RunBrowserShared(prefer)), ("pages", () => RunBrowserPages(prefer)), ("web", () => RunBrowserWeb(prefer)),
+            ("shared", () => RunBrowserShared(prefer)), ("pages", () => RunBrowserPages(prefer)), ("web", () => RunBrowserWeb(prefer)), ("live", () => LiveTests.Run(prefer)),
             ("touch", async () => await RunBrowserTouch(prefer) + await RunBrowserShrunk(prefer, touch: true) + await RunBrowserShrunk(prefer, touch: false)),
         })
             if (part.Length == 0 || part == name) bad += await run();
@@ -187,7 +187,7 @@ static class AppTests
     /// A small site for the tests, until its listener stops. Each connection by itself: browsers also open some ahead of time and
     /// close them without asking for anything, and these must not end the site.
     /// </summary>
-    private static Task Serve(System.Net.Sockets.TcpListener site, Func<string, string> answer) => Task.Run(async () =>
+    internal static Task Serve(System.Net.Sockets.TcpListener site, Func<string, string> answer) => Task.Run(async () =>
     {
         async Task One(System.Net.Sockets.TcpClient c)
         {
@@ -204,7 +204,7 @@ static class AppTests
         catch { }
     });
 
-    private static string Page(string html, string headers = "") =>
+    internal static string Page(string html, string headers = "") =>
         $"HTTP/1.1 200 OK\r\n{headers}Content-Type: text/html\r\nContent-Length: {System.Text.Encoding.UTF8.GetByteCount(html)}\r\nConnection: close\r\n\r\n{html}";
 
     private static async Task<int> RunBrowserFirst(string prefer)
