@@ -955,7 +955,7 @@ public partial class MainWindow : Window
 
     // ---------------------------------------------------------------- saved places
 
-    /// <summary>The "★ שמורים" button: the saved places on this device, and adding or removing the current folder.</summary>
+    /// <summary>The "שמורים" button: the saved places on this device, and adding or removing the current folder.</summary>
     private void Saved_Click(object sender, RoutedEventArgs e)
     {
         if (_current is not { } s) return;

@@ -8,7 +8,6 @@ public sealed record RemoteItem(string Name, string Path, bool IsDir, long Size,
 {
     /// <summary>One of the user's saved places ("שמורים"), shown first in the list of places.</summary>
     public bool Saved { get; init; }
-    public string Icon => Saved ? "⭐" : IsDir ? "📁" : "📄";
     public string SizeText => IsDir ? "" : Transfer.FormatSize(Size);
     public string DateText => Mtime <= 0 ? "" : DateTimeOffset.FromUnixTimeMilliseconds(Mtime).LocalDateTime.ToString("dd/MM/yyyy HH:mm");
     /// <summary>The folder that holds it (shown next to search results).</summary>
@@ -307,7 +306,6 @@ public sealed class Transfer : INotifyPropertyChanged
 {
     public string Name { get; init; } = "";
     public bool Upload { get; init; }
-    public string Arrow => Upload ? "⬆" : "⬇";
     public CancellationTokenSource Cts { get; private set; } = new();
 
     /// <summary>How many times this transfer started. A retry (more than 0) resumes from the partial file.</summary>
