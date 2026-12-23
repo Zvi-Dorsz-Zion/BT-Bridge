@@ -84,7 +84,10 @@ public final class MainActivity extends Activity implements Store.Listener, Chat
         pill.setPadding(Th.dp(this, 4), 0, Th.dp(this, 4), 0);
         View spacer = new View(this);
         pill.addView(spacer, 0, Th.lp(Th.dp(this, 48), 1));
-        clearSearch.setVisibility(View.INVISIBLE);
+        // במסך צר מ-320 (כמו הג'לי) אין מקום לשני הצדדים, והטקסט נחתך: שם הם תופסים מקום רק כשמקלידים
+        final int noClear = getResources().getConfiguration().screenWidthDp < 320 ? View.GONE : View.INVISIBLE;
+        if (noClear == View.GONE) spacer.setVisibility(View.GONE);
+        clearSearch.setVisibility(noClear);
         LinearLayout.LayoutParams pp = Th.lp(0, Th.dp(this, 56), 1);
         pp.setMargins(Th.dp(this, 6), 0, Th.dp(this, 6), 0);
         top.addView(pill, pp);
@@ -104,7 +107,7 @@ public final class MainActivity extends Activity implements Store.Listener, Chat
             public void onTextChanged(CharSequence s, int a, int b2, int c) { }
             public void afterTextChanged(Editable s) {
                 query = s.toString().trim();
-                clearSearch.setVisibility(query.length() > 0 ? View.VISIBLE : View.INVISIBLE);
+                clearSearch.setVisibility(query.length() > 0 ? View.VISIBLE : noClear);
                 reload();
             }
         });

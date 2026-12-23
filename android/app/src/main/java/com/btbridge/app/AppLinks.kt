@@ -24,6 +24,7 @@ import com.btbridge.app.core.StreamSink
 import com.btbridge.app.core.Transfer
 import com.btbridge.app.core.bool
 import com.btbridge.app.core.str
+import com.btbridge.link.AnswerBody
 import com.btbridge.link.BridgeException
 import com.btbridge.link.BridgeState
 import com.btbridge.link.IBridge
@@ -351,8 +352,7 @@ internal class AppClient(private val ctx: Context, val uid: Int, val pkg: String
             if (bytes.size > com.btbridge.link.BridgeLink.MAX_BODY) throw RemoteException("big", "תוכן הבקשה ארוך מדי")
             ask.put("body", Crypto.b64(bytes))
         }
-        // The app gets an error, and not only an end, when the answer breaks in the middle.
-        val p = ParcelFileDescriptor.createReliablePipe()
+        val p = ParcelFileDescriptor.createPipe()
         val sink = PipeSink(p[1])
         try {
             val head = s.apps.fetch(s.newId(), ask, sink, stop)
@@ -437,12 +437,14 @@ private class PipeSink(private val out: ParcelFileDescriptor) : StreamSink {
                 while (true) {
                     val d = queue.take()
                     if (d === END) break
-                    o.write(d)
+                    AnswerBody.write(o, d)
                     waiting.addAndGet(-d.size.toLong())
                 }
+                // The app gets an error, and not only an end, when the answer breaks in the middle.
+                AnswerBody.end(o, why)
             }
         } catch (e: IOException) { broken = true }
-        runCatching { why?.let { out.closeWithError(it) } ?: out.close() }
+        runCatching { out.close() }
     }
 
     private companion object {

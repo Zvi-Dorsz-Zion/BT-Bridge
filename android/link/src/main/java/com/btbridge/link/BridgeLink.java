@@ -350,7 +350,7 @@ public final class BridgeLink {
         try { o = r.json().put("op", "fetch"); } catch (JSONException e) { throw new BridgeException(BridgeException.IO, "הבקשה לא תקינה"); }
         if (r.body != null && r.body.length > MAX_BODY) throw new BridgeException(BridgeException.IO, "תוכן הבקשה ארוך מדי");
         Call c = ask(o, r.body == null ? null : pipe(r.body), 120);
-        InputStream in = c.body == null ? new ByteArrayInputStream(new byte[0]) : new ParcelFileDescriptor.AutoCloseInputStream(c.body);
+        InputStream in = c.body == null ? new ByteArrayInputStream(new byte[0]) : new AnswerBody(new ParcelFileDescriptor.AutoCloseInputStream(c.body));
         return new WebResponse(c.answer, in);
     }
 
