@@ -275,6 +275,7 @@ public sealed class SettingsWindow : DialogBase
         Body.Children.Add(forget);
         Body.Children.Add(Text($"טביעת האצבע של המחשב הזה: {Crypto.FingerprintDigits(App.Core.Me.Fp)}", top: 10));
         Body.Children.Add(Text($"גרסה {AppInfo.Version}"));
+        Body.Children.Add(Text("ההעתק החי בדפדפן בנוי על rrweb (רישיון MIT, ‏github.com/rrweb-io/rrweb)."));
         Body.Children.Add(Error);
         LoadTrusted();
     }
