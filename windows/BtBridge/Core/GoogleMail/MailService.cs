@@ -12,6 +12,9 @@ namespace BtBridge.Core.GoogleMail;
 /// </summary>
 public sealed class MailService : IAppService
 {
+    /// <summary>Makes the source of an account, by the browser, the downloads folder and the account's number. Settable for the tests.</summary>
+    public static Func<string, string, int, IMailSource> Source { get; set; } = (browser, downloads, index) => new GmailSource(browser, downloads, index);
+
     private const string Site = "mail.google.com";
     private const int InboxRows = 25, MaxFile = 25 * 1024 * 1024;
 
@@ -157,7 +160,7 @@ public sealed class MailService : IAppService
         Tell();
         a.Source?.Dispose();
         a.Browser = _settings.Browser;
-        var source = new GmailSource(a.Browser, _settings.DownloadDir, a.Index);
+        var source = Source(a.Browser, _settings.DownloadDir, a.Index);
         a.Source = source;
         var user = await source.OpenAsync(ct);
         ct.ThrowIfCancellationRequested();

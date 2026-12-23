@@ -17,6 +17,7 @@ import org.json.JSONObject;
 /** ההגדרות. */
 public final class SettingsActivity extends Activity implements MailLink.Listener, Store.Listener {
     private LinearLayout page;
+    private int accounts;
 
     @Override
     protected void onCreate(Bundle b) {
@@ -39,9 +40,10 @@ public final class SettingsActivity extends Activity implements MailLink.Listene
     @Override protected void onStart() { super.onStart(); MailLink.listen(this, true); Store.get(this).listen(this, true); draw(); }
     @Override protected void onStop() { super.onStop(); MailLink.listen(this, false); Store.get(this).listen(this, false); }
     @Override public void onLinkChanged() { draw(); }
-    @Override public void onMailChanged() { draw(); }
+    @Override public void onMailChanged() { if (Store.get(this).accounts().size() != accounts) draw(); }
 
     private void draw() {
+        accounts = Store.get(this).accounts().size();
         page.removeAllViews();
         section("חיבור");
         BridgeState b = MailLink.bridge();
