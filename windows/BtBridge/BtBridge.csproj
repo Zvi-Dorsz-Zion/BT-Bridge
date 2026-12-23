@@ -32,6 +32,11 @@
     <EmbeddedResource Include="..\..\BtBridge.apk" LogicalName="phone.apk" />
   </ItemGroup>
 
+  <!-- The page that makes an app from a site (Core\SiteMaker.cs). בנייה.cmd puts it together from maker/ and android/site. -->
+  <ItemGroup Condition="Exists('..\..\maker\dist\maker.html')">
+    <EmbeddedResource Include="..\..\maker\dist\maker.html" LogicalName="maker.html" />
+  </ItemGroup>
+
   <!-- What runs inside the page for the live copy of it (Core\LivePage.cs). -->
   <ItemGroup>
     <EmbeddedResource Include="Live\record.js" LogicalName="live.record.js" />

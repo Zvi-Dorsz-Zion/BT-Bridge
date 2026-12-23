@@ -3,7 +3,7 @@ chcp 65001 >nul
 rem בונה את שני הצדדים ומוציא לתיקייה הזו: BtBridge.exe (Windows) ו-BtBridge.apk (Android).
 rem Android לא בונה מנתיב עם עברית - מעתיקים לנתיב באנגלית, בונים, ומחזירים את ה-APK לכאן.
 rem לפני כל גרסה חדשה: להגדיל את versionCode ו-versionName בקובץ android\app\build.gradle.kts, ואת Version ב-windows\BtBridge\BtBridge.csproj
-rem קודם Android: תוכנת Windows נושאת בתוכה את ה-APK, כדי לעדכן את הטלפון בלי אינטרנט.
+rem קודם Android: תוכנת Windows נושאת בתוכה את ה-APK, כדי לעדכן את הטלפון בלי אינטרנט, ואת הדף שיוצר אפליקציה מאתר (maker).
 set "ROOT=%~dp0"
 set "DST=C:\src\btbridge-build"
 
@@ -20,6 +20,12 @@ if errorlevel 1 (echo בניית Android נכשלה & exit /b 1)
 copy /Y "%DST%\app\build\outputs\apk\release\app-release.apk" "%ROOT%BtBridge.apk" >nul
 copy /Y "%DST%\chat\build\outputs\apk\release\chat-release.apk" "%ROOT%BtBridge-Chat.apk" >nul
 
+echo === יצירת אפליקציה מאתר ===
+if not exist "%ROOT%maker\dist" mkdir "%ROOT%maker\dist"
+powershell -NoProfile -ExecutionPolicy Bypass -File "%ROOT%maker\build.ps1" -Template "%DST%\site\build\outputs\apk\release\site-release.apk" -Out "%ROOT%maker\dist\maker.html"
+if errorlevel 1 (echo בניית הדף נכשלה & exit /b 1)
+copy /Y "%ROOT%maker\dist\maker.html" "%ROOT%יצירת אפליקציה מאתר.html" >nul
+
 echo === Windows ===
 dotnet publish "%ROOT%windows\BtBridge\BtBridge.csproj" -c Release -r win-x64 --self-contained false -p:PublishSingleFile=true -o "%ROOT%windows\publish" -nologo -v q
 if errorlevel 1 (echo בניית Windows נכשלה & exit /b 1)
@@ -31,3 +37,4 @@ echo מוכן:
 echo   %ROOT%BtBridge.exe
 echo   %ROOT%BtBridge.apk
 echo   %ROOT%BtBridge-Chat.apk
+echo   %ROOT%יצירת אפליקציה מאתר.html
