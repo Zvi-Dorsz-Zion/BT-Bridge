@@ -126,9 +126,11 @@ private const val PULL_DP = 110
 
 /**
  * One program's window on the computer ([window], of the program [app]), or the separate browser ([browser]), which opens with
- * [start] when that is given.
+ * [start] when that is given. With [pc] it isn't the separate browser but the everyday one of the computer: the tab [tab] that is open
+ * there, itself or ([copy]) its page again, or a new tab.
  */
-data class RemoteTarget(val title: String, val window: Long? = null, val browser: Boolean = false, val app: String = "", val start: String? = null) {
+data class RemoteTarget(val title: String, val window: Long? = null, val browser: Boolean = false, val app: String = "", val start: String? = null,
+                        val pc: String? = null, val tab: Int? = null, val copy: Boolean = false) {
     /** The window is of a browser that people use: its page can also open in the separate one. */
     val isWebWindow: Boolean get() = window != null && app.lowercase() in setOf("chrome", "msedge", "firefox", "brave", "vivaldi", "opera")
 }
@@ -246,7 +248,8 @@ fun RemoteScreen(s: Session, target: RemoteTarget?, start: String? = null, sides
 
     /** Opens the browser again (nothing is behind the picture any more), with this address or its first page. */
     fun openAgain(url: String?) {
-        openNext = url
+        // The user's own tab is still where it was. Its address would load it anew, without what was written in it.
+        openNext = if (target?.tab != null && !target.copy && url == pageUrl) null else url
         tabs = emptyList()
         version = 0
         bitmap = null
@@ -482,6 +485,10 @@ fun RemoteScreen(s: Session, target: RemoteTarget?, start: String? = null, sides
                         }
                         target?.window != null -> put("window", target.window)
                     }
+                    if (target?.pc != null) {
+                        put("pc", target.pc)
+                        if (target.tab != null) put("tab", target.tab).put("copy", target.copy)
+                    }
                 }
             }
             mode = client.mode
@@ -500,7 +507,8 @@ fun RemoteScreen(s: Session, target: RemoteTarget?, start: String? = null, sides
     val link by Links.pending.collectAsState()
     LaunchedEffect(client, link, shown) {
         val l = link
-        if (l == null || !isBrowser || !shown || l.fp != s.peerFp) return@LaunchedEffect
+        // Links open in the separate browser: another screen takes the place of this one for them.
+        if (l == null || !isBrowser || target?.pc != null || !shown || l.fp != s.peerFp) return@LaunchedEffect
         // The browser that opened for this link stays with it, also when a faster connection came meanwhile.
         if (sides != null && l !== sides.firstLink && sides.opensFast(l.url)) {
             if (Links.pending.compareAndSet(l, null)) sides.openFast(l.url)
@@ -867,8 +875,8 @@ fun RemoteScreen(s: Session, target: RemoteTarget?, start: String? = null, sides
                 onTabs = { keyboard = false; keepPicture(tabs.firstOrNull { it.active }?.id); tabsOpen = true },
                 onMenu = { menu = "browser" },
                 menu = {
-                    BrowserMenu(menu == "browser", { menu = "" }, pageUrl, page, web, s.has("pages"), s.has("tabs"), sides?.canAdd() ?: (tabs.size < BrowserTab.MOST),
-                        zoomed = if (copyShown() != null) copyLarge else scale > 1.01f, ways = buildList {
+                    BrowserMenu(menu == "browser", { menu = "" }, pageUrl, page, web, s.has("pages") && target?.pc == null, s.has("tabs"), sides?.canAdd() ?: (tabs.size < BrowserTab.MOST),
+                        zoomed = if (copyShown() != null) copyLarge else scale > 1.01f, downloads = target?.pc == null, ways = buildList {
                             if (copy != null && copyState.possible) add(if (copyState.on) BrowserAction.AS_PICTURE else BrowserAction.AS_COPY)
                             if (sides?.canFast == true && BrowserPages.isWeb(pageUrl)) add(BrowserAction.FAST)
                         }, act = { act(it) })

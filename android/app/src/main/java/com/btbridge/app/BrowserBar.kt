@@ -226,7 +226,7 @@ enum class BrowserAction {
 @Composable
 fun BrowserMenu(
     open: Boolean, onDismiss: () -> Unit, url: String, page: PageState, web: Boolean, pages: Boolean, tabs: Boolean, newTab: Boolean,
-    zoomed: Boolean, picture: Boolean = true, ways: List<BrowserAction> = emptyList(), act: (BrowserAction) -> Unit,
+    zoomed: Boolean, picture: Boolean = true, downloads: Boolean = true, ways: List<BrowserAction> = emptyList(), act: (BrowserAction) -> Unit,
 ) = DropdownMenu(open, onDismiss) {
     fun go(a: BrowserAction) { onDismiss(); act(a) }
     val site = BrowserPages.isWeb(url)
@@ -255,7 +255,7 @@ fun BrowserMenu(
         line(Icons.Filled.History, "היסטוריה", BrowserAction.HISTORY)
         line(Icons.Filled.Devices, "כרטיסיות אחרונות", BrowserAction.RECENT)
     }
-    if (web && picture) line(Icons.Filled.Download, "הורדות", BrowserAction.DOWNLOADS)
+    if (web && picture && downloads) line(Icons.Filled.Download, "הורדות", BrowserAction.DOWNLOADS)
     line(Icons.Filled.Share, "שיתוף…", BrowserAction.SHARE, site)
     if (web) {
         line(Icons.Filled.FindInPage, "חיפוש בדף", BrowserAction.FIND)

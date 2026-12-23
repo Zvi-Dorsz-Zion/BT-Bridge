@@ -10,6 +10,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.Computer
 import androidx.compose.material.icons.filled.Language
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Window
@@ -43,7 +44,7 @@ import org.json.JSONObject
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun AppsScreen(s: Session, onBack: () -> Unit, onOpen: (RemoteTarget) -> Unit) {
+fun AppsScreen(s: Session, onBack: () -> Unit, onEveryday: () -> Unit, onOpen: (RemoteTarget) -> Unit) {
     var windows by remember { mutableStateOf<List<JSONObject>>(emptyList()) }
     var browser by remember { mutableStateOf(false) }
     var loading by remember { mutableStateOf(true) }
@@ -86,6 +87,15 @@ fun AppsScreen(s: Session, onBack: () -> Unit, onOpen: (RemoteTarget) -> Unit) {
                         supportingContent = { Text("גלישה דרך המחשב, בדפדפן שרק הטלפון רואה. הדפדפן במחשב לא מושפע.") },
                         leadingContent = { Icon(Icons.Filled.Language, null, tint = MaterialTheme.colorScheme.primary) },
                         modifier = Modifier.clickable { onOpen(RemoteTarget("דפדפן נפרד", browser = true)) },
+                    )
+                    HorizontalDivider()
+                }
+                if (s.has("pcweb")) item {
+                    ListItem(
+                        headlineContent = { Text("הדפדפן הרגיל של המחשב") },
+                        supportingContent = { Text("הכרטיסיות שפתוחות עכשיו במחשב, עם ההתחברויות שלך שם.") },
+                        leadingContent = { Icon(Icons.Filled.Computer, null, tint = MaterialTheme.colorScheme.primary) },
+                        modifier = Modifier.clickable(onClick = onEveryday),
                     )
                     HorizontalDivider()
                 }

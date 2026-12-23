@@ -148,6 +148,8 @@ private sealed interface Screen {
     data class Remote(val fp: String, val target: RemoteTarget? = null, val fromLink: Boolean = false) : Screen
     /** "Programs on the computer": pick one program or the separate browser. */
     data class Apps(val fp: String) : Screen
+    /** The tabs of the computer's everyday browser. */
+    data class Everyday(val fp: String) : Screen
     data object Transfers : Screen
     data object Settings : Screen
     data object Scan : Screen
@@ -188,6 +190,7 @@ private fun AppRoot(resumed: Int) {
                 Links.pending.value = null
                 screen = when {
                     s.fromLink -> Screen.Home
+                    s.target?.pc != null -> Screen.Everyday(s.fp)
                     s.target != null -> Screen.Apps(s.fp)
                     else -> Screen.Explorer(s.fp)
                 }
@@ -205,7 +208,13 @@ private fun AppRoot(resumed: Int) {
         is Screen.Apps -> {
             val session = sessions.firstOrNull { it.peerFp == s.fp }
             if (session == null) LaunchedEffect(Unit) { screen = Screen.Home }
-            else AppsScreen(session, onBack = { screen = Screen.Explorer(s.fp) }, onOpen = { screen = Screen.Remote(s.fp, it) })
+            else AppsScreen(session, onBack = { screen = Screen.Explorer(s.fp) }, onEveryday = { screen = Screen.Everyday(s.fp) },
+                onOpen = { screen = Screen.Remote(s.fp, it) })
+        }
+        is Screen.Everyday -> {
+            val session = sessions.firstOrNull { it.peerFp == s.fp }
+            if (session == null) LaunchedEffect(Unit) { screen = Screen.Home }
+            else EverydayScreen(session, onBack = { screen = Screen.Apps(s.fp) }, onOpen = { screen = Screen.Remote(s.fp, it) })
         }
         Screen.Transfers -> TransfersScreen(onBack = { screen = Screen.Home })
         Screen.Settings -> SettingsScreen(resumed, onBack = { screen = Screen.Home })

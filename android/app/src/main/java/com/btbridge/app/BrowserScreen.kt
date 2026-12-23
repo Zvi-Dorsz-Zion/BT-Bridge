@@ -43,8 +43,9 @@ private fun opensFast(s: Session, url: String?): Boolean {
  * The two browsers as one: the computer's (RemoteScreen.kt), as a live copy or as pictures, and the phone's own, the fast one
  * (FastBrowser.kt). One list has the tabs of both, and only the browser whose tab is seen is on the screen.
  * [firstLink]: the link for which all of it was opened. [start]: the first page of the computer's, if not its usual one.
+ * [everyday]: the computer's is the one that is used there every day, and new tabs open in it too.
  */
-class Browsers(startFast: Boolean, val firstLink: PendingLink? = null, start: String? = null) {
+class Browsers(startFast: Boolean, val firstLink: PendingLink? = null, start: String? = null, private val everyday: Boolean = false) {
     val computer = BrowserSide()
     val phone = BrowserSide()
     var computerOpen by mutableStateOf(!startFast)
@@ -90,7 +91,7 @@ class Browsers(startFast: Boolean, val firstLink: PendingLink? = null, start: St
     }
 
     /** A new page (null: the first one) opens the way that was chosen in the settings, wherever it was asked for. */
-    fun opensFast(url: String?) = !canComputer || (session?.let { opensFast(it, url) } ?: phoneOpen)
+    fun opensFast(url: String?) = !everyday && (!canComputer || (session?.let { opensFast(it, url) } ?: phoneOpen))
     private fun newIsFast() = opensFast(null)
     fun canAdd() = (if (newIsFast()) phone else computer).tabs.size < BrowserTab.MOST
     fun newTab() = if (newIsFast()) openFast(null) else openComputer(null)
@@ -134,8 +135,9 @@ class Browsers(startFast: Boolean, val firstLink: PendingLink? = null, start: St
 fun BrowserScreen(fp: String, s: Session?, target: RemoteTarget, onGone: () -> Unit, onClose: () -> Unit) {
     val sides = remember {
         val link = Links.pending.value?.takeIf { it.fp == fp }
-        // A page that was asked for in the computer's separate browser opens there, whatever the settings say.
-        Browsers(startFast = s != null && target.start == null && opensFast(s, link?.url), firstLink = link, start = target.start)
+        // A page that was asked for in one of the computer's browsers opens there, whatever the settings say.
+        val fast = s != null && target.start == null && target.pc == null && opensFast(s, link?.url)
+        Browsers(startFast = fast, firstLink = link, start = target.start, everyday = target.pc != null)
     }
     SideEffect { sides.session = s }
     if (s != null) SideEffect {
