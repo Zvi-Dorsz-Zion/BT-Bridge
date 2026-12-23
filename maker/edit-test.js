@@ -6,7 +6,7 @@ const src = ['keys.js', 'apk.js', 'edit.js'].map(f => fs.readFileSync(path.join(
 const { KeyFile, Apk, Edit, Bytes, Problem } = vm.runInThisContext(src + '\n;({ KeyFile, Apk, Edit, Bytes, Problem })');
 const JAVA = 'C:/Program Files/Android/Android Studio/jbr/bin/java.exe', TOOLS = process.env.LOCALAPPDATA + '/Android/Sdk/build-tools/36.1.0/';
 const [part, out, ...apps] = process.argv.slice(2), at = f => path.join(out, f), read = f => new Uint8Array(fs.readFileSync(f));
-const run = (exe, ...a) => { const r = spawnSync(exe, a, { encoding: 'utf8', maxBuffer: 1e8 }); return { ok: r.status === 0, text: (r.stdout || '') + (r.stderr || '') + (r.error || '') }; };
+const run = (exe, ...a) => { const r = spawnSync(exe, a, { encoding: 'utf8', maxBuffer: 1e8 }); return { ok: r.status === 0, out: r.stdout || '', text: (r.stdout || '') + (r.stderr || '') + (r.error || '') }; };
 let bad = 0;
 const check = (name, ok, more = '') => { if (!ok) { bad++; console.log(`  נכשל: ${name} ${String(more).slice(0, 600)}`); } return ok; };
 const tree = f => run(TOOLS + 'aapt2.exe', 'dump', 'xmltree', '--file', 'AndroidManifest.xml', f);
@@ -26,7 +26,9 @@ const clean = t => t.replace(/ \(line=\d+\)/g, '').trim();
       const again = Edit.write(Edit.read(await Apk.content(manifest)));
       fs.writeFileSync(same, await Apk.finish(await Promise.all(files.filter(f => ['AndroidManifest.xml', 'resources.arsc'].includes(f.name)).map(f => f === manifest ? Apk.file(f.name, again) : f)), signer, false));
       const a = tree(file), b = tree(same);
-      check('המניפסט לא נשמר במדויק', a.ok && b.ok && clean(a.text) === clean(b.text), b.ok ? 'יש הבדל' : b.text);
+      // רק הפלט עצמו: על קובץ הביניים הכלי מזהיר שחסרים בו קבצים.
+      const p = clean(a.out).split('\n'), q = clean(b.out).split('\n'), d = p.findIndex((l, i) => l !== q[i]);
+      check('המניפסט לא נשמר במדויק', a.ok && b.ok && d < 0 && p.length === q.length, `שורה ${d}: ${p[d]} / ${q[d]} ${b.ok ? '' : b.text}`);
       fs.rmSync(same);
 
       const { apk, about } = await Edit.edit(from, inject, signer, true), f = at(about.id + '.apk');

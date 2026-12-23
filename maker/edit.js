@@ -214,7 +214,7 @@ const Edit = (() => {
     // Packed or not, as the app's own code is: some apps tell Android to read it right out of the file.
     out.push(await Apk.file(`classes${n}.dex`, await get('classes.dex'), files.find(f => f.name === 'classes.dex').method !== 0));
     out.push(await Apk.file('assets/btbridge/netfree_ca.pem', await get('assets/netfree_ca.pem')));
-    out.push(await Apk.file('assets/btbridge/inject.json', Bytes.utf8(JSON.stringify({ web: about.web, log }))));
+    out.push(await Apk.file('assets/btbridge/inject.json', Bytes.utf8(JSON.stringify({ web: about.web, net: about.asks, log }))));
     return { apk: await Apk.finish(out, signer, about.min < 24), about };
   }
 

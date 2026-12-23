@@ -47,6 +47,7 @@ public final class Start extends ContentProvider {
         local.start();
         ProxySelector ours = new Selector(local.port());
         ProxySelector.setDefault(ours);
+        if (how.optBoolean("net")) try { Online.begin(c.getApplicationContext(), way); } catch (Throwable e) { Log.w(TAG, "online", e); }
         log("ready, port " + local.port());
 
         Handler main = new Handler(Looper.getMainLooper());

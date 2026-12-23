@@ -4,6 +4,7 @@ import android.app.Activity;
 import android.app.Application;
 import android.content.Context;
 import android.content.Intent;
+import android.content.SharedPreferences;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
@@ -20,6 +21,8 @@ import java.io.IOException;
 final class Way implements Application.ActivityLifecycleCallbacks {
     /** How long a request waits: for the bridge to answer, for a computer, and for the user to approve. */
     private static final long ANSWER = 10_000, APPROVAL = 60_000;
+    /** An app often begins with a screen that is replaced by another. Whoever comes back to it from the approval finds nothing. */
+    private static final long SETTLE = 3000;
 
     private static Way self;
 
@@ -31,18 +34,32 @@ final class Way implements Application.ActivityLifecycleCallbacks {
     /** 0: the user wasn't asked yet. 1: is asked now. 2: answered. Once each time the app starts. */
     private int asked;
     private Activity front;
+    private long frontAt;
+    /** Called when {@link #may} may have changed. */
+    volatile Runnable changed;
+    private final SharedPreferences kept;
     private String told = "";
     private long toldAt;
 
     Way(Context c) {
         self = this;
         app = c.getApplicationContext();
+        kept = app.getSharedPreferences("btbridge-inject", Context.MODE_PRIVATE);
         link = BridgeLink.get(c);
         link.addListener(s -> {
+            if (s.code != BridgeState.CONNECTING && s.ready() != kept.getBoolean("ready", false)) kept.edit().putBoolean("ready", s.ready()).apply();
             synchronized (lock) { got = null; lock.notifyAll(); }
             Start.log("bridge: " + s.code);
             if (s.code == BridgeState.NOT_APPROVED) ask();
+            Runnable r = changed;
+            if (r != null) r.run();
         });
+    }
+
+    /** Whether there is internet through the bridge. Until it answers, as it was the last time. */
+    boolean may() {
+        BridgeState s = link.state();
+        return s.ready() || s.code == BridgeState.CONNECTING && kept.getBoolean("ready", false);
     }
 
     void hold(Object who) { link.acquire(who); }
@@ -85,10 +102,14 @@ final class Way implements Application.ActivityLifecycleCallbacks {
     private void ask() {
         synchronized (lock) {
             if (asked != 0 || front == null || link.state().code != BridgeState.NOT_APPROVED) return;
+            long wait = frontAt + SETTLE - SystemClock.elapsedRealtime();
+            if (wait > 0) { main.removeCallbacks(later); main.postDelayed(later, wait); return; }
             asked = 1;
         }
         try { front.startActivity(new Intent(front, Ask.class)); } catch (RuntimeException e) { answered(); }
     }
+
+    private final Runnable later = this::ask;
 
     static void answered() {
         Way w = self;
@@ -110,9 +131,10 @@ final class Way implements Application.ActivityLifecycleCallbacks {
     // While a screen of the app is shown the bridge is held, so it doesn't begin again for each request.
     @Override public void onActivityStarted(Activity a) { link.acquire(a); }
     @Override public void onActivityStopped(Activity a) { link.release(a); }
-    @Override public void onActivityResumed(Activity a) { if (!(a instanceof Ask)) { front = a; ask(); } }
+    @Override public void onActivityResumed(Activity a) { if (!(a instanceof Ask)) { front = a; frontAt = SystemClock.elapsedRealtime(); ask(); } }
     @Override public void onActivityPaused(Activity a) { if (front == a) front = null; }
-    @Override public void onActivityCreated(Activity a, Bundle b) { }
+    @Override public void onActivityPreCreated(Activity a, Bundle b) { Online.put(a); }
+    @Override public void onActivityCreated(Activity a, Bundle b) { Online.put(a); }
     @Override public void onActivitySaveInstanceState(Activity a, Bundle b) { }
     @Override public void onActivityDestroyed(Activity a) { }
 }
