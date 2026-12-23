@@ -20,7 +20,7 @@ import java.io.IOException;
 /** The connection to the bridge: the proxy it gives, the user's approval, and telling the user why there is no internet. */
 final class Way implements Application.ActivityLifecycleCallbacks {
     /** How long a request waits: for the bridge to answer, for a computer, and for the user to approve. */
-    private static final long ANSWER = 10_000, APPROVAL = 60_000;
+    private static final long ANSWER = 10_000, BEGIN = 25_000, APPROVAL = 60_000;
     /** An app often begins with a screen that is replaced by another. Whoever comes back to it from the approval finds nothing. */
     private static final long SETTLE = 3000;
 
@@ -74,7 +74,7 @@ final class Way implements Application.ActivityLifecycleCallbacks {
                 if (s.ready()) break;
                 boolean user = s.code == BridgeState.NOT_APPROVED && asked < 2;
                 if (user) main.post(this::ask);
-                long left = from + (user ? APPROVAL : ANSWER) - SystemClock.elapsedRealtime();
+                long left = from + (user ? APPROVAL : s.code == BridgeState.CONNECTING ? BEGIN : ANSWER) - SystemClock.elapsedRealtime();
                 boolean never = s.code == BridgeState.NOT_INSTALLED || s.code == BridgeState.OLD_BRIDGE || s.code == BridgeState.OLD_COMPUTER
                     || s.code == BridgeState.NOT_APPROVED && asked == 2;
                 if (never || left <= 0) { tell(s.text()); return null; }

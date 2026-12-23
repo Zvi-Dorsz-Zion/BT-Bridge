@@ -173,9 +173,9 @@ const Edit = (() => {
     else if (!code.length) about.stop = 'אין בקובץ הזה קוד של אפליקציה';
 
     for (const [file, name] of Object.entries(LIBRARIES)) if (files.some(f => f.name.endsWith('/' + file))) about.doubts.push(`נבנתה ב${name}, שיש לה רשת משלה`);
-    if (about.plain) about.doubts.push('יש בה גם קוד רשת משלה. החלק הזה לא יעבור דרך הגשר, וכשיש לטלפון אינטרנט הוא יוצא ישר ממנו');
+    if (about.plain) about.doubts.push('יש בה גם קוד שפותח חיבורים לבדו. ייתכן שחלק מהרשת שלה לא יעבור דרך הגשר, ויצא מהאינטרנט של הטלפון כשיש כזה');
     if (tags.some(n => n.name === 'application' && /(^|\.)Protected[A-Z]\w*$/.test(value(n, 'name')))) about.doubts.push('היא מוגנת מפני שינויים, וכנראה לא תיפתח');
-    if (uses('Lorg/chromium/net/CronetEngine;')) about.doubts.push('יש בה רכיב רשת של גוגל, שלא עובר דרך הגשר');
+    if (uses('Lorg/chromium/net/CronetEngine;')) about.doubts.push('יש בה רכיב רשת של גוגל (Cronet), וייתכן שחלק מהרשת שלה לא יעבור דרך הגשר');
     if (tags.some(n => attr(n, 'sharedUserId'))) about.doubts.push('היא קשורה לאפליקציות אחרות של אותו מפתח');
     return about;
   }

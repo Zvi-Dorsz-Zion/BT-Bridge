@@ -1,6 +1,7 @@
 package com.btbridge.inject;
 
 import android.annotation.SuppressLint;
+import android.app.Activity;
 import android.content.Context;
 import android.content.ContextWrapper;
 import android.net.BtBridgeConnectivity;
@@ -163,19 +164,49 @@ public final class Online {
         return (NetworkCapabilities) f.get(r);
     }
 
-    /** From now on whoever asks this screen (or the app itself) for the connectivity service gets ours. */
-    static void put(ContextWrapper c) {
+    /**
+     * From now on whoever asks this screen (or the app itself) for the connectivity service gets ours. Android keeps the services that
+     * were already asked for in a list, and only the place there is changed. The app's own context must stay as it was: Android
+     * counts on what kind it is.
+     */
+    static void put(Context c) {
         if (thread == null) return;
         try {
-            Context base = c.getBaseContext();
-            if (base == null || base instanceof Around) return;
+            Context base = c;
+            while (base instanceof ContextWrapper && ((ContextWrapper) base).getBaseContext() != null) base = ((ContextWrapper) base).getBaseContext();
+            ConnectivityManager real = (ConnectivityManager) base.getSystemService(Context.CONNECTIVITY_SERVICE);
+            if (real == null || real instanceof BtBridgeConnectivity) return;
+            ConnectivityManager ours = ours(real);
+            // From Android 12 each screen has a list of its own, and before that there is one for all.
+            try { if (inList(base, real, ours)) return; } catch (Throwable e) { Start.log("online: " + e); }
+            try { if (forAll(real, ours)) return; } catch (Throwable e) { Start.log("online: " + e); }
+            // Neither is open here. A screen can still be wrapped, but not the app itself.
+            if (!(c instanceof Activity)) return;
             Field f = ContextWrapper.class.getDeclaredField("mBase");
             f.setAccessible(true);
-            f.set(c, new Around(base, ours((ConnectivityManager) base.getSystemService(Context.CONNECTIVITY_SERVICE))));
+            f.set(c, new Around(((Activity) c).getBaseContext(), ours));
         } catch (Throwable e) { Start.log("online: " + e); }
     }
 
-    private static void put(Context app) { if (app instanceof ContextWrapper) put((ContextWrapper) app); }
+    private static boolean inList(Context base, ConnectivityManager real, ConnectivityManager ours) throws Exception {
+        Field f = base.getClass().getDeclaredField("mServiceCache");
+        f.setAccessible(true);
+        Object[] list = (Object[]) f.get(base);
+        for (int i = 0; i < list.length; i++) if (list[i] == real) { list[i] = ours; return true; }
+        return false;
+    }
+
+    private static boolean forAll(ConnectivityManager real, ConnectivityManager ours) throws Exception {
+        Field f = Class.forName("android.app.SystemServiceRegistry").getDeclaredField("SYSTEM_SERVICE_FETCHERS");
+        f.setAccessible(true);
+        Object one = ((java.util.Map<?, ?>) f.get(null)).get(Context.CONNECTIVITY_SERVICE);
+        for (Class<?> k = one.getClass(); k != null; k = k.getSuperclass())
+            for (Field x : k.getDeclaredFields()) if (!Modifier.isStatic(x.getModifiers())) {
+                x.setAccessible(true);
+                if (x.get(one) == real) { x.set(one, ours); return true; }
+            }
+        return false;
+    }
 
     private static ConnectivityManager ours(ConnectivityManager real) throws Exception {
         if (real == null || real instanceof BtBridgeConnectivity) return real;
