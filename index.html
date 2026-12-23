@@ -1,0 +1,217 @@
+<!doctype html>
+<html lang="he" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<!-- הכול מגיע מהאתר הזה בלבד: בלי גופנים מבחוץ, בלי מעקב ובלי עוגיות. -->
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self'; form-action 'none'; base-uri 'none'">
+<title>גשר בלוטוס: המחשב והטלפון מחוברים</title>
+<meta name="description" content="תוכנה לווינדוס ואפליקציה לאנדרואיד שמחברות את המחשב לטלפון בבלוטוס או בוויפי: קבצים, גלישה דרך המחשב, התראות ושליטה מרחוק. חינם ובקוד פתוח.">
+<meta property="og:title" content="גשר בלוטוס">
+<meta property="og:description" content="המחשב והטלפון מחוברים, גם בלי אינטרנט בטלפון.">
+<link rel="icon" href="icon.svg">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<a class="skip" href="#download">דלג להורדות</a>
+
+<header class="top">
+  <a class="brand" href="#"><img src="icon.svg" alt="" width="36" height="36">גשר בלוטוס</a>
+  <nav aria-label="ראשי">
+    <a href="#download">הורדה</a>
+    <a href="#apps">אפליקציות נלוות</a>
+    <a href="#tools">כלים</a>
+    <a href="#install">התקנה</a>
+    <a href="#questions">שאלות</a>
+    <a href="#developers">למפתחים</a>
+  </nav>
+</header>
+
+<main>
+  <section class="hero">
+    <div class="pitch">
+      <h1>המחשב והטלפון מחוברים. גם בלי אינטרנט בטלפון.</h1>
+      <p>קבצים, גלישה, התראות ושליטה מרחוק, בבלוטוס או בוויפי. האינטרנט מגיע מהמחשב, עם הסינון שמותקן בו.</p>
+      <p class="get">
+        <a class="button sun" href="https://github.com/Zvi-Dorsz-Zion/BT-Bridge/releases/latest/download/BtBridge.exe">הורדה למחשב</a>
+        <a class="button sun" href="https://github.com/Zvi-Dorsz-Zion/BT-Bridge/releases/latest/download/BtBridge.apk">הורדה לטלפון</a>
+      </p>
+      <p class="small">גרסה 0.13.0 · ווינדוס 10 ו-11 · אנדרואיד 5 ומעלה · חינם, בקוד פתוח</p>
+    </div>
+
+    <div class="demo" id="demo" data-scene="files">
+      <div class="tabs" role="tablist" aria-label="הדגמה">
+        <button type="button" role="tab" data-to="files" aria-selected="true">קבצים</button>
+        <button type="button" role="tab" data-to="web" aria-selected="false">גלישה</button>
+        <button type="button" role="tab" data-to="note" aria-selected="false">התראות</button>
+        <button type="button" role="tab" data-to="hand" aria-selected="false">שליטה</button>
+      </div>
+      <div class="stage" aria-hidden="true">
+        <div class="pc">
+          <div class="screen">
+            <div class="window">
+              <div class="bar"><i></i><i></i><i></i><span>מכתב לוועד</span></div>
+              <div class="paper"><b>לכבוד ועד הבניין</b><p></p><p></p><p class="short"></p><p></p><p class="mid"></p></div>
+            </div>
+            <div class="toast" data-in="files"><b>הטלפון מוריד קובץ</b>לוח זמנים.pdf</div>
+            <div class="toast" data-in="note"><b>משה, מהטלפון</b>מגיע בעוד עשר דקות<span class="reply">בסדר, אני למטה</span></div>
+            <div class="cursor" data-in="hand"></div>
+            <div class="held" data-in="hand">הטלפון שולט במחשב</div>
+          </div>
+          <div class="stand"></div>
+        </div>
+        <svg class="link" viewBox="0 0 120 60"><path d="M10 20h100"/><path class="head" d="m98 10 12 10-12 10"/><path d="M110 42H10"/><path class="head" d="M22 32 10 42l12 10"/></svg>
+        <div class="phone">
+          <div class="screen">
+            <div data-in="files">
+              <h4>הורדות במחשב</h4>
+              <ul class="list"><li><i class="folder"></i>תמונות מהטיול</li><li><i class="folder"></i>שיעורים</li><li class="on"><i class="file"></i>לוח זמנים.pdf<span class="run"><s></s></span></li><li><i class="file"></i>רשימת קניות.docx</li></ul>
+            </div>
+            <div data-in="web">
+              <div class="address">luach.example</div>
+              <h4>לוח היישוב</h4>
+              <div class="picture"></div>
+              <p>שינוי בשעות הספרייה: מהיום פתוח עד תשע בערב.</p>
+              <p class="line"></p><p class="line mid"></p>
+            </div>
+            <div data-in="note">
+              <div class="clock">18:42</div>
+              <div class="bubble"><b>משה</b>מגיע בעוד עשר דקות</div>
+              <div class="bubble mine"><b>נענה מהמחשב</b>בסדר, אני למטה</div>
+            </div>
+            <div data-in="hand">
+              <h4>מסך המחשב</h4>
+              <div class="mirror"><div class="bar"><i></i><i></i><i></i></div><b>לכבוד ועד הבניין</b><p></p><p></p><p class="short"></p><div class="tap"></div></div>
+              <div class="keys"><span>מקלדת</span><span>מקשים</span><span>איכות</span></div>
+            </div>
+          </div>
+        </div>
+      </div>
+      <p class="says" aria-live="polite">
+        <span data-in="files">עוברים על התיקיות של המחשב מהטלפון, ולהפך. העברה שנקטעה ממשיכה לבד כשהחיבור חוזר.</span>
+        <span data-in="web">האתר נפתח בטלפון, והמחשב ממשיך בשלו: מה שפתוח על המסך לא זז.</span>
+        <span data-in="note">התראה מהטלפון קופצת ליד השעון במחשב, ואפשר לענות עליה משם.</span>
+        <span data-in="hand">רואים את מסך המחשב בטלפון, לוחצים וגוללים באצבע. אפשר גם להפך.</span>
+      </p>
+    </div>
+  </section>
+
+  <section id="download">
+    <h2>הורדה</h2>
+    <p class="lead">צריך את שניהם: התוכנה במחשב והאפליקציה בטלפון.</p>
+    <div class="pair">
+      <article>
+        <h3>למחשב</h3>
+        <p>ווינדוס 10 או 11, 64 סיביות. קובץ אחד, בלי התקנה: שומרים אותו בתיקייה קבועה ומפעילים.</p>
+        <a class="button" href="https://github.com/Zvi-Dorsz-Zion/BT-Bridge/releases/latest/download/BtBridge.exe">הורד <bdi>BtBridge.exe</bdi></a>
+        <p class="small">צריך גם את <a href="https://aka.ms/dotnet/8.0/windowsdesktop-runtime-win-x64.exe"><bdi>.NET 8 Desktop Runtime</bdi></a> של מיקרוסופט. אם הוא חסר, ווינדוס יבקש אותו בהפעלה.</p>
+      </article>
+      <article>
+        <h3>לטלפון</h3>
+        <p>אנדרואיד 5 ומעלה, גם במסך קטן. אחרי ההתקנה הראשונה, המחשב מעדכן את הטלפון בעצמו, בלי אינטרנט.</p>
+        <a class="button" href="https://github.com/Zvi-Dorsz-Zion/BT-Bridge/releases/latest/download/BtBridge.apk">הורד <bdi>BtBridge.apk</bdi></a>
+        <p class="small">אין אינטרנט בטלפון? מורידים במחשב, ובתוכנה בוחרים "שלח למכשיר בלי התוכנה".</p>
+      </article>
+    </div>
+
+    <details class="old">
+      <summary>הגירסה הישנה (0.5.2)</summary>
+      <p>מתאימה למי שצריך בעיקר סייר קבצים, ומעדיף גרסה קטנה וותיקה יותר.</p>
+      <div class="two">
+        <div><h4>מה יש בה</h4><ul><li>סייר קבצים לשני הכיוונים</li><li>לוח הדבקה משותף והתראות במחשב</li><li>שליטה מרחוק לשני הכיוונים</li><li>דפדפן בסיסי, שמוצג כתמונה</li></ul></div>
+        <div><h4>מה אין בה</h4><ul><li>גלישה מהירה, כרטיסיות וסימניות</li><li>הדפדפן הרגיל של המחשב בטלפון</li><li>אתר כסמל במסך הבית</li><li>גשר צ'אט, גשר מייל ואפליקציות אחרות</li></ul></div>
+      </div>
+      <p><a href="https://github.com/Zvi-Dorsz-Zion/BT-Bridge/releases/download/v0.5.2/BtBridge.exe">0.5.2 למחשב</a> · <a href="https://github.com/Zvi-Dorsz-Zion/BT-Bridge/releases/download/v0.5.2/BtBridge.apk">0.5.2 לטלפון</a> · <a href="https://github.com/Zvi-Dorsz-Zion/BT-Bridge/releases">כל הגרסאות</a></p>
+      <p class="small">מתקינים את אותה גרסה בשני הצדדים. כדי לחזור מגרסה חדשה לישנה בטלפון, צריך קודם להסיר את החדשה.</p>
+    </details>
+  </section>
+
+  <section id="apps">
+    <h2>אפליקציות נלוות</h2>
+    <p class="lead">אפליקציות נפרדות לטלפון, שעובדות דרך גשר בלוטוס ועם החשבון שמחובר במחשב. אין צורך באינטרנט בטלפון, והסיסמה לא נשמרת בו.</p>
+    <div class="app">
+      <img src="mail.svg" alt="" width="72" height="72">
+      <div><h3>גשר מייל</h3><p>הדואר של ג'ימייל: קריאה, חיפוש, כתיבה, קבצים מצורפים והתראות.</p></div>
+      <a class="button" href="https://github.com/Zvi-Dorsz-Zion/BT-Bridge/releases/latest/download/BtBridge-Mail.apk">הורד <span class="hide">את גשר מייל</span></a>
+    </div>
+    <div class="app">
+      <img src="chat.svg" alt="" width="72" height="72">
+      <div><h3>גשר צ'אט</h3><p>גוגל צ'אט: שיחות ומרחבים, תמונות, הודעות קוליות, והתראות שאפשר לענות עליהן. מבוסס על <a href="https://github.com/Xnet2/btchat">ביטיצ'אט</a> מאת DHOC979, באישורו.</p></div>
+      <a class="button" href="https://github.com/Zvi-Dorsz-Zion/BT-Bridge/releases/latest/download/BtBridge-Chat.apk">הורד <span class="hide">את גשר צ'אט</span></a>
+    </div>
+    <p class="small">בפתיחה הראשונה מאשרים את האפליקציה בגשר בלוטוס, ומתחברים לחשבון פעם אחת, בחלון שנפתח במחשב. האפליקציות אינן מוצרים של גוגל.</p>
+  </section>
+
+  <section id="tools">
+    <h2>להכין אפליקציה משלך</h2>
+    <p class="lead">הכלים פועלים כאן, בתוך הדפדפן. הקבצים והחתימה שלך לא נשלחים לשום מקום.</p>
+    <div class="pair">
+      <article class="tool">
+        <h3>אפליקציה מאתר</h3>
+        <p>נותנים כתובת, שם וסמל, ומקבלים אפליקציה לאנדרואיד שפותחת את האתר דרך המחשב.</p>
+        <a class="button sun" href="make.html">יצירת אפליקציה</a>
+      </article>
+      <!--edit-->
+      <article class="tool">
+        <h3>עריכת אפליקציה <span class="mark">ניסיוני</span></h3>
+        <p>בוחרים קובץ APK קיים, ומקבלים עותק שלו שמשתמש באינטרנט של המחשב במקום באינטרנט של הטלפון. נבדק באמולטור בלבד, ורק חלק מהאפליקציות שנבדקו עבדו.</p>
+        <a class="button sun" href="edit.html">עריכת אפליקציה</a>
+      </article>
+      <!--/edit-->
+    </div>
+  </section>
+
+  <section id="more">
+    <h2>מה עוד אפשר</h2>
+    <dl>
+      <div><dt>הדפדפן שכבר פתוח במחשב</dt><dd>הכרטיסיות של כרום או אדג', עם כל ההתחברויות, נפתחות בטלפון. צריך להוסיף תוסף לדפדפן, פעם אחת.</dd></div>
+      <div><dt>תוכנה אחת, בלי להשתלט על המסך</dt><dd>פותחים בטלפון חלון של תוכנה מהמחשב, גם כשהוא מוסתר. העכבר במחשב לא זז.</dd></div>
+      <div><dt>לוח הדבקה משותף</dt><dd>מעתיקים טקסט במחשב ומדביקים בטלפון.</dd></div>
+      <div><dt>איפה הטלפון?</dt><dd>כפתור במחשב מצלצל בו בעוצמה מלאה, גם כשהוא על שקט.</dd></div>
+      <div><dt>שליחה למי שאין לו</dt><dd>קישור וקוד לסריקה שנפתחים בכל דפדפן ברשת, גם באייפון.</dd></div>
+      <div><dt>הכול מוצפן</dt><dd>החיבור בין המחשב לטלפון מוצפן ומוגן בסיסמה, בבלוטוס וגם בוויפי.</dd></div>
+    </dl>
+  </section>
+
+  <section id="install">
+    <h2>התקנה</h2>
+    <ol class="steps">
+      <li><h3>מצמידים בבלוטוס</h3><p>בהגדרות הבלוטוס של ווינדוס מוסיפים את הטלפון, ומאשרים בשני הצדדים.</p></li>
+      <li><h3>מפעילים במחשב</h3><p>פותחים את <bdi>BtBridge.exe</bdi> וקובעים סיסמה. אם ווינדוס מציג אזהרה על תוכנה לא מוכרת: "מידע נוסף", ואז "הפעל בכל זאת". האזהרה מופיעה כי לתוכנה אין חתימה מסחרית.</p></li>
+      <li><h3>מתקינים בטלפון</h3><p>מקישים על <bdi>BtBridge.apk</bdi> ומאשרים. בפתיחה הראשונה האפליקציה מפרטת אילו הרשאות חסרות ובשביל מה.</p></li>
+      <li><h3>מתחברים</h3><p>בוחרים את המכשיר השני ומזינים את הסיסמה שלו. אפשר לסמן שלא יבקש שוב.</p></li>
+    </ol>
+  </section>
+
+  <section id="questions">
+    <h2>שאלות</h2>
+    <details><summary>זה עובד כשאין שום רשת?</summary><p>קבצים, התראות ושליטה עובדים בבלוטוס בלבד. לגלישה, לדואר ולצ'אט צריך אינטרנט במחשב. כשהמחשב והטלפון באותה רשת, או בחיבור ישיר ביניהם, הכול מהיר הרבה יותר.</p></details>
+    <details><summary>איזה סינון חל על הגלישה בטלפון?</summary><p>הסינון של המחשב, כי משם יוצאות הבקשות. תעודות נטפרי כבר כלולות באפליקציה. עם סינון אחר, ייתכן שתצטרך להציג את הדפים כתמונה: יש לזה אפשרות בהגדרות.</p></details>
+    <details><summary>יש גרסה לאייפון או למק?</summary><p>לא. אפשר רק לשלוח לאייפון קבצים, בקישור שנפתח בדפדפן שלו.</p></details>
+    <details><summary>המידע שלי עובר דרך שרת כלשהו?</summary><p>לא. המחשב והטלפון מדברים ישר זה עם זה. אין שרת, אין חשבון ואין איסוף נתונים.</p></details>
+    <details><summary>משהו לא עובד. למי פונים?</summary><p>כותבים ב<a href="https://github.com/Zvi-Dorsz-Zion/BT-Bridge/issues">דף התקלות</a>: מה עשית, מה קרה, ואיזה טלפון וגרסת אנדרואיד. הדף ציבורי, ולכן לא לצרף אליו פרטים אישיים.</p></details>
+  </section>
+
+  <section id="developers">
+    <h2>למפתחים</h2>
+    <p class="lead">כל אפליקציה לאנדרואיד יכולה לעבוד דרך גשר בלוטוס: לפנות לאתרים דרך המחשב, לשלוח אליו קבצים ולהציג בו התראות. המשתמש מאשר אותה פעם אחת.</p>
+    <pre dir="ltr" tabindex="0"><code>BridgeLink link = BridgeLink.get(this);
+try (WebResponse r = link.fetch(new WebRequest("https://api.example.com/items"))) {
+    if (r.ok()) show(r.text());
+}</code></pre>
+    <ul class="links">
+      <li><a href="https://github.com/Zvi-Dorsz-Zion/BT-Bridge/blob/main/%D7%94%D7%95%D7%A8%D7%90%D7%95%D7%AA%20%D7%9C%D7%90%D7%A4%D7%9C%D7%99%D7%A7%D7%A6%D7%99%D7%95%D7%AA%20%D7%93%D7%A8%D7%9A%20%D7%94%D7%92%D7%A9%D7%A8.md">המדריך המלא, בעברית</a></li>
+      <li><a href="https://github.com/Zvi-Dorsz-Zion/BT-Bridge/tree/main/android/link">הספרייה</a>: ג'אווה פשוטה, בלי תלויות, מאנדרואיד 4.4</li>
+      <li><a href="https://github.com/Zvi-Dorsz-Zion/BT-Bridge/tree/main/android/sample">אפליקציית דוגמה</a>, עם כפתור לכל אפשרות</li>
+      <li><a href="https://github.com/Zvi-Dorsz-Zion/BT-Bridge/blob/main/PROTOCOL.md">הפרוטוקול</a> בין המחשב לטלפון</li>
+    </ul>
+  </section>
+</main>
+
+<footer>
+  <p><a href="https://github.com/Zvi-Dorsz-Zion/BT-Bridge">קוד המקור</a> · <a href="https://github.com/Zvi-Dorsz-Zion/BT-Bridge/releases">מה חדש</a> · <a href="https://github.com/Zvi-Dorsz-Zion/BT-Bridge/blob/main/LICENSE">רישיון</a></p>
+  <p class="small">הקוד ברישיון MIT, חוץ מהחלקים שמבוססים על ביטיצ'אט ורכיבים של אחרים, שמפורטים במאגר. הגופן: Rubik, ברישיון <a href="fonts/Rubik-OFL.txt">OFL</a>.</p>
+</footer>
+<script src="site.js"></script>
+</body>
+</html>
