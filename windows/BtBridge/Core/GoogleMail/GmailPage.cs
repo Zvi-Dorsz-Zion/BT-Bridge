@@ -64,6 +64,8 @@ internal sealed class GmailPage : IDisposable
             if (_keys == null) lock (Known) Known.TryGetValue((_browser, _index), out _keys);
             if (_keys == null)
             {
+                // When nobody else uses the browser it closes here together with the whole page, and opens again for the light one.
+                // It takes some seconds, once, and gives back the memory that the whole page took.
                 _keys = await Learn(ct);
                 lock (Known) Known[(_browser, _index)] = _keys;
             }

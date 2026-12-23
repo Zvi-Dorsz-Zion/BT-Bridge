@@ -2,6 +2,7 @@ using System.Buffers.Binary;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json.Nodes;
+using System.Text.RegularExpressions;
 
 namespace BtBridge.Core.GoogleMail;
 
@@ -94,12 +95,21 @@ public sealed class GmailSource : IMailSource
         return all;
     }
 
+    private static readonly Regex Quoted = new("<div[^>]*class=\"[^\"]*gmail_quote", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+    private static readonly Regex Tags = new("<[^>]*>", RegexOptions.CultureInvariant);
+
     private JsonObject Message(JsonNode? m)
     {
         var b = m.At(1);
         StringBuilder html = new(), quote = new();
         foreach (var part in b.At(5, 1).All())
             (part.At(0).Long() == 2 ? quote : html).Append(part.At(2, 1).Str());
+        // Mostly it comes in one piece. What was written before is where Gmail's mark begins, unless there is nothing new above it (forwarded).
+        if (quote.Length == 0 && Quoted.Match(html.ToString()) is { Success: true } mark && Tags.Replace(html.ToString(0, mark.Index), "").Replace("&nbsp;", "").Trim().Length > 0)
+        {
+            quote.Append(html.ToString(mark.Index, html.Length - mark.Index));
+            html.Length = mark.Index;
+        }
         var files = new JsonArray();
         foreach (var f in b.At(13).All())
         {

@@ -121,18 +121,19 @@ static class MailTests
                 await Ask("act", On(row, "unlabel", own)); await Task.Delay(1200); Check("ACT-label", on && !Has(await Find(S), own));
             }
 
-            var re = Mail("2" + S); re["s"] = "Re: " + S; re["kind"] = "reply"; re["th"] = row["th"].Str(); re["re"] = msg!["id"].Str(); re["smtp"] = msg["smtp"].Str(); re["q"] = "<blockquote class=\"gmail_quote\">שלום</blockquote>";
+            var re = Mail("2" + S); re["s"] = "Re: " + S; re["kind"] = "reply"; re["th"] = row["th"].Str(); re["re"] = msg!["id"].Str(); re["smtp"] = msg["smtp"].Str(); re["q"] = "<br><div class=\"gmail_quote\"><blockquote class=\"gmail_quote\">שלום</blockquote></div>";
             var s2 = await Ask("send", re);
             for (int i = 0; i < 8 && row?["m"].All().Count() != 2; i++) { await Task.Delay(1500); row = await Find(S); }
             Check("REPLY-IN-THREAD", Ok(s2) && row?["m"].All().Count() == 2, s2["err"].Str());
             var full = await Ask("thread", T(row!));
             Check("REPLY-QUOTE", full["items"].At(1)?["q"].Str().Contains("blockquote") == true || full["items"].At(1)?["h"].Str().Contains("blockquote") == true);
-            Console.WriteLine($"INFO quote apart: {full["items"].At(1)?["q"].Str().Length > 0}");
+            Check("QUOTE-APART", full["items"].At(1)?["q"].Str().Length > 0 && full["items"].At(1)?["h"].Str().Contains("<b>לך</b>") == true);
 
             var fw = Mail("3" + S); fw["s"] = "Fwd: " + S; fw["kind"] = "forward"; fw["th"] = row!["th"].Str(); fw["re"] = msg["id"].Str(); fw["smtp"] = msg["smtp"].Str(); fw["files"] = new JsonArray(new JsonObject { ["u"] = file["u"].Str(), ["n"] = file["n"].Str(), ["ty"] = file["ty"].Str() });
             var s3 = await Ask("send", fw);
             for (int i = 0; i < 8 && row?["m"].All().Count() != 3; i++) { await Task.Delay(1500); row = await Find(S); }
-            Check("FORWARD-WITH-FILE", Ok(s3) && row?["m"].All().Count() == 3 && row["at"].All().Count() == 2, s3["err"].Str() + " files " + row?["at"].All().Count());
+            var whole = await Ask("thread", T(row!));
+            Check("FORWARD-WITH-FILE", Ok(s3) && row!["m"].All().Count() == 3 && whole["items"].At(2)?["at"].At(0)?["sz"].Long() == data.Length, s3["err"].Str());
 
             var S2 = S + " טיוטה";
             var d = Mail("4" + S); d["s"] = S2;
