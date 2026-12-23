@@ -13,6 +13,7 @@ import android.net.NetworkRequest;
 import android.os.Build;
 import android.os.Handler;
 import android.os.HandlerThread;
+import android.os.Parcel;
 
 import java.lang.reflect.Field;
 import java.lang.reflect.Modifier;
@@ -146,6 +147,17 @@ public final class Online {
     private static NetworkCapabilities able() throws Exception {
         NetworkRequest r = new NetworkRequest.Builder().addTransportType(NetworkCapabilities.TRANSPORT_CELLULAR)
             .addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET).addCapability(16 /* checked */).build();
+        // How it is written differs between the versions, so what comes out is checked.
+        for (int way = 0; way < 2; way++) {
+            Parcel p = Parcel.obtain();
+            try {
+                r.writeToParcel(p, 0);
+                p.setDataPosition(0);
+                NetworkCapabilities c = way == 0 ? NetworkCapabilities.CREATOR.createFromParcel(p) : p.readParcelable(NetworkCapabilities.class.getClassLoader());
+                if (c != null && c.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) && c.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) && c.hasCapability(16)) return c;
+            } catch (RuntimeException ignored) {
+            } finally { p.recycle(); }
+        }
         Field f = NetworkRequest.class.getDeclaredField("networkCapabilities");
         f.setAccessible(true);
         return (NetworkCapabilities) f.get(r);
