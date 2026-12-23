@@ -542,6 +542,10 @@ public sealed class Bridge : IRequestHandler
             }
             case "windows":
                 return new JsonObject { ["ok"] = true, ["items"] = AppWindows.List(), ["browser"] = BrowserHost.FindBrowser(Settings.Browser) != null };
+            case "window-url":
+                if (!Settings.AllowControl)
+                    throw new RemoteException("denied", "השליטה במחשב הזה כבויה בהגדרות של גשר בלוטוס במחשב");
+                return new JsonObject { ["ok"] = true, ["url"] = AppWindows.AddressOf(new IntPtr(req["h"]?.GetValue<long>() ?? 0)) ?? "" };
             case "pages" or "bookmark":
                 if (!Settings.AllowControl)
                     throw new RemoteException("denied", "השליטה במחשב הזה כבויה בהגדרות של גשר בלוטוס במחשב");

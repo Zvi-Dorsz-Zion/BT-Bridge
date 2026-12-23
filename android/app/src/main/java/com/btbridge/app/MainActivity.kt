@@ -198,7 +198,8 @@ private fun AppRoot(resumed: Int) {
             androidx.compose.runtime.key(s.fp, s.target) {
                 if (s.target?.browser == true) BrowserScreen(s.fp, session, s.target, onGone = gone, onClose = close)
                 else if (session == null) LaunchedEffect(Unit) { gone() }
-                else RemoteScreen(session, s.target, onClose = close)
+                else RemoteScreen(session, s.target, onClose = close,
+                    onBrowse = { url -> screen = Screen.Remote(s.fp, RemoteTarget("דפדפן נפרד", browser = true, start = url)) })
             }
         }
         is Screen.Apps -> {

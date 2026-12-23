@@ -38,6 +38,7 @@ import androidx.compose.material.icons.filled.HighQuality
 import androidx.compose.material.icons.filled.Keyboard
 import androidx.compose.material.icons.filled.KeyboardCommandKey
 import androidx.compose.material.icons.filled.Mouse
+import androidx.compose.material.icons.filled.OpenInBrowser
 import androidx.compose.material.icons.filled.ZoomOutMap
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -123,8 +124,14 @@ private val keys = listOf(
 /** How far (dp) the finger pulls the page down to refresh it. */
 private const val PULL_DP = 110
 
-/** One program's window on the computer ([window]), or the separate browser ([browser]). */
-data class RemoteTarget(val title: String, val window: Long? = null, val browser: Boolean = false)
+/**
+ * One program's window on the computer ([window], of the program [app]), or the separate browser ([browser]), which opens with
+ * [start] when that is given.
+ */
+data class RemoteTarget(val title: String, val window: Long? = null, val browser: Boolean = false, val app: String = "", val start: String? = null) {
+    /** The window is of a browser that people use: its page can also open in the separate one. */
+    val isWebWindow: Boolean get() = window != null && app.lowercase() in setOf("chrome", "msedge", "firefox", "brave", "vivaldi", "opera")
+}
 
 /** A finger held this long without moving is a long press. */
 private const val LONG_MS = 500L
@@ -144,11 +151,13 @@ private const val EVERY_MS = 30L
  * When both sides can, the page isn't a picture: the phone draws a live copy of it (LiveWeb.kt), in the same place.
  * [start]: the browser's first page, if not its usual one. [sides]: the browser's other half, with the tabs that the phone draws by
  * itself (BrowserScreen.kt). While one of those is seen, this one isn't on the screen, and its tabs wait.
+ * [onBrowse]: opens this address in the separate browser, in place of this screen.
  * With a [target], only that program (or the separate browser) is shown and controlled, and the computer's
  * screen and mouse are left alone.
  */
 @Composable
-fun RemoteScreen(s: Session, target: RemoteTarget?, start: String? = null, sides: Browsers? = null, onClose: () -> Unit) {
+fun RemoteScreen(s: Session, target: RemoteTarget?, start: String? = null, sides: Browsers? = null,
+                 onBrowse: ((String) -> Unit)? = null, onClose: () -> Unit) {
     val b = App.bridge
     val ctx = LocalContext.current
     val haptic = LocalHapticFeedback.current
@@ -766,6 +775,15 @@ fun RemoteScreen(s: Session, target: RemoteTarget?, start: String? = null, sides
                             )
                         }
                     }
+                    if (onBrowse != null && target?.isWebWindow == true && s.has("pcweb")) IconButton(onClick = {
+                        scope.launch {
+                            val url = withContext(Dispatchers.IO) {
+                                runCatching { s.request(org.json.JSONObject().put("op", "window-url").put("h", target.window)).optString("url") }.getOrDefault("")
+                            }
+                            if (url.isNotEmpty()) onBrowse(url)
+                            else Toast.makeText(ctx, "הכתובת של הדף לא נקראה. אפשר לפתוח את הדפדפן הנפרד ולהקליד אותה.", Toast.LENGTH_LONG).show()
+                        }
+                    }) { Icon(Icons.Filled.OpenInBrowser, "פתח בדפדפן הנפרד", tint = Color.White) }
                     if (scale > 1.01f) IconButton(onClick = { resetZoom() }) { Icon(Icons.Filled.ZoomOutMap, "גודל רגיל", tint = Color.White) }
                     // How taps reach the program: through accessibility, or as messages straight to its window.
                     val how = when (mode) {

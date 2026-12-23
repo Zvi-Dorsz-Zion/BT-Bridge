@@ -42,9 +42,9 @@ private fun opensFast(s: Session, url: String?): Boolean {
 /**
  * The two browsers as one: the computer's (RemoteScreen.kt), as a live copy or as pictures, and the phone's own, the fast one
  * (FastBrowser.kt). One list has the tabs of both, and only the browser whose tab is seen is on the screen.
- * [firstLink]: the link for which all of it was opened.
+ * [firstLink]: the link for which all of it was opened. [start]: the first page of the computer's, if not its usual one.
  */
-class Browsers(startFast: Boolean, val firstLink: PendingLink? = null) {
+class Browsers(startFast: Boolean, val firstLink: PendingLink? = null, start: String? = null) {
     val computer = BrowserSide()
     val phone = BrowserSide()
     var computerOpen by mutableStateOf(!startFast)
@@ -54,7 +54,7 @@ class Browsers(startFast: Boolean, val firstLink: PendingLink? = null) {
     var phoneShown by mutableStateOf(startFast)
         private set
     /** What each of them begins with, when it is opened for a page. */
-    var computerStart: String? = null
+    var computerStart: String? = start
         private set
     var phoneStart: String? = null
         private set
@@ -134,7 +134,8 @@ class Browsers(startFast: Boolean, val firstLink: PendingLink? = null) {
 fun BrowserScreen(fp: String, s: Session?, target: RemoteTarget, onGone: () -> Unit, onClose: () -> Unit) {
     val sides = remember {
         val link = Links.pending.value?.takeIf { it.fp == fp }
-        Browsers(startFast = s != null && opensFast(s, link?.url), firstLink = link)
+        // A page that was asked for in the computer's separate browser opens there, whatever the settings say.
+        Browsers(startFast = s != null && target.start == null && opensFast(s, link?.url), firstLink = link, start = target.start)
     }
     SideEffect { sides.session = s }
     if (s != null) SideEffect {

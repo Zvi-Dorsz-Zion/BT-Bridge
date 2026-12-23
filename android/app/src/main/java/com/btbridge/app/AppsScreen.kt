@@ -97,7 +97,7 @@ fun AppsScreen(s: Session, onBack: () -> Unit, onOpen: (RemoteTarget) -> Unit) {
                             Text(w.optString("app") + if (w.optBoolean("min")) " · ממוזער (ייפתח מאחורי החלונות האחרים)" else "")
                         },
                         leadingContent = { Icon(Icons.Filled.Window, null) },
-                        modifier = Modifier.clickable { onOpen(RemoteTarget(title, window = w.optLong("h"))) },
+                        modifier = Modifier.clickable { onOpen(RemoteTarget(title, window = w.optLong("h"), app = w.optString("app"))) },
                     )
                     HorizontalDivider()
                 }

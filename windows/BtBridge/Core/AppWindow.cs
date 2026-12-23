@@ -50,6 +50,57 @@ public static class AppWindows
         }
     }
 
+    /// <summary>Programs whose window has an address field, by the name of their process.</summary>
+    private static readonly HashSet<string> BrowserApps = new(StringComparer.OrdinalIgnoreCase) { "chrome", "msedge", "firefox", "brave", "vivaldi", "opera" };
+
+    /// <summary>
+    /// The address that a browser's window shows, or null when it can't be read (PROTOCOL.md section 4, "window-url").
+    /// From its address field, through accessibility. The page itself isn't searched: it has fields of its own.
+    /// </summary>
+    public static string? AddressOf(IntPtr h)
+    {
+        if (!Native.IsWindow(h)) throw new RemoteException("notfound", "החלון כבר נסגר");
+        Native.GetWindowThreadProcessId(h, out var pid);
+        try { if (!BrowserApps.Contains(Process.GetProcessById((int)pid).ProcessName)) return null; } catch { return null; }
+        var task = Task.Run(() =>
+        {
+            long end = Environment.TickCount64 + 4000;
+            var walker = TreeWalker.ControlViewWalker;
+            var next = new Queue<AutomationElement>();
+            next.Enqueue(AutomationElement.FromHandle(h));
+            for (int seen = 0; next.Count > 0 && seen < 600 && Environment.TickCount64 < end; seen++)
+            {
+                var e = next.Dequeue();
+                try
+                {
+                    var kind = e.Current.ControlType;
+                    if (kind == ControlType.Document) continue;
+                    if (kind == ControlType.Edit && e.TryGetCurrentPattern(ValuePattern.Pattern, out var vp)
+                        && ToUrl(((ValuePattern)vp).Current.Value) is { } url) return url;
+                    for (var c = walker.GetFirstChild(e); c != null; c = walker.GetNextSibling(c)) next.Enqueue(c);
+                }
+                catch (ElementNotAvailableException) { }
+            }
+            return null;
+        });
+        try { return task.Wait(6000) ? task.Result : null; }
+        catch (Exception ex) { Log.Write("window address: " + ex.Message); return null; }
+    }
+
+    /// <summary>What an address field shows, as a whole address: browsers leave out its beginning. Null: these are words, or a page of the browser.</summary>
+    internal static string? ToUrl(string? shown)
+    {
+        shown = (shown ?? "").Trim('\u200e', '\u200f', ' ');
+        if (shown.Length == 0 || shown.Contains(' ')) return null;
+        if (!shown.Contains("://"))
+        {
+            var host = shown.Split('/', '?', '#')[0];
+            if (host.Contains(':') ? !System.Text.RegularExpressions.Regex.IsMatch(host, @":\d+$") : !host.Contains('.')) return null;
+            shown = "https://" + shown;
+        }
+        return Uri.TryCreate(shown, UriKind.Absolute, out var u) && u.Scheme is "http" or "https" && shown.Length <= 4000 ? shown : null;
+    }
+
     /// <summary>"uia" when the program shows its buttons and fields to the accessibility interface, otherwise "window".</summary>
     public static string GuessMode(IntPtr h)
     {
