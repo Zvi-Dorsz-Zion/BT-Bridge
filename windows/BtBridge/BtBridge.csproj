@@ -33,6 +33,12 @@
     <EmbeddedResource Include="Live\source.js" LogicalName="live.source.js" />
   </ItemGroup>
 
+  <!-- The extension for the user's everyday browser (Core\EverydayBrowser.cs). -->
+  <ItemGroup>
+    <EmbeddedResource Include="Extension\manifest.json" LogicalName="extension.manifest.json" />
+    <EmbeddedResource Include="Extension\background.js" LogicalName="extension.background.js" />
+  </ItemGroup>
+
   <ItemGroup>
     <PackageReference Include="InTheHand.Net.Bluetooth" Version="4.1.40" />
     <PackageReference Include="QRCoder" Version="1.6.0" />

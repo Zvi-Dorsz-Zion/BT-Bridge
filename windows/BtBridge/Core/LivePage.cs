@@ -191,7 +191,7 @@ internal sealed class LivePage : IDisposable
     private async Task Install(string? session, JsonObject frame)
     {
         if (!_on || frame["id"]?.GetValue<string>() is not { } id) return;
-        bool top = session == null && id == _tab.Id;
+        bool top = session == null && id == _tab.Frame;
         var url = frame["unreachableUrl"] != null ? "chrome-error:" : frame["url"]?.GetValue<string>() ?? "";
         if (top ? !IsWeb(url) : !IsFrame(url)) return;
         bool another = false;

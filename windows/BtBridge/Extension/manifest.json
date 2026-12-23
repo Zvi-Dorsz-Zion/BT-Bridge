@@ -1,0 +1,12 @@
+{
+  "manifest_version": 3,
+  "name": "גשר בלוטוס",
+  "description": "מציג בטלפון את הכרטיסיות של הדפדפן הזה, דרך תוכנת גשר בלוטוס שבמחשב.",
+  "version": "VERSION",
+  "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAn9d/TEycGURVy1zVN3+UM65sKC7mWoggOOp6+vzTbyIIZVHbuCU4wZ6ifxxJ1V/FoW98KuuhqdY13NBts6O874MMIPyenOAJM1vwcvLyjBHNDPjoyso4qZPrTIb+7cZ74chKBBvpmFfpOBM8v1odNXSlEc1r+NBeWRTCKz5hEjBDvT1ogzsZhqSbS/fgdcHlmp3Zc5f6yaB3fGIxrCfJ1sWBI8nT4n1An5uYyXBScmPs4A4dPalqJMXSu/uPk+iYlwKNI4bpaqQFhHgUdIHC1ZW034viVuTmHriwqvoIj2aHvVXm5DABmwbWEDUZsRHeqbAqBX3YcWg+4jtNezcojQIDAQAB",
+  "minimum_chrome_version": "125",
+  "icons": { "128": "icon.png" },
+  "permissions": ["debugger", "tabs", "alarms", "storage"],
+  "host_permissions": ["http://127.0.0.1/*"],
+  "background": { "service_worker": "background.js" }
+}

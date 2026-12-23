@@ -179,6 +179,8 @@ static class AppTests
             ("touch", async () => await RunBrowserTouch(prefer) + await RunBrowserShrunk(prefer, touch: true) + await RunBrowserShrunk(prefer, touch: false)),
         })
             if (part.Length == 0 || part == name) bad += await run();
+        // Only by its name: a window of the browser opens.
+        if (part == "everyday") bad += await LiveTests.Everyday(prefer);
         Console.WriteLine(bad == 0 ? "OK" : "FAIL");
         return bad == 0 ? 0 : 1;
     }

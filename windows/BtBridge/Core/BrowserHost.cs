@@ -6,13 +6,67 @@ using System.Text.Json.Nodes;
 
 namespace BtBridge.Core;
 
+/// <summary>A browser that <see cref="RemoteBrowser"/> has tabs in: the separate one, or the computer's everyday one.</summary>
+public abstract class TabHost
+{
+    /// <summary>"edge" or "chrome".</summary>
+    public abstract string Kind { get; }
+    public abstract bool Alive { get; }
+    /// <summary>The browser ended, or can't be used any more, while it was in use.</summary>
+    public abstract event Action? Ended;
+    /// <summary>A download began or ended.</summary>
+    internal abstract event Action<BrowserHost.Download>? DownloadChanged;
+
+    /// <summary>Opens an empty tab and connects to it. The size is in page pixels.</summary>
+    internal abstract Task<BrowserConn> CreateTab(int w, int h, Action<BrowserConn, string, JsonObject> onEvent);
+    /// <summary>Connects to a tab that is already open.</summary>
+    internal abstract Task<BrowserConn> Attach(string id, Action<BrowserConn, string, JsonObject> onEvent);
+    /// <summary>What sites are told from the next page on: that the tab is a phone, or a computer as always.</summary>
+    internal abstract void Identify(BrowserConn c, bool phone);
+    /// <summary>Shows this tab in its window, so that it is drawn.</summary>
+    internal virtual void Front(BrowserConn c) => c.Fire("Page.bringToFront");
+    /// <summary>Someone here uses the tab that has this page.</summary>
+    internal abstract bool HasTab(string frame);
+    /// <summary>A tab of the user's own, that is only shown to the phone: it is given back, and not closed.</summary>
+    internal virtual bool IsBorrowed(string id) => false;
+    internal abstract void CloseTarget(string id);
+    /// <summary>The tab is gone: closes the connection to it.</summary>
+    internal abstract void Forget(BrowserConn c);
+    internal abstract void RememberClosed(string url, string title);
+    /// <summary>News about every tab in the browser ("Target.…"), other users' tabs included: a listener answers only for its own.</summary>
+    internal abstract void Listen(Action<string, JsonObject> on);
+    internal abstract void Unlisten(Action<string, JsonObject> on);
+    /// <summary>One user less. Returns true when the browser closes now, together with all of its tabs.</summary>
+    public abstract bool Leave();
+
+    /// <summary>For <see cref="Identify"/>: what this browser says of itself, or what Chrome on a phone does.</summary>
+    private protected static JsonObject Identity(string userAgent, bool phone)
+    {
+        var version = System.Text.RegularExpressions.Regex.Match(userAgent, @"Chrome/(\d+)").Groups[1].Value;
+        var o = new JsonObject { ["userAgent"] = userAgent };
+        if (phone && version.Length > 0)
+        {
+            // What Chrome on a phone says of itself, in the address of the browser and in its newer, separate form.
+            JsonObject Brand(string name, string v) => new() { ["brand"] = name, ["version"] = v };
+            o["userAgent"] = $"Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/{version}.0.0.0 Mobile Safari/537.36";
+            o["platform"] = "Linux armv81";
+            o["userAgentMetadata"] = new JsonObject
+            {
+                ["brands"] = new JsonArray(Brand("Chromium", version), Brand("Google Chrome", version), Brand("Not_A Brand", "99")),
+                ["platform"] = "Android", ["platformVersion"] = "15.0.0", ["architecture"] = "", ["model"] = "", ["mobile"] = true,
+            };
+        }
+        return o;
+    }
+}
+
 /// <summary>
 /// The separate browser itself: one running Edge (or Chrome) per profile, without a window, shared by everyone who needs
 /// it: the phones that view it (<see cref="RemoteBrowser"/>) and tabs that work in the background
 /// (<see cref="BackgroundTab"/>). It opens for the first one and closes after the last one has left, so all of them see
 /// the same logins. Each one has tabs of its own and never touches the others'.
 /// </summary>
-public sealed class BrowserHost
+public sealed class BrowserHost : TabHost
 {
     /// <summary>Edge's profile; Chrome's is next to it. Settable for the tests, which must never run on the user's profile (the logins live there).</summary>
     public static string ProfileDir { get; set; } =
@@ -33,7 +87,7 @@ public sealed class BrowserHost
 
     private readonly string _profile;
     /// <summary>"edge" or "chrome".</summary>
-    public string Kind { get; }
+    public override string Kind { get; }
     private readonly Process _proc;
     /// <summary>The browser's real process: Edge hands over to another process right after it starts, and ours ends.</summary>
     private Process? _main;
@@ -51,9 +105,9 @@ public sealed class BrowserHost
     private readonly List<Action<string, JsonObject>> _listeners = new();
 
     /// <summary>The browser ended while it was in use: it crashed, was closed from outside, or moves to a window.</summary>
-    public event Action? Ended;
+    public override event Action? Ended;
 
-    public bool Alive => _alive;
+    public override bool Alive => _alive;
 
     private BrowserHost(string profile, string exe, Process proc, int port)
     {
@@ -124,7 +178,7 @@ public sealed class BrowserHost
     }
 
     /// <summary>One user less. Returns true when the browser closes now, together with all of its tabs.</summary>
-    public bool Leave()
+    public override bool Leave()
     {
         lock (_gate)
             if (--_users > 0) return _closing != null;
@@ -236,7 +290,7 @@ public sealed class BrowserHost
     private const int MaxClosed = 25;
     private static readonly Dictionary<string, List<ClosedTab>> Closed = new(StringComparer.OrdinalIgnoreCase);
 
-    internal void RememberClosed(string url, string title)
+    internal override void RememberClosed(string url, string title)
     {
         if (!BrowserPages.IsWeb(url)) return;
         lock (Closed)
@@ -272,7 +326,7 @@ public sealed class BrowserHost
     private static readonly Dictionary<string, List<Download>> Downloaded = new(StringComparer.OrdinalIgnoreCase);
 
     /// <summary>A download began or ended.</summary>
-    internal event Action<Download>? DownloadChanged;
+    internal override event Action<Download>? DownloadChanged;
 
     /// <summary>The newest first.</summary>
     public static List<Download> DownloadsOf(string exe)
@@ -460,7 +514,7 @@ public sealed class BrowserHost
     // ---------------------------------------------------------------- tabs, for whoever uses the browser
 
     /// <summary>Opens an empty tab and connects to it. The size is in page pixels.</summary>
-    internal async Task<BrowserConn> CreateTab(int w, int h, Action<BrowserConn, string, JsonObject> onEvent)
+    internal override async Task<BrowserConn> CreateTab(int w, int h, Action<BrowserConn, string, JsonObject> onEvent)
     {
         // Always in a (hidden) window of its own. Only one tab in a window is drawn, and without this a new tab lands in
         // whichever window was opened last: the other phone's, whose picture would freeze.
@@ -474,7 +528,7 @@ public sealed class BrowserHost
     }
 
     /// <summary>Connects to a tab that is already open (one that a page opened).</summary>
-    internal async Task<BrowserConn> Attach(string id, Action<BrowserConn, string, JsonObject> onEvent)
+    internal override async Task<BrowserConn> Attach(string id, Action<BrowserConn, string, JsonObject> onEvent)
     {
         var c = new BrowserConn(id, _cts.Token, onEvent);
         lock (_conns) _conns.Add(c);
@@ -490,32 +544,15 @@ public sealed class BrowserHost
     }
 
     /// <summary>What sites are told from the next page on: that the tab is a phone, or a computer as always.</summary>
-    internal void Identify(BrowserConn c, bool phone)
-    {
-        var version = System.Text.RegularExpressions.Regex.Match(_userAgent, @"Chrome/(\d+)").Groups[1].Value;
-        var o = new JsonObject { ["userAgent"] = _userAgent };
-        if (phone && version.Length > 0)
-        {
-            // What Chrome on a phone says of itself, in the address of the browser and in its newer, separate form.
-            JsonObject Brand(string name, string v) => new() { ["brand"] = name, ["version"] = v };
-            o["userAgent"] = $"Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/{version}.0.0.0 Mobile Safari/537.36";
-            o["platform"] = "Linux armv81";
-            o["userAgentMetadata"] = new JsonObject
-            {
-                ["brands"] = new JsonArray(Brand("Chromium", version), Brand("Google Chrome", version), Brand("Not_A Brand", "99")),
-                ["platform"] = "Android", ["platformVersion"] = "15.0.0", ["architecture"] = "", ["model"] = "", ["mobile"] = true,
-            };
-        }
-        c.Fire("Emulation.setUserAgentOverride", o);
-    }
+    internal override void Identify(BrowserConn c, bool phone) => c.Fire("Emulation.setUserAgentOverride", Identity(_userAgent, phone));
 
     /// <summary>Someone here uses this tab.</summary>
-    internal bool HasTab(string id) { lock (_conns) return _conns.Any(c => c.Id == id); }
+    internal override bool HasTab(string id) { lock (_conns) return _conns.Any(c => c.Id == id); }
 
-    internal void CloseTarget(string id) => _browser.Fire("Target.closeTarget", new JsonObject { ["targetId"] = id });
+    internal override void CloseTarget(string id) => _browser.Fire("Target.closeTarget", new JsonObject { ["targetId"] = id });
 
     /// <summary>The tab is gone: closes the connection to it.</summary>
-    internal void Forget(BrowserConn c)
+    internal override void Forget(BrowserConn c)
     {
         lock (_conns) _conns.Remove(c);
         c.Close();
@@ -524,8 +561,8 @@ public sealed class BrowserHost
     /// <summary>
     /// News about every tab in the browser ("Target.…"), other users' tabs included: a listener answers only for its own.
     /// </summary>
-    internal void Listen(Action<string, JsonObject> on) { lock (_listeners) _listeners.Add(on); }
-    internal void Unlisten(Action<string, JsonObject> on) { lock (_listeners) _listeners.Remove(on); }
+    internal override void Listen(Action<string, JsonObject> on) { lock (_listeners) _listeners.Add(on); }
+    internal override void Unlisten(Action<string, JsonObject> on) { lock (_listeners) _listeners.Remove(on); }
 
     private void OnEvent(BrowserConn self, string method, JsonObject p)
     {
@@ -687,10 +724,15 @@ public sealed class BrowserHost
     private static extern bool AssignProcessToJobObject(IntPtr job, IntPtr process);
 }
 
-/// <summary>One connection to the browser's control interface: to the browser itself, or to one tab.</summary>
-internal sealed class BrowserConn(string id, CancellationToken stop, Action<BrowserConn, string, JsonObject> onEvent, Action? onEnd = null)
+/// <summary>
+/// One connection to the browser's control interface: to the browser itself, or to one tab. With <paramref name="via"/> the
+/// messages go that way (through the extension in the everyday browser), and what comes back is given to <see cref="Deliver"/>.
+/// </summary>
+internal sealed class BrowserConn(string id, CancellationToken stop, Action<BrowserConn, string, JsonObject> onEvent, Action? onEnd = null, Func<JsonObject, Task>? via = null)
 {
     public string Id { get; } = id;
+    /// <summary>The page's own frame, as the browser numbers frames. In the separate browser it has the tab's number.</summary>
+    public string Frame = id;
     public string Url = "", Title = "";
     public PageState Page { get; } = new();
     /// <summary>News from frames of other sites in the page: each has a "session" of its own on this connection.</summary>
@@ -726,6 +768,11 @@ internal sealed class BrowserConn(string id, CancellationToken stop, Action<Brow
 
     public async Task Send(JsonObject msg)
     {
+        if (via != null)
+        {
+            await via(msg).ConfigureAwait(false);
+            return;
+        }
         var bytes = Encoding.UTF8.GetBytes(msg.ToJsonString());
         await _gate.WaitAsync().ConfigureAwait(false);
         try { await _ws.SendAsync(bytes, WebSocketMessageType.Text, true, stop).ConfigureAwait(false); }
@@ -742,6 +789,28 @@ internal sealed class BrowserConn(string id, CancellationToken stop, Action<Brow
         return r["result"]?["value"]?.ToString() ?? "";
     }
 
+    /// <summary>An answer, or news, from the browser.</summary>
+    public void Deliver(JsonObject o)
+    {
+        if (o["id"] is JsonNode idNode)
+        {
+            TaskCompletionSource<JsonObject>? tcs;
+            lock (_calls) _calls.Remove(idNode.GetValue<int>(), out tcs);
+            tcs?.TrySetResult(o);
+        }
+        else if (o["method"]?.GetValue<string>() is { } method)
+        {
+            // One bad event must not end the connection.
+            try
+            {
+                var p = o["params"] as JsonObject ?? new JsonObject();
+                if (o["sessionId"]?.GetValue<string>() is { } session) OnFrameEvent?.Invoke(session, method, p);
+                else onEvent(this, method, p);
+            }
+            catch (Exception ex) { Log.Write("browser event: " + ex.Message); }
+        }
+    }
+
     private async Task ReadLoop()
     {
         var buf = new byte[1 << 20];
@@ -756,24 +825,7 @@ internal sealed class BrowserConn(string id, CancellationToken stop, Action<Brow
                 if (!r.EndOfMessage) continue;
                 var o = JsonNode.Parse(msg.GetBuffer().AsSpan(0, (int)msg.Length)) as JsonObject;
                 msg.SetLength(0);
-                if (o == null) continue;
-                if (o["id"] is JsonNode idNode)
-                {
-                    TaskCompletionSource<JsonObject>? tcs;
-                    lock (_calls) _calls.Remove(idNode.GetValue<int>(), out tcs);
-                    tcs?.TrySetResult(o);
-                }
-                else if (o["method"]?.GetValue<string>() is { } method)
-                {
-                    // One bad event must not end the connection.
-                    try
-                    {
-                        var p = o["params"] as JsonObject ?? new JsonObject();
-                        if (o["sessionId"]?.GetValue<string>() is { } session) OnFrameEvent?.Invoke(session, method, p);
-                        else onEvent(this, method, p);
-                    }
-                    catch (Exception ex) { Log.Write("browser event: " + ex.Message); }
-                }
+                if (o != null) Deliver(o);
             }
         }
         catch (Exception ex) { if (!stop.IsCancellationRequested) Log.Write("browser read: " + ex.Message); }

@@ -13,6 +13,41 @@ namespace BtBridge.Core;
 /// </summary>
 public static class AppWindows
 {
+    /// <summary>Windows that this program hid (see <see cref="HideAsync"/>). They aren't for anybody to see, also not in the list.</summary>
+    private static readonly HashSet<IntPtr> Hidden = new();
+
+    /// <summary>
+    /// Makes a minimized window, which has <paramref name="mark"/> in its title, one that is open and drawn, but can't be seen: it is
+    /// transparent, and outside of the screen. Nothing comes to the front meanwhile. False: there is no such window.
+    /// </summary>
+    public static async Task<bool> HideAsync(string mark)
+    {
+        for (int i = 0; i < 30; i++, await Task.Delay(100).ConfigureAwait(false))
+        {
+            var found = IntPtr.Zero;
+            Native.EnumWindows((h, _) =>
+            {
+                if (!Native.Title(h).Contains(mark, StringComparison.Ordinal)) return true;
+                found = h;
+                return false;
+            }, IntPtr.Zero);
+            if (found == IntPtr.Zero) continue;
+            lock (Hidden)
+            {
+                Hidden.RemoveWhere(h => !Native.IsWindow(h));
+                Hidden.Add(found);
+            }
+            Native.SetWindowLong(found, Native.GWL_EXSTYLE, Native.GetWindowLong(found, Native.GWL_EXSTYLE) | Native.WS_EX_LAYERED);
+            // Not seen: let it stay minimized.
+            if (!Native.SetLayeredWindowAttributes(found, 0, 0, Native.LWA_ALPHA)) return false;
+            Native.ShowWindow(found, Native.SW_SHOWNOACTIVATE);
+            Native.SetWindowPos(found, Native.HWND_BOTTOM, -20_000, -20_000, 0, 0, Native.SWP_NOSIZE | Native.SWP_NOACTIVATE);
+            Native.OffTaskbar(found);
+            return true;
+        }
+        return false;
+    }
+
     /// <summary>Visible top-level windows with a title, the way the taskbar shows them.</summary>
     public static JsonArray List()
     {
@@ -23,6 +58,7 @@ public static class AppWindows
             if (!Native.IsWindowVisible(h) || Native.GetWindow(h, Native.GW_OWNER) != IntPtr.Zero) return true;
             if ((Native.GetWindowLong(h, Native.GWL_EXSTYLE) & Native.WS_EX_TOOLWINDOW) != 0) return true;
             if (Native.IsCloaked(h)) return true;
+            lock (Hidden) if (Hidden.Contains(h)) return true;
             var title = Native.Title(h);
             if (title.Length == 0) return true;
             Native.GetWindowThreadProcessId(h, out var pid);
@@ -576,7 +612,8 @@ public static class Native
     }
 
     public const int GWL_STYLE = -16, WS_CAPTION = 0x00C00000;
-    public const int GW_OWNER = 4, GWL_EXSTYLE = -20, WS_EX_TOOLWINDOW = 0x80, SW_SHOWNOACTIVATE = 4, WS_EX_LAYOUTRTL = 0x400000;
+    public const int GW_OWNER = 4, GWL_EXSTYLE = -20, WS_EX_TOOLWINDOW = 0x80, SW_SHOWNOACTIVATE = 4, WS_EX_LAYOUTRTL = 0x400000, WS_EX_LAYERED = 0x80000;
+    public const uint LWA_ALPHA = 2;
     public const uint SWP_NOSIZE = 1, SWP_NOMOVE = 2, SWP_NOACTIVATE = 0x10;
     public static readonly IntPtr HWND_BOTTOM = new(1);
     public const uint PW_CLIENTONLY = 1, PW_RENDERFULLCONTENT = 2;
@@ -628,6 +665,28 @@ public static class Native
     [DllImport("user32.dll")] public static extern bool IsIconic(IntPtr h);
     [DllImport("user32.dll")] public static extern IntPtr GetWindow(IntPtr h, int cmd);
     [DllImport("user32.dll")] public static extern int GetWindowLong(IntPtr h, int i);
+    [DllImport("user32.dll")] public static extern int SetWindowLong(IntPtr h, int i, int value);
+    [DllImport("user32.dll")] public static extern bool SetLayeredWindowAttributes(IntPtr h, uint color, byte alpha, uint flags);
+
+    [ComImport, Guid("56FDF342-FD6D-11d0-958A-006097C9A090"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    private interface ITaskbarList
+    {
+        void HrInit();
+        void AddTab(IntPtr h);
+        void DeleteTab(IntPtr h);
+    }
+
+    /// <summary>Takes a window's button off the taskbar. The window itself doesn't change.</summary>
+    public static void OffTaskbar(IntPtr h)
+    {
+        try
+        {
+            var bar = (ITaskbarList)Activator.CreateInstance(Type.GetTypeFromCLSID(new Guid("56FDF344-FD6D-11d0-958A-006097C9A090"))!)!;
+            bar.HrInit();
+            bar.DeleteTab(h);
+        }
+        catch (Exception ex) { Log.Write("taskbar: " + ex.Message); }
+    }
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern int GetWindowText(IntPtr h, StringBuilder s, int n);
     [DllImport("user32.dll")] public static extern int GetWindowTextLength(IntPtr h);
     [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr h, out uint pid);

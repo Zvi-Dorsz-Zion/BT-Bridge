@@ -38,6 +38,7 @@ internal sealed class PageWatch
     private const string World = "btb";
     private readonly BrowserConn _tab;
     private readonly Action<JsonObject> _news;
+    private readonly bool _shared;
 
     /// <summary>One frame's own world: the connection to it, and its number there.</summary>
     private sealed record Place(string? Session, int Context);
@@ -47,8 +48,10 @@ internal sealed class PageWatch
     private volatile Place? _editor, _list;
 
     /// <param name="news">Gets {"edit":…}, {"select":…} or {"pull":…}, as they go to the viewer.</param>
-    public PageWatch(BrowserConn tab, Action<JsonObject> news)
+    /// <param name="shared">The tab is the user's own, and they may use it at the same time: what their mouse does is left alone.</param>
+    public PageWatch(BrowserConn tab, Action<JsonObject> news, bool shared = false)
     {
+        _shared = shared;
         _tab = tab;
         _news = news;
     }
@@ -57,7 +60,7 @@ internal sealed class PageWatch
     {
         _tab.OnFrameEvent += OnEvent;
         _tab.Fire("Target.setAutoAttach", AttachToFrames());
-        await Install(null, _tab.Id).ConfigureAwait(false);
+        await Install(null, _tab.Frame).ConfigureAwait(false);
     }
 
     private static JsonObject AttachToFrames() => new() { ["autoAttach"] = true, ["waitForDebuggerOnStart"] = false, ["flatten"] = true };
@@ -130,9 +133,10 @@ internal sealed class PageWatch
         {
             var r = await _tab.Call("Page.createIsolatedWorld", new JsonObject { ["frameId"] = frame, ["worldName"] = World }, session).ConfigureAwait(false);
             int context = r["executionContextId"]!.GetValue<int>();
-            if (session == null && frame == _tab.Id) _main = new Place(null, context);
+            if (session == null && frame == _tab.Frame) _main = new Place(null, context);
             await _tab.Call("Runtime.addBinding", new JsonObject { ["name"] = World, ["executionContextId"] = context }, session).ConfigureAwait(false);
-            await Run(new Place(session, context), Script).ConfigureAwait(false);
+            lock (_places) _places.Add(new Place(session, context));
+            await Run(new Place(session, context), (_shared ? "window.btbShared=1;" : "") + Script).ConfigureAwait(false);
         }
         catch { } // the frame went on to another page meanwhile, and that one gets its own
     }
@@ -144,6 +148,20 @@ internal sealed class PageWatch
             ["expression"] = expr, ["contextId"] = at.Context, ["returnByValue"] = true,
         }, at.Session).ConfigureAwait(false);
         return r["result"]?["value"]?.ToString() ?? "";
+    }
+
+    /// <summary>Everywhere the script runs. Some of these are gone.</summary>
+    private readonly HashSet<Place> _places = new();
+
+    /// <summary>
+    /// The page stays open for the user, without a viewer: the script lets go of it. Otherwise lists in it wouldn't open on the computer.
+    /// </summary>
+    public void Release()
+    {
+        Place[] all;
+        lock (_places) { all = _places.ToArray(); _places.Clear(); }
+        foreach (var at in all)
+            _ = Run(at, "window.btbFind&&btbFind('',0);window.btbOff=1").ContinueWith(t => t.Exception, TaskContinuationOptions.OnlyOnFaulted);
     }
 
     /// <summary>
@@ -162,7 +180,7 @@ internal sealed class PageWatch
             catch (Exception ex) when (i == 0 && ex is IOException or JsonException)
             {
                 // Not there yet (the page has just opened).
-                await Install(null, _tab.Id).ConfigureAwait(false);
+                await Install(null, _tab.Frame).ConfigureAwait(false);
             }
     }
 
@@ -182,7 +200,7 @@ internal sealed class PageWatch
     /// </summary>
     private const string Script = """
         (()=>{
-        if(window.btbOn)return;window.btbOn=1;
+        window.btbOff=0;if(window.btbOn)return;window.btbOn=1;
         const say=o=>{try{btb(JSON.stringify(o))}catch(e){}};
         const now=()=>performance.now();
         const active=()=>{let e=document.activeElement;while(e&&e.shadowRoot&&e.shadowRoot.activeElement)e=e.shadowRoot.activeElement;return e};
@@ -206,7 +224,8 @@ internal sealed class PageWatch
         addEventListener('pointerdown',e=>{if(e.isTrusted)tap=now()},true);
         addEventListener('click',e=>{if(e.isTrusted&&kind(active())&&e.composedPath().includes(active()))later()},true);
         let sel=null;
-        const list=e=>{const s=e.composedPath()[0];return e.isTrusted&&s instanceof HTMLSelectElement&&!s.disabled&&!s.multiple&&s.size<2?s:null};
+        let by='';addEventListener('pointerdown',e=>{by=e.pointerType},true);
+        const list=e=>{const s=e.composedPath()[0];return !window.btbOff&&!(window.btbShared&&by!=='touch')&&e.isTrusted&&s instanceof HTMLSelectElement&&!s.disabled&&!s.multiple&&s.size<2?s:null};
         addEventListener('mousedown',e=>{const s=list(e);if(s){e.preventDefault();s.focus({preventScroll:true})}},true);
         addEventListener('click',e=>{
           const s=list(e);if(!s)return;

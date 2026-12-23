@@ -264,6 +264,9 @@ public sealed class SettingsWindow : DialogBase
         var browser = new Button { Content = "הדפדפן הנפרד: חשבון ובחירת דפדפן…", HorizontalAlignment = HorizontalAlignment.Left, Margin = new Thickness(0, 6, 0, 0) };
         browser.Click += (_, _) => new SeparateBrowserWindow { Owner = this }.ShowDialog();
         Body.Children.Add(browser);
+        var everyday = new Button { Content = "הדפדפן הרגיל בטלפון: הוספת התוסף…", HorizontalAlignment = HorizontalAlignment.Left, Margin = new Thickness(0, 6, 0, 0) };
+        everyday.Click += (_, _) => new EverydayBrowserWindow { Owner = this }.ShowDialog();
+        Body.Children.Add(everyday);
 
         Body.Children.Add(Text("מכשירים מוכרים (מתחברים בלי סיסמה)", bold: true, top: 14));
         Body.Children.Add(_trusted);

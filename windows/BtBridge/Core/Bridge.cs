@@ -379,7 +379,7 @@ public sealed class Bridge : IRequestHandler
     /// A phone is browsing through this computer, and the internet comes over the Wi-Fi: joining the phone's own network
     /// would leave the computer, and the browsing, without it (PROTOCOL.md section 8).
     /// </summary>
-    private bool BrowsingOverWifi => (BrowserHost.AnyUsed || Sessions.Any(x => x.Net?.Busy == true)) && WifiLinks.InternetOnWifi();
+    private bool BrowsingOverWifi => (BrowserHost.AnyUsed || EverydayBrowser.AnyUsed || Sessions.Any(x => x.Net?.Busy == true)) && WifiLinks.InternetOnWifi();
 
     private async Task JoinDirect(Session s, string ssid, string pass)
     {
@@ -493,12 +493,17 @@ public sealed class Bridge : IRequestHandler
                     RemoteBrowser b;
                     try
                     {
-                        b = await RemoteBrowser.StartAsync(Settings.Browser, Settings.DownloadDir, Settings.BrowserHome, vw, vh,
+                        // "pc": the user's everyday browser, through the extension in it, and not the separate one.
+                        if (req["pc"]?.GetValue<string>() is { } pc)
+                            b = await EverydayBrowser.ViewAsync(pc, req["tab"]?.GetValue<int>(), req["copy"]?.GetValue<bool>() == true, Settings.BrowserHome, vw, vh,
+                                touch: req["touch"]?.GetValue<bool>() == true, ui: ui, sites: new SiteChoices(Settings.IsMobileSite, Settings.SetMobileSite),
+                                live: req["live"]?.GetValue<bool>() == true);
+                        else b = await RemoteBrowser.StartAsync(Settings.Browser, Settings.DownloadDir, Settings.BrowserHome, vw, vh,
                             touch: req["touch"]?.GetValue<bool>() == true, withTabs: req["tabs"]?.GetValue<bool>() == true,
                             ui: ui, sites: new SiteChoices(Settings.IsMobileSite, Settings.SetMobileSite), live: req["live"]?.GetValue<bool>() == true);
                     }
                     catch { s.ForgetCancel(id); throw; }
-                    src = new ScreenSource(s, id, b, b, Codec, req) { Program = "דפדפן נפרד", Owned = b };
+                    src = new ScreenSource(s, id, b, b, Codec, req) { Program = req["pc"] != null ? "הדפדפן הרגיל" : "דפדפן נפרד", Owned = b };
                     b.PageChanged += (url, title) => src.Info(new JsonObject { ["url"] = url, ["title"] = title });
                     b.TabsChanged += tabs => src.Info(new JsonObject { ["tabs"] = tabs });
                     b.PageNews += src.Info;
@@ -534,6 +539,7 @@ public sealed class Bridge : IRequestHandler
                         return null;
                     }
                     rb.PushTabs(force: true); // the viewer is listening only now
+                    rb.PushAddress();
                     rb.PushPage(force: true);
                     rb.PushLive(force: true);
                 }
@@ -542,10 +548,18 @@ public sealed class Bridge : IRequestHandler
             }
             case "windows":
                 return new JsonObject { ["ok"] = true, ["items"] = AppWindows.List(), ["browser"] = BrowserHost.FindBrowser(Settings.Browser) != null };
+            case "pc-tabs":
+                if (!Settings.AllowControl)
+                    throw new RemoteException("denied", "השליטה במחשב הזה כבויה בהגדרות של גשר בלוטוס במחשב");
+                return await EverydayBrowser.TabsAsync();
             case "window-url":
                 if (!Settings.AllowControl)
                     throw new RemoteException("denied", "השליטה במחשב הזה כבויה בהגדרות של גשר בלוטוס במחשב");
-                return new JsonObject { ["ok"] = true, ["url"] = AppWindows.AddressOf(new IntPtr(req["h"]?.GetValue<long>() ?? 0)) ?? "" };
+            {
+                // The extension knows the whole address, if it is there. The address field leaves out its beginning.
+                var h = new IntPtr(req["h"]?.GetValue<long>() ?? 0);
+                return new JsonObject { ["ok"] = true, ["url"] = await EverydayBrowser.AddressIn(Native.Title(h)) ?? AppWindows.AddressOf(h) ?? "" };
+            }
             case "pages" or "bookmark":
                 if (!Settings.AllowControl)
                     throw new RemoteException("denied", "השליטה במחשב הזה כבויה בהגדרות של גשר בלוטוס במחשב");

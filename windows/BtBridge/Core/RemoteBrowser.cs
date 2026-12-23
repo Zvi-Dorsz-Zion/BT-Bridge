@@ -6,14 +6,15 @@ namespace BtBridge.Core;
 public sealed record SiteChoices(Func<string, bool> IsMobile, Action<string, bool> SetMobile);
 
 /// <summary>
-/// One phone's view of the separate browser, which only it sees and controls (PROTOCOL.md section 7, "browser").
+/// One phone's view of the separate browser, which only it sees and controls (PROTOCOL.md section 7, "browser"), or of the computer's
+/// everyday browser (<see cref="EverydayBrowser"/>), with the same engine.
 /// The browser itself is shared (<see cref="BrowserHost"/>); the tabs here belong to this viewer alone. It is driven
 /// through its built-in remote control interface: it sends the page as pictures and takes taps and typing directly.
 /// The user's screen, mouse and own browser are not touched. Browsing uses this computer's internet connection.
 /// </summary>
 public sealed class RemoteBrowser : IScreenGrabber, IInputSink, IDisposable
 {
-    private readonly BrowserHost _host;
+    private readonly TabHost _host;
     private volatile BrowserConn _active = null!;
     private readonly List<BrowserConn> _tabs = new();
     private readonly HashSet<string> _attaching = new();
@@ -64,7 +65,7 @@ public sealed class RemoteBrowser : IScreenGrabber, IInputSink, IDisposable
 
     public string Url { get; private set; } = "";
 
-    private RemoteBrowser(BrowserHost host, string home, bool withTabs, int vw, int vh, bool touch, bool ui, SiteChoices? sites, bool live)
+    private RemoteBrowser(TabHost host, string home, bool withTabs, int vw, int vh, bool touch, bool ui, SiteChoices? sites, bool live)
     {
         _host = host;
         _home = home;
@@ -86,15 +87,21 @@ public sealed class RemoteBrowser : IScreenGrabber, IInputSink, IDisposable
     /// <paramref name="live"/>: it draws a live copy of the page instead of pictures. Only together with touch and ui.
     /// </summary>
     public static async Task<RemoteBrowser> StartAsync(string prefer, string downloadDir, string startUrl, int vw, int vh, bool touch = false,
-        bool withTabs = false, bool ui = false, SiteChoices? sites = null, bool live = false)
+        bool withTabs = false, bool ui = false, SiteChoices? sites = null, bool live = false) =>
+        await StartIn(await BrowserHost.UseAsync(prefer, downloadDir), startUrl, vw, vh, touch, withTabs, ui, sites, live).ConfigureAwait(false);
+
+    /// <summary>The same in this browser. <paramref name="first"/>: the first page, if not the usual one. <paramref name="tab"/>: a tab that is open there already.</summary>
+    internal static async Task<RemoteBrowser> StartIn(TabHost host, string startUrl, int vw, int vh, bool touch, bool withTabs, bool ui,
+        SiteChoices? sites, bool live, string? first = null, string? tab = null)
     {
-        var b = new RemoteBrowser(await BrowserHost.UseAsync(prefer, downloadDir), startUrl, withTabs, vw, vh, touch, ui, sites, live);
+        var b = new RemoteBrowser(host, startUrl, withTabs, vw, vh, touch, ui, sites, live);
         try
         {
             b._host.Listen(b.OnBrowserEvent);
             b._host.Ended += b.OnHostEnded;
             if (ui) b._host.DownloadChanged += b.OnDownload;
-            await b.NewTab(null);
+            if (tab != null) await b.Borrow(tab);
+            else await b.NewTab(first);
             return b;
         }
         catch { b.Dispose(); throw; }
@@ -125,7 +132,7 @@ public sealed class RemoteBrowser : IScreenGrabber, IInputSink, IDisposable
                 {
                     // Over a copy the viewer's finger moves the copy, and it knows by itself when that is at its top.
                     if (c == _active && !(Copies(c) && o["pull"] != null)) PageNews?.Invoke(o);
-                });
+                }, shared: _host.IsBorrowed(c.Id));
                 if (_live)
                 {
                     c.Page.Live = new LivePage(c, Shrink);
@@ -148,6 +155,30 @@ public sealed class RemoteBrowser : IScreenGrabber, IInputSink, IDisposable
             Forget(c);
             throw;
         }
+    }
+
+    /// <summary>Shows a tab that the user has open. It goes on from where it is: nothing is loaded again.</summary>
+    private async Task Borrow(string id)
+    {
+        var c = await TakeTab(id).ConfigureAwait(false);
+        var r = await c.Call("Page.getFrameTree").ConfigureAwait(false);
+        if (r["frameTree"]?["frame"] is JsonObject frame)
+        {
+            c.Url = frame["url"]?.GetValue<string>() ?? "";
+            // As if it had just opened: whether it can be copied is known from that.
+            c.Page.Live?.OnEvent(null, "Page.frameNavigated", new JsonObject { ["frame"] = frame.DeepClone() });
+        }
+        c.Title = await c.Eval("document.title").ConfigureAwait(false);
+        Select(c);
+        await ReadHistory(c).ConfigureAwait(false);
+    }
+
+    /// <summary>The user's own tab goes back to how it was before the phone.</summary>
+    private void GiveBack(BrowserConn c)
+    {
+        if (!_host.IsBorrowed(c.Id)) return;
+        c.Page.Live?.Stop();
+        c.Page.Watch?.Release();
     }
 
     private JsonObject Size(BrowserConn c) => new()
@@ -270,7 +301,7 @@ public sealed class RemoteBrowser : IScreenGrabber, IInputSink, IDisposable
         }
         _active = c;
         if (c.Page.W != _vw || c.Page.H != _vh) c.Fire("Emulation.setDeviceMetricsOverride", Size(c));
-        c.Fire("Page.bringToFront");
+        _host.Front(c);
         Show(c);
         Url = c.Url;
         PageChanged?.Invoke(c.Url, c.Title);
@@ -293,6 +324,9 @@ public sealed class RemoteBrowser : IScreenGrabber, IInputSink, IDisposable
         lock (_tabs) last = _tabs.Count == 1 && _tabs[0].Id == id;
         // The viewer always has a tab to show: a fresh one comes first.
         if (last) await NewTab(null).ConfigureAwait(false);
+        BrowserConn? c;
+        lock (_tabs) c = _tabs.FirstOrDefault(x => x.Id == id);
+        if (c != null) GiveBack(c);
         _host.CloseTarget(id);
     }
 
@@ -507,7 +541,7 @@ public sealed class RemoteBrowser : IScreenGrabber, IInputSink, IDisposable
     {
         c.Page.Live?.OnEvent(null, method, p);
         c.Page.Watch?.OnEvent(null, method, p);
-        bool main = p["frameId"]?.GetValue<string>() == c.Id;
+        bool main = p["frameId"]?.GetValue<string>() == c.Frame;
         switch (method)
         {
             case "Page.frameStartedLoading" when main:
@@ -543,6 +577,12 @@ public sealed class RemoteBrowser : IScreenGrabber, IInputSink, IDisposable
                 return;
         }
         if (c == _active) PushPage();
+    }
+
+    /// <summary>Tells the viewer the address again. A tab that was open before it came has no news of its own to tell.</summary>
+    public void PushAddress()
+    {
+        if (Url.Length > 0) PageChanged?.Invoke(Url, _active.Title);
     }
 
     /// <summary>Tells the viewer about the page it sees (only when something changed).</summary>
@@ -625,7 +665,7 @@ public sealed class RemoteBrowser : IScreenGrabber, IInputSink, IDisposable
     private void OnDownload(BrowserHost.Download d)
     {
         // Of another viewer's tab. One that began in a frame, or in a tab that closed itself, may be anyone's.
-        lock (_tabs) if (_disposed || (_tabs.All(t => t.Id != d.Frame) && _host.HasTab(d.Frame))) return;
+        lock (_tabs) if (_disposed || (_tabs.All(t => t.Frame != d.Frame) && _host.HasTab(d.Frame))) return;
         PageNews?.Invoke(new JsonObject { ["download"] = BrowserPages.ToJson(d) });
     }
 
@@ -930,7 +970,11 @@ public sealed class RemoteBrowser : IScreenGrabber, IInputSink, IDisposable
             _disposed = true;
             mine = _tabs.ToArray();
         }
-        foreach (var c in mine) c.Page.Live?.Dispose();
+        foreach (var c in mine)
+        {
+            GiveBack(c);
+            c.Page.Live?.Dispose();
+        }
         _host.Ended -= OnHostEnded;
         _host.DownloadChanged -= OnDownload;
         foreach (var c in mine) RememberClosed(c);

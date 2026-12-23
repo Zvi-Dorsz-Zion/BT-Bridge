@@ -80,6 +80,9 @@ public partial class App : Application
         // A click on a phone notification opens the list, to answer or open it; any other message opens the main window.
         _tray.BalloonTipClicked += (_, _) => { if (_noteBalloon) ShowNotes(); else ShowMain(); };
 
+        // The extension in the user's everyday browser, if they have it.
+        Task.Run(EverydayBrowser.Resume);
+
         // "Send to → גשר בלוטוס" from File Explorer.
         ShellSend.Sync(Core.Settings.SendToMenu);
         ShellSend.Listen(files => Dispatcher.BeginInvoke(() => SendFromShell(files)));
