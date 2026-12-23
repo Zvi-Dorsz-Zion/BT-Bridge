@@ -36,6 +36,9 @@
   <ItemGroup Condition="Exists('..\..\maker\dist\maker.html')">
     <EmbeddedResource Include="..\..\maker\dist\maker.html" LogicalName="maker.html" />
   </ItemGroup>
+  <ItemGroup Condition="Exists('..\..\maker\dist\edit.html')">
+    <EmbeddedResource Include="..\..\maker\dist\edit.html" LogicalName="edit.html" />
+  </ItemGroup>
 
   <!-- What runs inside the page for the live copy of it (Core\LivePage.cs). -->
   <ItemGroup>

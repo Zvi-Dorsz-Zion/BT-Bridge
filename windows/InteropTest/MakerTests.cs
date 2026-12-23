@@ -67,7 +67,7 @@ static class MakerTests
                 Console.WriteLine($"{a.Url} | {a.Name} | {a.Icon?[..Math.Min(40, a.Icon.Length)]} {a.Icon?.Length}");
             }
         }
-        Console.WriteLine("page in the program: " + (SiteMaker.Available ? "yes" : "no"));
+        Console.WriteLine("page in the program: " + (SiteMaker.Available ? "yes" : "no") + ", editor: " + (SiteMaker.EditorAvailable ? "yes" : "no"));
         Console.WriteLine(fails == 0 ? "MAKER-OK" : $"MAKER-FAILED {fails}");
         return fails == 0 ? 0 : 1;
     }

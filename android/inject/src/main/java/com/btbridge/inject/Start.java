@@ -51,6 +51,9 @@ public final class Start extends ContentProvider {
         log("ready, port " + local.port());
 
         Handler main = new Handler(Looper.getMainLooper());
+        // The bridge may need time to wake up, and the first request comes soon.
+        way.hold(local);
+        main.postDelayed(() -> way.let(local), 30_000);
         // When the phone moves to another network Android puts its own selector back.
         c.registerReceiver(new BroadcastReceiver() {
             @Override

@@ -1,0 +1,91 @@
+<!doctype html>
+<html lang="he" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<!-- Nothing here can go out: no address is allowed, not even this page's own. -->
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; form-action 'none'; base-uri 'none'">
+<title>אפליקציה דרך המחשב - גשר בלוטוס</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<main>
+  <header>
+    <h1>אפליקציה דרך המחשב</h1>
+    <p>עורכים אפליקציה קיימת לאנדרואיד, והאינטרנט שלה מגיע מהמחשב. בטלפון צריכה להיות מותקנת גם האפליקציה "גשר בלוטוס", והמחשב צריך להיות מחובר.</p>
+    <p class="quiet">הכול נעשה בדף הזה, במחשב שלך. שום דבר לא נשלח, והקובץ המקורי לא משתנה.</p>
+  </header>
+
+  <section>
+    <h2>1. האפליקציה</h2>
+    <label class="button">בחר קובץ APK<input id="file" type="file" accept=".apk,.xapk,.apks,.apkm,application/vnd.android.package-archive"></label>
+    <div id="about" hidden>
+      <p><b><bdi id="fileName"></bdi></b></p>
+      <p class="quiet"><bdi id="whichApp"></bdi></p>
+      <ul id="doubts"></ul>
+    </div>
+  </section>
+
+  <section>
+    <h2>מה צפוי לעבוד</h2>
+    <p>רוב האפליקציות שמביאות מידע מהרשת, וגם אפליקציות שמציגות אתר בתוכן. גם כשיש לטלפון רק בלוטוס.</p>
+    <p>מה לא יעבוד, או יעבוד חלקית:</p>
+    <ul>
+      <li>אפליקציות שמוגנות מפני שינויים, כמו הרבה אפליקציות של בנקים ותשלומים. בדרך כלל הן לא ייפתחו.</li>
+      <li>אפליקציות של גוגל (למשל התרגום), ובאפליקציות אחרות: כניסה לחשבון גוגל, התראות ומפות של גוגל. גוגל מזהה שהחתימה השתנתה ומסרבת.</li>
+      <li>אפליקציות עם רשת משלהן: משחקים, ואפליקציות שנבנו בפלאטר. ייתכן שרק חלק מהמידע יגיע.</li>
+      <li>הורדות דרך מנהל ההורדות של אנדרואיד, ועדכונים ברקע כשהאפליקציה סגורה.</li>
+      <li>אפליקציה שמחולקת לכמה קבצים (XAPK או APKS), ואנדרואיד ישן מ-5.</li>
+    </ul>
+    <p class="quiet">הסינון שבמחשב חל גם על האפליקציה. בלי מחשב מחובר אין לה אינטרנט, חוץ מאפליקציה עם רשת משלה: היא עלולה להשתמש באינטרנט של הטלפון.</p>
+  </section>
+
+  <section>
+    <h2>2. החתימה</h2>
+    <p>כל אפליקציה באנדרואיד חתומה. עדכון מתקבל רק אם הוא חתום באותה חתימה, ולכן שומרים אותה ומשתמשים בה בכל האפליקציות שיוצרים כאן.</p>
+    <div id="signed" class="good" hidden><span id="signedName"></span><button id="another" type="button" class="plain">חתימה אחרת</button></div>
+    <div id="unsigned">
+      <label class="choice"><input type="radio" name="key" value="new" checked><span><b>ליצור לי חתימה</b>קובץ חתימה חדש יישמר במחשב.</span></label>
+      <label class="choice"><input type="radio" name="key" value="mine"><span><b>יש לי חתימה</b>קובץ ‎.jks,‏ ‎.keystore,‏ ‎.p12 או ‎.pfx.</span></label>
+      <div id="newKey">
+        <label>שם בעל החתימה<input id="owner" type="text" maxlength="60" autocomplete="off"></label>
+        <label>סיסמה לקובץ (לפחות 6 תווים)<input id="newPassword" type="password" autocomplete="new-password"></label>
+        <label>אותה סיסמה שוב<input id="newPassword2" type="password" autocomplete="new-password"></label>
+        <button id="createKey" type="button">צור חתימה ושמור את הקובץ</button>
+        <p class="quiet">כדאי לשמור עותק של הקובץ ושל הסיסמה. בלעדיהם אי אפשר לעדכן אפליקציה שכבר נוצרה, אלא רק להסיר אותה ולהתקין מחדש.</p>
+      </div>
+      <div id="myKey" hidden>
+        <label class="button">בחר קובץ חתימה<input id="keyFile" type="file" accept=".jks,.keystore,.p12,.pfx,.bks"></label> <span id="keyFileName"></span>
+        <label>הסיסמה של הקובץ<input id="password" type="password" autocomplete="off"></label>
+        <label>הסיסמה של המפתח (רק אם היא שונה)<input id="keyPassword" type="password" autocomplete="off"></label>
+        <label id="whichRow" hidden>איזו חתימה<select id="which"></select></label>
+        <button id="openKey" type="button">פתח את החתימה</button>
+      </div>
+      <label class="choice"><input type="checkbox" id="remember" checked><span>לזכור את החתימה בדפדפן הזה<small>בפעם הבאה לא צריך לבחור קובץ. מי שמשתמש בדפדפן הזה יוכל ליצור אפליקציות בחתימה שלך, אבל לא להעתיק אותה.</small></span></label>
+    </div>
+  </section>
+
+  <p id="problem" class="bad" role="alert" hidden></p>
+  <button id="make" type="button" class="main">ערוך את האפליקציה</button>
+  <p class="quiet">באפליקציה גדולה העריכה נמשכת עד כחצי דקה.</p>
+  <section id="done" class="good" hidden aria-live="polite">
+    <h2>האפליקציה מוכנה</h2>
+    <p><a id="save" class="button">שמור שוב את <bdi id="saveName"></bdi></a></p>
+    <ol>
+      <li>הקובץ נשמר בהורדות של המחשב. שולחים אותו לטלפון בגשר בלוטוס, או בכל דרך אחרת.</li>
+      <li><b>אם האפליקציה המקורית כבר מותקנת, צריך להסיר אותה קודם, והמידע שלה בטלפון נמחק.</b> אנדרואיד לא מתקין אפליקציה מעל אותה אפליקציה בחתימה אחרת.</li>
+      <li>בטלפון מקישים על הקובץ ומאשרים את ההתקנה.</li>
+      <li>בפתיחה הראשונה מאשרים את האפליקציה בגשר בלוטוס. הבקשה מופיעה אחרי כמה שניות.</li>
+    </ol>
+    <p class="quiet">האפליקציה הערוכה לא מתעדכנת מהחנות. לגרסה חדשה עורכים את הקובץ החדש באותה חתימה, ומתקינים מעל הקודמת. העריכה היא לשימוש אישי: לא מפיצים אפליקציה ערוכה של אחרים בלי רשותם.</p>
+  </section>
+</main>
+<script id="template" type="text/plain"></script>
+<script src="keys.js"></script>
+<script src="apk.js"></script>
+<script src="edit.js"></script>
+<script src="rules.js"></script>
+<script src="sign.js"></script>
+<script src="edit-page.js"></script>
+</body>
+</html>

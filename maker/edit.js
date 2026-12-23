@@ -152,6 +152,7 @@ const Edit = (() => {
   /** What is known about an app before it is changed. [stop]: why it can't be, or ''. [doubts]: why it may not work. */
   async function look(files) {
     const manifest = files.find(f => f.name === 'AndroidManifest.xml');
+    if (!manifest && files.some(f => /\.apk$/i.test(f.name))) throw new Problem('האפליקציה הזו מחולקת לכמה קבצים, ואי אפשר לערוך אותה כאן', 'parts');
     if (!manifest) throw new Problem('זה לא קובץ של אפליקציה (APK)', 'apk');
     const nodes = read(await Apk.content(manifest)), tags = nodes.filter(n => n.kind === 0x0102), root = tags[0];
     const sdk = tags.find(n => n.name === 'uses-sdk'), number = (n, name, usual) => { const x = value(n, name); return typeof x === 'number' ? x : usual; };
@@ -177,8 +178,14 @@ const Edit = (() => {
     if (tags.some(n => n.name === 'application' && /(^|\.)Protected[A-Z]\w*$/.test(value(n, 'name')))) about.doubts.push('היא מוגנת מפני שינויים, וכנראה לא תיפתח');
     if (uses('Lorg/chromium/net/CronetEngine;')) about.doubts.push('יש בה רכיב רשת של גוגל (Cronet), וייתכן שחלק מהרשת שלה לא יעבור דרך הגשר');
     if (tags.some(n => attr(n, 'sharedUserId'))) about.doubts.push('היא קשורה לאפליקציות אחרות של אותו מפתח');
+    if (about.target < 24) about.doubts.push(`היא מיועדת לאנדרואיד ישן, ואנדרואיד ${about.target < 23 ? 14 : 15} ומעלה לא מתקין אפליקציות כאלה`);
     return about;
   }
+
+  function unzip(apk) { try { return Apk.readZip(apk); } catch { throw new Problem('זה לא קובץ של אפליקציה (APK)', 'apk'); } }
+
+  /** What is known about an app, before it is changed: see look. */
+  const open = async apk => look(unzip(apk));
 
   // -------------------------------------------------------------------- the change itself
 
@@ -219,9 +226,7 @@ const Edit = (() => {
    * Returns {apk, about}. Throws a Problem when it can't be done.
    */
   async function edit(apk, part, signer, log = false) {
-    let files;
-    try { files = Apk.readZip(apk); } catch { throw new Problem('זה לא קובץ של אפליקציה (APK)', 'apk'); }
-    const about = await look(files);
+    const files = unzip(apk), about = await look(files);
     if (about.stop) throw new Problem(about.stop, 'stop');
     const ours = Apk.readZip(part), get = name => { const f = ours.find(x => x.name === name); if (!f) throw new Error('inject ' + name); return Apk.content(f); };
     if (ours.some(f => f.name === 'classes2.dex')) throw new Error('inject: more than one file of code');
@@ -239,5 +244,5 @@ const Edit = (() => {
     return { apk: await Apk.finish(out, signer, about.min < 24), about };
   }
 
-  return { edit, look, read, write };
+  return { edit, open, read, write };
 })();

@@ -11,7 +11,7 @@ namespace BtBridge.Core;
 /// </summary>
 public static class SiteMaker
 {
-    private const string Resource = "maker.html", Start = "<script id=\"start\" type=\"application/json\">{}</script>";
+    private const string Resource = "maker.html", Editor = "edit.html", Start = "<script id=\"start\" type=\"application/json\">{}</script>";
     private const int MostPage = 1024 * 1024, MostPicture = 2 * 1024 * 1024, Good = 144;
 
     /// <summary>What the page begins with. <see cref="Icon"/>: the picture itself, as an address.</summary>
@@ -29,13 +29,24 @@ public static class SiteMaker
     }
 
     /// <summary>The page, ready to be opened in the browser. Returns the file.</summary>
-    public static string Prepare(About about)
+    public static string Prepare(About about) => Write("יצירת אפליקציה מאתר.html", Fill(Read(Resource), about));
+
+    /// <summary>The page that changes an app that is already made, so that its internet comes from here (maker/edit.html). It needs nothing from the program.</summary>
+    public static bool EditorAvailable => typeof(SiteMaker).Assembly.GetManifestResourceInfo(Editor) != null;
+    public static string PrepareEditor() => Write("אפליקציה דרך המחשב.html", Read(Editor));
+
+    private static string Read(string page)
     {
-        using var s = typeof(SiteMaker).Assembly.GetManifestResourceStream(Resource) ?? throw new IOException("חסר בתוכנה: " + Resource);
+        using var s = typeof(SiteMaker).Assembly.GetManifestResourceStream(page) ?? throw new IOException("חסר בתוכנה: " + page);
         using var r = new StreamReader(s, Encoding.UTF8);
-        var file = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "BtBridge", "יצירת אפליקציה מאתר.html");
+        return r.ReadToEnd();
+    }
+
+    private static string Write(string name, string page)
+    {
+        var file = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "BtBridge", name);
         Directory.CreateDirectory(Path.GetDirectoryName(file)!);
-        File.WriteAllText(file, Fill(r.ReadToEnd(), about), new UTF8Encoding(false));
+        File.WriteAllText(file, page, new UTF8Encoding(false));
         return file;
     }
 

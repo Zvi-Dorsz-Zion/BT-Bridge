@@ -10,6 +10,7 @@ android/signing/
 *.apk
 maker/dist/
 יצירת אפליקציה מאתר.html
+אפליקציה דרך המחשב.html
 *.exe
 
 # Plans stay on this computer: only code goes to GitHub

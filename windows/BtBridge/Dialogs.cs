@@ -273,6 +273,17 @@ public sealed class SettingsWindow : DialogBase
             maker.Click += (_, _) => new SiteMakerWindow { Owner = this }.ShowDialog();
             Body.Children.Add(maker);
         }
+        if (SiteMaker.EditorAvailable)
+        {
+            var editor = new Button { Content = "אפליקציה קיימת דרך המחשב…", HorizontalAlignment = HorizontalAlignment.Left, Margin = new Thickness(0, 6, 0, 0) };
+            editor.ToolTip = "עריכת קובץ APK, כך שהאינטרנט של האפליקציה יגיע מהמחשב. נפתח בדפדפן שלך, ולא שולח כלום.";
+            editor.Click += (_, _) =>
+            {
+                try { System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(SiteMaker.PrepareEditor()) { UseShellExecute = true }); }
+                catch (Exception ex) { Log.Write("app editor: " + ex); MessageBox.Show(this, "הדף לא נפתח: " + Heb.Of(ex), Title); }
+            };
+            Body.Children.Add(editor);
+        }
 
         Body.Children.Add(Text("מכשירים מוכרים (מתחברים בלי סיסמה)", bold: true, top: 14));
         Body.Children.Add(_trusted);
