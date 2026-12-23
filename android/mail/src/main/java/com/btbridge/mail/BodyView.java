@@ -87,7 +87,10 @@ final class BodyView extends WebView {
                 + "blockquote.gmail_quote{margin:0 8px 0 0;border-right:1px solid #ccc;padding-right:8px}</style></head><body dir=auto>" + html + "</body></html>", "text/html", "utf-8", null);
     }
 
-    private static WebResourceResponse empty() { return new WebResourceResponse("image/gif", null, new ByteArrayInputStream(new byte[0])); }
+    /** נקודה שקופה אחת: בלי סמל של תמונה שבורה. */
+    private static final byte[] NOTHING = android.util.Base64.decode("R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7", 0);
+
+    private static WebResourceResponse empty() { return new WebResourceResponse("image/gif", null, new ByteArrayInputStream(NOTHING)); }
 
     /** תמיד תשובה משלנו, ולכן הטלפון לא פונה לרשת. בתהליכון של הרכיב. */
     private WebResourceResponse answer(String url) {

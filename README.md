@@ -89,6 +89,8 @@
 - [rrweb](https://github.com/rrweb-io/rrweb), ברישיון MIT: הקלטה וציור של הדף בהעתק החי. הרישיון המלא נמצא בראש הקבצים `windows/BtBridge/Live/record.js` ו-`android/app/src/main/assets/live/replay.js`.
 - הגופנים Arimo ו-Tinos, ברישיון OFL. הרישיונות נמצאים ב-`android/app/src/main/assets/live/fonts`.
 
+- גשר מייל (`android/mail`): הסמלים הם [Material Icons](https://github.com/google/material-design-icons) של גוגל, ברישיון Apache 2.0. המבנה של התשובות של ג'ימייל נלמד מ-[gmail.js](https://github.com/KartikTalwar/gmail.js) מאת Kartik Talwar, ברישיון MIT. גשר מייל אינו מוצר של גוגל.
+
 ## מה עוד לא קיים
 - שליטה במסך הנעילה ובחלונות UAC של Windows.
 - שליטה בתוכנות שרצות כמנהל.
