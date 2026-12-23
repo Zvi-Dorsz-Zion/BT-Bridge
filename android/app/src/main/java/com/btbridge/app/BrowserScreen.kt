@@ -19,6 +19,7 @@ import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import com.btbridge.app.core.BrowserTab
 import com.btbridge.app.core.Session
+import com.btbridge.app.core.WebAddress
 
 /** What one of the two browsers tells about itself, and what may be asked of it. Its screen fills this in while it is open. */
 class BrowserSide {
@@ -69,6 +70,12 @@ class Browsers(startFast: Boolean, val firstLink: PendingLink? = null, start: St
     var canComputer by mutableStateOf(!startFast)
     /** Null while the computer isn't connected. */
     var session: Session? = null
+    /** Seen like an app: opened by an icon of the home screen, and without the bar until it is asked for. */
+    var bare by mutableStateOf(firstLink?.home == true)
+    /** The tab that each of those icons opened, by the icon's address. */
+    private val homeTabs = mutableMapOf<String, String>()
+    /** An icon whose tab is on its way: in which of the two, and the tabs that were there before it. */
+    private var coming: Triple<String, BrowserSide, Set<String>>? = null
 
     val tabs: List<BrowserTab> get() = BrowserTab.join(computer.tabs, phone.tabs, phoneShown)
     val pictures: Map<String, Bitmap> get() = computer.pictures + phone.pictures
@@ -88,6 +95,7 @@ class Browsers(startFast: Boolean, val firstLink: PendingLink? = null, start: St
 
     /** In the computer's browser. [picture]: opened now only as pictures. */
     fun openComputer(url: String?, picture: Boolean = false) {
+        follow()
         if (computerOpen) computer.open(url, null)
         else { computerStart = url; computerPicture = picture; computerOpen = true }
         show(false)
@@ -105,6 +113,41 @@ class Browsers(startFast: Boolean, val firstLink: PendingLink? = null, start: St
     }
 
     fun close(t: BrowserTab) = (if (t.fast) phone else computer).close(t.id)
+
+    /** An icon of the home screen was tapped again, and what it opened before is still here: that is seen, as it was left. */
+    fun pickHome(l: PendingLink): Boolean {
+        if (!l.home) return false
+        val t = tabs.firstOrNull { it.id == homeTabs[l.url] } ?: return false
+        // With the bar, the user may have gone on from there to anything else.
+        if (!bare && WebAddress.siteOf(t.url) != WebAddress.siteOf(l.url)) return false
+        bare = true
+        pick(t)
+        return true
+    }
+
+    /** This link opens now in [side]: in a new tab, or ([fresh], or when there are too many) in the one that is there. */
+    fun opening(l: PendingLink, side: BrowserSide, fresh: Boolean = false) {
+        bare = l.home
+        if (!l.home) return
+        val now = side.tabs
+        val at = now.firstOrNull { it.active }
+        if (at != null && (fresh || now.size >= BrowserTab.MOST)) { homeTabs[l.url] = at.id; coming = null }
+        else coming = Triple(l.url, side, now.map { it.id }.toSet())
+    }
+
+    /** A site that is seen like an app goes on in the computer's browser, for its sign-in: from now on that is what its icon opened. */
+    private fun follow() {
+        if (!bare || !phoneShown || coming != null || computer.tabs.size >= BrowserTab.MOST) return
+        val from = phone.tabs.firstOrNull { it.active }?.id ?: return
+        homeTabs.entries.firstOrNull { it.value == from }?.let { coming = Triple(it.key, computer, computer.tabs.map { t -> t.id }.toSet()) }
+    }
+
+    /** The list of [side] may have changed. */
+    fun settle(side: BrowserSide) {
+        val (url, where, before) = coming ?: return
+        if (where !== side) return
+        side.tabs.firstOrNull { it.active && it.id !in before }?.let { homeTabs[url] = it.id; coming = null }
+    }
 
     /** The computer's browser has nothing left to show, or is gone. False: neither has the phone's, so all of it ends. */
     fun endComputer(): Boolean {
@@ -139,7 +182,7 @@ fun BrowserScreen(fp: String, s: Session?, target: RemoteTarget, onGone: () -> U
     val sides = remember {
         val link = Links.pending.value?.takeIf { it.fp == fp }
         // A page that was asked for in one of the computer's browsers opens there, whatever the settings say.
-        val fast = s != null && target.start == null && target.pc == null && link?.picture != true && opensFast(s, link?.url)
+        val fast = s != null && target.start == null && target.pc == null && link?.picture != true && link?.there != true && opensFast(s, link?.url)
         Browsers(startFast = fast, firstLink = link, start = target.start, everyday = target.pc != null)
     }
     SideEffect { sides.session = s }

@@ -35,6 +35,7 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.AddToHomeScreen
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.Article
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
@@ -96,6 +97,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -214,7 +216,7 @@ private fun SafetyIcon(safety: Safety) = when (safety) {
 // ---------------------------------------------------------------------- the menu
 
 enum class BrowserAction {
-    BACK, FORWARD, STAR, INFO, RELOAD, STOP, NEW_TAB, BOOKMARKS, HISTORY, RECENT, DOWNLOADS, SHARE, FIND, MOBILE,
+    BACK, FORWARD, STAR, INFO, RELOAD, STOP, NEW_TAB, BOOKMARKS, HISTORY, RECENT, DOWNLOADS, SHARE, HOME_SCREEN, FIND, MOBILE,
     KEYBOARD, KEYS, QUALITY, ZOOM, HIDE_BAR, EXIT,
     /** The same page another way: as pictures or as a copy in the same tab, or in the other browser (the phone's own, the computer's). */
     AS_PICTURE, AS_COPY, FAST, COMPUTER,
@@ -224,12 +226,13 @@ enum class BrowserAction {
 
 /**
  * The ⋮ menu. [web], [pages], [newTab]: what this computer's version can do; the rest isn't offered. [picture]: the page is a
- * picture from the computer, and not drawn by the phone. [ways]: other ways to see this page now.
+ * picture from the computer, and not drawn by the phone. [ways]: other ways to see this page now. [home]: an icon of the home
+ * screen can open this page again.
  */
 @Composable
 fun BrowserMenu(
     open: Boolean, onDismiss: () -> Unit, url: String, page: PageState, web: Boolean, pages: Boolean, tabs: Boolean, newTab: Boolean,
-    zoomed: Boolean, picture: Boolean = true, downloads: Boolean = true, ways: List<BrowserAction> = emptyList(), act: (BrowserAction) -> Unit,
+    zoomed: Boolean, picture: Boolean = true, downloads: Boolean = true, ways: List<BrowserAction> = emptyList(), home: Boolean = true, act: (BrowserAction) -> Unit,
 ) = DropdownMenu(open, onDismiss) {
     fun go(a: BrowserAction) { onDismiss(); act(a) }
     val site = BrowserPages.isWeb(url)
@@ -260,6 +263,7 @@ fun BrowserMenu(
     }
     if (web && picture && downloads) line(Icons.Filled.Download, "הורדות", BrowserAction.DOWNLOADS)
     line(Icons.Filled.Share, "שיתוף…", BrowserAction.SHARE, site)
+    if (home) line(Icons.AutoMirrored.Filled.AddToHomeScreen, "הוסף למסך הבית", BrowserAction.HOME_SCREEN, site)
     if (web) {
         line(Icons.Filled.FindInPage, "חיפוש בדף", BrowserAction.FIND)
         DropdownMenuItem(
@@ -456,6 +460,17 @@ fun DownloadNote(d: Download, modifier: Modifier, onOpen: () -> Unit, onSave: ()
             }
         }
     }
+
+/** For a site that is seen like an app: that it is loading, and a small tab at the top that brings the bar. In the middle, where sites have the fewest buttons. */
+@Composable
+fun BareTop(loading: Boolean, modifier: Modifier, onBar: () -> Unit) = Box(modifier.fillMaxWidth(), contentAlignment = Alignment.TopCenter) {
+    if (loading) LinearProgressIndicator(Modifier.fillMaxWidth().height(2.dp))
+    Box(Modifier.size(64.dp, 28.dp).clickable(onClick = onBar).semantics { contentDescription = "הצג את הסרגל" }, contentAlignment = Alignment.TopCenter) {
+        Box(Modifier.size(44.dp, 16.dp).background(Color(0x66111827), RoundedCornerShape(bottomStart = 10.dp, bottomEnd = 10.dp)), contentAlignment = Alignment.Center) {
+            Icon(Icons.Filled.KeyboardArrowDown, null, Modifier.size(16.dp), tint = Color.White)
+        }
+    }
+}
 
 /** The round arrow that comes down with the finger. [part]: how much of the way was pulled, 1 = letting go refreshes. */
 @Composable
