@@ -136,6 +136,38 @@ public sealed class AppSettings
         Save();
     }
 
+    /// <summary>The Google accounts of "גשר צ'אט", by their number in the separate browser (u/0, u/1...).</summary>
+    public List<int> ChatAccounts { get; set; } = new() { 0 };
+
+    public List<int> ChatAccountList()
+    {
+        lock (Gate) return ChatAccounts.Count == 0 ? new List<int> { 0 } : ChatAccounts.Distinct().Order().ToList();
+    }
+
+    /// <summary>One more, with the next number. Google gives it to the next account that signs in there.</summary>
+    public int AddChatAccount()
+    {
+        int n;
+        lock (Gate)
+        {
+            n = ChatAccounts.Count == 0 ? 1 : ChatAccounts.Max() + 1;
+            if (ChatAccounts.Count == 0) ChatAccounts.Add(0);
+            ChatAccounts.Add(n);
+        }
+        Save();
+        return n;
+    }
+
+    public void RemoveChatAccount(int n)
+    {
+        lock (Gate)
+        {
+            ChatAccounts.Remove(n);
+            if (ChatAccounts.Count == 0) ChatAccounts.Add(0);
+        }
+        Save();
+    }
+
     /// <summary>Local nicknames by fingerprint (or by Bluetooth address for devices never connected).</summary>
     public Dictionary<string, string> Nicknames { get; set; } = new();
 

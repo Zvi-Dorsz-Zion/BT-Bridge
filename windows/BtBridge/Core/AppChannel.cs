@@ -77,10 +77,12 @@ public sealed class AppChannel : IDisposable
     // ---------------------------------------------------------------- out
 
     /// <summary>Never blocks. A message on a channel that has ended is dropped.</summary>
-    public void Send(JsonObject message)
+    public void Send(JsonObject message) => SendText(Rec.Text(message));
+
+    /// <summary>The same, for a message that is already written (JSON in UTF-8).</summary>
+    public void SendText(byte[] bytes)
     {
         if (!Open) return;
-        var bytes = Rec.Text(message);
         int chunk;
         try { chunk = Chunk(Session.DataLink); } catch (IOException) { return; }
         lock (_sending)

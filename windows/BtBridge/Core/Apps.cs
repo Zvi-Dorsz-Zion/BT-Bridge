@@ -22,6 +22,7 @@ public static class Apps
     private static readonly Dictionary<string, Func<AppChannel, Bridge, IAppService>> Services = new()
     {
         ["watch"] = (c, b) => new WatchService(c, b.Web),
+        ["gchat"] = (c, b) => new GoogleChat.ChatService(c, b),
     };
 
     public static async Task<JsonObject?> HandleAsync(Bridge b, Session s, uint id, JsonObject req)

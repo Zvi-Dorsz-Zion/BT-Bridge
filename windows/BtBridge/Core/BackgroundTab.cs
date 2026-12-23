@@ -20,6 +20,9 @@ public sealed class BackgroundTab : IDisposable
     /// <summary>The tab is gone without being asked to: the browser ended, or the page closed itself.</summary>
     public event Action? Ended;
 
+    /// <summary>What the browser tells about this tab. Must not take long.</summary>
+    internal Action<string, JsonObject>? OnEvent;
+
     private BackgroundTab(BrowserHost host) => _host = host;
 
     public static async Task<BackgroundTab> OpenAsync(string prefer, string downloadDir, string url)
@@ -64,8 +67,8 @@ public sealed class BackgroundTab : IDisposable
     /// <summary>A command of the browser's control interface, on this tab.</summary>
     internal Task<JsonObject> Call(string method, JsonObject? args = null, int seconds = 15) => _tab.Call(method, args, null, seconds);
 
-    /// <summary>The browser's number for the page's frame.</summary>
-    internal string Frame => _tab.Frame;
+    /// <summary>The same, without waiting for an answer.</summary>
+    internal void Fire(string method, JsonObject args) => _tab.Fire(method, args);
 
     public void Navigate(string url)
     {
@@ -77,6 +80,7 @@ public sealed class BackgroundTab : IDisposable
     {
         // A page message ("are you sure?"): nobody sees it here, and the page is stuck until it is answered.
         if (method == "Page.javascriptDialogOpening") c.Fire("Page.handleJavaScriptDialog", new JsonObject { ["accept"] = true });
+        else OnEvent?.Invoke(method, p);
     }
 
     private void OnBrowserEvent(string method, JsonObject p)
