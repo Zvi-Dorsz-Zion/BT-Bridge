@@ -88,6 +88,8 @@ class Session(hr: HandshakeResult, val peerAddress: String, val initiator: Boole
 
     /** Connections to the internet through this computer (PROTOCOL.md section 11). Only when it has "net". */
     val net = NetClient(this)
+    /** Other apps on this phone that work through the computer (PROTOCOL.md section 12). Only when it has "app". */
+    val apps = AppHub(this)
 
     /** Last time a file or screen stream moved data (for closing an idle direct network). */
     @Volatile var lastDataActivity = System.currentTimeMillis()
@@ -142,6 +144,7 @@ class Session(hr: HandshakeResult, val peerAddress: String, val initiator: Boole
             bt == null && wifi == null
         }
         net.linkClosed(link)
+        apps.linkClosed()
         for ((id, e) in sinks) if (dead || (e.sticky && e.link === link)) sinks.remove(id)?.sink?.onFail("החיבור נותק")
         if (dead) close()
         else {
@@ -167,6 +170,7 @@ class Session(hr: HandshakeResult, val peerAddress: String, val initiator: Boole
         sinks.values.forEach { it.sink.onFail("החיבור נסגר") }
         sinks.clear()
         net.closeAll()
+        apps.closeAll()
         Log.w("session $peerName closed")
         onClosed?.invoke(this)
     }
@@ -175,12 +179,14 @@ class Session(hr: HandshakeResult, val peerAddress: String, val initiator: Boole
 
     fun newId(): Int = nextId.addAndGet(2).toInt()
 
-    fun request(req: JSONObject, id: Int? = null, timeoutSec: Long = 60, cancel: CancelToken? = null): JSONObject {
+    /** [bulk]: the request itself may be long, and then goes over Wi-Fi like a long answer. */
+    fun request(req: JSONObject, id: Int? = null, timeoutSec: Long = 60, cancel: CancelToken? = null, bulk: Boolean = false): JSONObject {
         val rid = id ?: newId()
         val f = Promise<JSONObject>()
         pending[rid] = f
         try {
-            control().send(Rec.json(Rec.REQ, rid, req))
+            val rec = Rec.json(Rec.REQ, rid, req)
+            (if (bulk) linkFor(rec) else control()).send(rec)
             cancel?.onCancel { f.completeExceptionally(CancellationException("בוטל")) }
             val res = try { await(f, rid, req, timeoutSec) }
                 catch (e: TimeoutException) { throw IOException("אין תשובה מהמכשיר השני") }
@@ -219,6 +225,8 @@ class Session(hr: HandshakeResult, val peerAddress: String, val initiator: Boole
      * The other side accepts events on either link. It is still a control record, so it goes before data on that link.
      */
     fun sendFastEvent(o: JSONObject) = dataLink.send(Rec.json(Rec.EVT, 0, o))
+    /** A short record that must not wait behind data (the acknowledgements of an app's channel). */
+    internal fun sendControl(rec: ByteArray) = control().send(rec)
     fun sendDone(id: Int, o: JSONObject) = control().send(Rec.json(Rec.DONE, id, o))
 
     fun cancel(id: Int) {
@@ -324,6 +332,7 @@ class Session(hr: HandshakeResult, val peerAddress: String, val initiator: Boole
                 cancelHandlers.remove(id)?.invoke()
             }
             Rec.NET -> net.onRecord(id, p)
+            Rec.APP -> apps.onRecord(id, p)
             Rec.EVT -> try {
                 val ev = Rec.parseJson(p)
                 if (ev.str("ev") == "usb") usbProgress(ev.getInt("id"), ev.long("done")) else handler.onEvent(this, ev)

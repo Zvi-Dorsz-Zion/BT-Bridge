@@ -657,7 +657,11 @@ class Bridge(private val ctx: Context) : RequestHandler {
         return s
     }
 
-    private fun publish() { sessions.value = list.filter { !it.closed } }
+    private fun publish() {
+        sessions.value = list.filter { !it.closed }
+        // Also when only a link of the same connection came or went, which the line above doesn't tell.
+        AppLinks.changed()
+    }
 
     // ------------------------------------------------------------------ RequestHandler
 
@@ -677,9 +681,19 @@ class Bridge(private val ctx: Context) : RequestHandler {
         // The computer opens an app on the phone, and acts on the phone's notifications (PROTOCOL.md section 4).
         "apps" -> JSONObject().put("ok", true).put("items", PhoneApps.list(ctx))
         "launch" -> { PhoneApps.launch(ctx, req.str("pkg") ?: ""); JSONObject().put("ok", true) }
-        "notif-reply" -> { BridgeNotifications.reply(ctx, req.str("key") ?: "", req.str("text") ?: ""); JSONObject().put("ok", true) }
-        "notif-open" -> { BridgeNotifications.open(req.str("key") ?: ""); JSONObject().put("ok", true) }
-        "notif-dismiss" -> { BridgeNotifications.dismiss(req.str("key") ?: ""); JSONObject().put("ok", true) }
+        "notif-reply", "notif-open", "notif-dismiss" -> {
+            val key = req.str("key") ?: ""
+            val text = req.str("text") ?: ""
+            val what = req.str("op")!!.removePrefix("notif-")
+            when {
+                // Sent by an app that works through the bridge, and not by Android (AppLinks.kt).
+                key.startsWith(AppLinks.KEY) -> AppLinks.fromComputer(what, key, text)
+                what == "reply" -> BridgeNotifications.reply(ctx, key, text)
+                what == "open" -> BridgeNotifications.open(key)
+                else -> BridgeNotifications.dismiss(key)
+            }
+            JSONObject().put("ok", true)
+        }
         else -> files.handle(s, id, req)
     }
 

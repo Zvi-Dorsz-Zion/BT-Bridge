@@ -492,7 +492,7 @@ fun FastBrowserScreen(fp: String, s: Session?, sides: Browsers, onClose: () -> U
         val l = link ?: return@LaunchedEffect
         val t = shown
         if (proxy == null || t == null || !seen || l.fp != fp || !Links.pending.compareAndSet(l, null)) return@LaunchedEffect
-        if (now != null && !sides.opensFast(l.url)) sides.openComputer(l.url)
+        if (now != null && (l.picture || !sides.opensFast(l.url))) sides.openComputer(l.url, l.picture)
         else if (tabs.size >= BrowserTab.MOST) go(t, l.url) else newTab(l.url)
     }
 
@@ -579,7 +579,8 @@ fun FastBrowserScreen(fp: String, s: Session?, sides: Browsers, onClose: () -> U
             }
             BrowserAction.EXIT -> onClose()
             // Only for the computer's browser.
-            BrowserAction.AS_PICTURE, BrowserAction.AS_COPY, BrowserAction.FAST, BrowserAction.DOWNLOADS, BrowserAction.KEYBOARD, BrowserAction.KEYS, BrowserAction.QUALITY, BrowserAction.ZOOM -> {}
+            BrowserAction.AS_PICTURE, BrowserAction.AS_COPY, BrowserAction.FAST, BrowserAction.DOWNLOADS, BrowserAction.KEYBOARD, BrowserAction.KEYS, BrowserAction.QUALITY, BrowserAction.ZOOM,
+            BrowserAction.SIGN_IN -> {}
         }
     }
 

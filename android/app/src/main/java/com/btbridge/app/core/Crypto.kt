@@ -171,7 +171,7 @@ class RecordCodec(sendKey: ByteArray, recvKey: ByteArray) {
 object Rec {
     const val REQ = 1; const val RES = 2; const val DATA = 3; const val END = 4; const val CANCEL = 5
     const val PING = 6; const val PONG = 7; const val EVT = 8; const val DONE = 9
-    const val AUTH = 10; const val AUTH_RESULT = 11; const val NET = 12
+    const val AUTH = 10; const val AUTH_RESULT = 11; const val NET = 12; const val APP = 13
 
     fun make(type: Int, id: Int, body: ByteArray = ByteArray(0), off: Int = 0, len: Int = body.size): ByteArray {
         val o = ByteArray(5 + len)

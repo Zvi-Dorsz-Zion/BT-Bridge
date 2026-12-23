@@ -54,6 +54,9 @@ class Browsers(startFast: Boolean, val firstLink: PendingLink? = null, start: St
         private set
     var phoneShown by mutableStateOf(startFast)
         private set
+    /** The computer's shows only pictures this time: it was opened for signing in to an account. */
+    var computerPicture = firstLink?.picture == true
+        private set
     /** What each of them begins with, when it is opened for a page. */
     var computerStart: String? = start
         private set
@@ -83,10 +86,10 @@ class Browsers(startFast: Boolean, val firstLink: PendingLink? = null, start: St
         show(true)
     }
 
-    /** In the computer's browser. */
-    fun openComputer(url: String?) {
+    /** In the computer's browser. [picture]: opened now only as pictures. */
+    fun openComputer(url: String?, picture: Boolean = false) {
         if (computerOpen) computer.open(url, null)
-        else { computerStart = url; computerOpen = true }
+        else { computerStart = url; computerPicture = picture; computerOpen = true }
         show(false)
     }
 
@@ -136,7 +139,7 @@ fun BrowserScreen(fp: String, s: Session?, target: RemoteTarget, onGone: () -> U
     val sides = remember {
         val link = Links.pending.value?.takeIf { it.fp == fp }
         // A page that was asked for in one of the computer's browsers opens there, whatever the settings say.
-        val fast = s != null && target.start == null && target.pc == null && opensFast(s, link?.url)
+        val fast = s != null && target.start == null && target.pc == null && link?.picture != true && opensFast(s, link?.url)
         Browsers(startFast = fast, firstLink = link, start = target.start, everyday = target.pc != null)
     }
     SideEffect { sides.session = s }

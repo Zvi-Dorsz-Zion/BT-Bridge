@@ -39,6 +39,7 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.Article
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.material.icons.automirrored.filled.ExitToApp
+import androidx.compose.material.icons.filled.AccountCircle
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Bolt
 import androidx.compose.material.icons.filled.Bookmarks
@@ -217,6 +218,8 @@ enum class BrowserAction {
     KEYBOARD, KEYS, QUALITY, ZOOM, HIDE_BAR, EXIT,
     /** The same page another way: as pictures or as a copy in the same tab, or in the other browser (the phone's own, the computer's). */
     AS_PICTURE, AS_COPY, FAST, COMPUTER,
+    /** Signing in to an account, once, in a window on the computer or from here. */
+    SIGN_IN,
 }
 
 /**
@@ -270,6 +273,7 @@ fun BrowserMenu(
         BrowserAction.AS_COPY -> line(Icons.AutoMirrored.Filled.Article, "חזרה להעתק חי", w)
         BrowserAction.FAST -> line(Icons.Filled.Bolt, "פתח במצב מהיר", w)
         BrowserAction.COMPUTER -> line(Icons.Filled.Computer, "פתח בדפדפן שבמחשב", w)
+        BrowserAction.SIGN_IN -> line(Icons.Filled.AccountCircle, "התחברות לחשבון…", w)
         else -> {}
     }
     if (web && picture) line(Icons.Filled.Keyboard, "מקלדת", BrowserAction.KEYBOARD)

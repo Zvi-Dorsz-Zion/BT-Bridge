@@ -76,6 +76,8 @@ android {
 }
 
 dependencies {
+    // What this app and the apps that work through it have in common (AppLinks.kt)
+    implementation(project(":link"))
     implementation(platform("androidx.compose:compose-bom:2024.12.01"))
     implementation("androidx.compose.ui:ui")
     implementation("androidx.compose.material3:material3")

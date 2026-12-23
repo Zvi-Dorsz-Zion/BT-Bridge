@@ -155,6 +155,8 @@ private sealed interface Screen {
     data object Scan : Screen
     data object WifiConnect : Screen
     data object NoAppSend : Screen
+    /** Other apps that work through the bridge. */
+    data object LinkedApps : Screen
 }
 
 @Composable
@@ -220,7 +222,8 @@ private fun AppRoot(resumed: Int) {
             else EverydayScreen(session, onBack = { screen = Screen.Apps(s.fp) }, onOpen = { screen = Screen.Remote(s.fp, it) })
         }
         Screen.Transfers -> TransfersScreen(onBack = { screen = Screen.Home })
-        Screen.Settings -> SettingsScreen(resumed, onBack = { screen = Screen.Home })
+        Screen.Settings -> SettingsScreen(resumed, onBack = { screen = Screen.Home }, onApps = { screen = Screen.LinkedApps })
+        Screen.LinkedApps -> LinkedAppsScreen(onBack = { screen = Screen.Settings })
         Screen.Scan -> ScanScreen(onBack = { screen = Screen.Home }, onConnected = { screen = Screen.Explorer(it.peerFp) })
         Screen.WifiConnect -> WifiConnectScreen(onBack = { screen = Screen.Home }, onConnected = { screen = Screen.Explorer(it.peerFp) })
         Screen.NoAppSend -> NoAppSendScreen(onBack = { screen = Screen.Home })
@@ -884,7 +887,7 @@ fun friendlyPath(p: String): String {
 @OptIn(ExperimentalMaterial3Api::class)
 @SuppressLint("BatteryLife", "MissingPermission")
 @Composable
-private fun SettingsScreen(resumed: Int, onBack: () -> Unit) {
+private fun SettingsScreen(resumed: Int, onBack: () -> Unit, onApps: () -> Unit) {
     val b = App.bridge
     val ctx = LocalContext.current
     val v by b.store.version.collectAsState()
@@ -1016,6 +1019,11 @@ private fun SettingsScreen(resumed: Int, onBack: () -> Unit) {
                 way == BrowserWay.FAST) { b.store.browserWay = BrowserWay.FAST }
             else NotHere("מצב מהיר", "רכיב הדפדפן בטלפון הזה ישן מדי. אפשר לעדכן את \"Android System WebView\".")
             if (hasDefaultAppsPage && !defaultBrowser) OutlinedButton(onClick = askBrowser) { Text("הגדר כדפדפן ברירת מחדל…") }
+
+            HorizontalDivider()
+            Text("אפליקציות דרך הגשר", fontWeight = FontWeight.SemiBold)
+            Text("אפליקציות אחרות בטלפון, כמו \"גשר צ'אט\", שעובדות דרך החיבור למחשב. כאן גם מתחברים לחשבון בדפדפן הנפרד.", style = MaterialTheme.typography.bodySmall)
+            OutlinedButton(onClick = onApps) { Text("אפליקציות וחשבון…") }
 
             HorizontalDivider()
             Text("הרשאות", fontWeight = FontWeight.SemiBold)

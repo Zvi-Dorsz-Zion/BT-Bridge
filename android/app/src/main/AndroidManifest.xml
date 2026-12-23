@@ -60,6 +60,10 @@
             <action android:name="android.intent.action.VIEW" />
             <data android:scheme="content" android:mimeType="*/*" />
         </intent>
+        <!-- Apps that work through the bridge, to hold on to them while a computer is connected -->
+        <intent>
+            <action android:name="com.btbridge.link.APP" />
+        </intent>
     </queries>
 
     <application
@@ -184,6 +188,40 @@
                 <action android:name="android.service.notification.NotificationListenerService" />
             </intent-filter>
         </service>
+
+        <!-- Other apps work through the bridge (AppLinks.kt). Each app has to be approved by the user first -->
+        <service
+            android:name=".AppLinkService"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="com.btbridge.link.BRIDGE" />
+            </intent-filter>
+        </service>
+        <activity
+            android:name=".AppApproveActivity"
+            android:exported="true"
+            android:label="אישור לאפליקציה"
+            android:excludeFromRecents="true"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden"
+            android:theme="@android:style/Theme.Material.Light.Dialog.NoActionBar">
+            <intent-filter>
+                <action android:name="com.btbridge.link.APPROVE" />
+                <category android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
+        </activity>
+        <!-- Signing in to an account in the computer's separate browser -->
+        <activity
+            android:name=".AppLoginActivity"
+            android:exported="true"
+            android:label="התחברות לחשבון"
+            android:excludeFromRecents="true"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden"
+            android:theme="@android:style/Theme.Material.Light.Dialog.NoActionBar">
+            <intent-filter>
+                <action android:name="com.btbridge.link.LOGIN" />
+                <category android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
+        </activity>
 
         <receiver
             android:name=".RingStopReceiver"

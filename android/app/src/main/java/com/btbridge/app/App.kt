@@ -54,6 +54,7 @@ class App : Application() {
             nm.createNotificationChannel(NotificationChannel(CHANNEL_EVENTS, "חיבורים", NotificationManager.IMPORTANCE_DEFAULT))
         }
         bridge = Bridge(this)
+        AppLinks.start(this)
     }
 }
 

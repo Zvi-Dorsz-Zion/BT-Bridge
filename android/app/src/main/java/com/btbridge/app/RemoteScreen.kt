@@ -420,7 +420,8 @@ fun RemoteScreen(s: Session, target: RemoteTarget?, start: String? = null, sides
         }
         // It gets ready while the computer opens the browser. Without the component on this phone there are pictures, as always.
         val ready = CompletableDeferred<Boolean>()
-        val drawer = if (!web || !browserTouch || !s.has("tabs") || !s.has("live") || b.store.browserWay == BrowserWay.PICTURE) null
+        val drawer = if (!web || !browserTouch || !s.has("tabs") || !s.has("live") || b.store.browserWay == BrowserWay.PICTURE
+                || sides?.computerPicture == true) null
             else runCatching { LiveWeb(ctx) { t, o -> client.input(t, extra = { for (k in o.keys()) put(k, o.get(k)) }) } }.getOrNull()
         drawer?.run {
             copy = this
@@ -511,7 +512,7 @@ fun RemoteScreen(s: Session, target: RemoteTarget?, start: String? = null, sides
         // Links open in the separate browser: another screen takes the place of this one for them.
         if (l == null || !isBrowser || target?.pc != null || !shown || l.fp != s.peerFp) return@LaunchedEffect
         // The browser that opened for this link stays with it, also when a faster connection came meanwhile.
-        if (sides != null && l !== sides.firstLink && sides.opensFast(l.url)) {
+        if (sides != null && l !== sides.firstLink && !l.picture && sides.opensFast(l.url)) {
             if (Links.pending.compareAndSet(l, null)) sides.openFast(l.url)
             return@LaunchedEffect
         }
@@ -525,6 +526,11 @@ fun RemoteScreen(s: Session, target: RemoteTarget?, start: String? = null, sides
         snapshotFlow { tabs.isNotEmpty() || version > 0 }.first { it }
         if (!Links.pending.compareAndSet(l, null)) return@LaunchedEffect
         client.input(if (fresh || !s.has("tabs") || tabs.size >= BrowserTab.MOST) "navigate" else "tab-new", extra = { put("url", l.url) })
+        // The browser was already open, with copies of the pages: this one tab turns to pictures once it is there.
+        if (l.picture && copy != null) {
+            delay(1200)
+            client.input("live", extra = { put("on", false) })
+        }
     }
 
     LaunchedEffect(client, openNext) {
@@ -860,6 +866,7 @@ fun RemoteScreen(s: Session, target: RemoteTarget?, start: String? = null, sides
                 sides?.openFast(pageUrl, seenPage.first)
             }
             BrowserAction.COMPUTER -> {} // it is
+            BrowserAction.SIGN_IN -> ctx.startActivity(android.content.Intent(ctx, AppLoginActivity::class.java))
             BrowserAction.EXIT -> onClose()
         }
     }
@@ -881,6 +888,7 @@ fun RemoteScreen(s: Session, target: RemoteTarget?, start: String? = null, sides
                         zoomed = if (copyShown() != null) copyLarge else scale > 1.01f, downloads = target?.pc == null, ways = buildList {
                             if (copy != null && copyState.possible) add(if (copyState.on) BrowserAction.AS_PICTURE else BrowserAction.AS_COPY)
                             if (sides?.canFast == true && BrowserPages.isWeb(pageUrl)) add(BrowserAction.FAST)
+                            if (target?.pc == null && s.has("app")) add(BrowserAction.SIGN_IN)
                         }, act = { act(it) })
                     keysMenu()
                     qualityMenu()

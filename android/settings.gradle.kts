@@ -15,3 +15,5 @@ dependencyResolutionManagement {
 
 rootProject.name = "BtBridge"
 include(":app")
+// The library for other apps, and an example of one
+include(":link", ":sample")

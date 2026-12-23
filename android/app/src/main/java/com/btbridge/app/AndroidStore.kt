@@ -229,6 +229,29 @@ class AndroidStore(val ctx: Context) : Store {
         version.value++
     }
 
+    // ------------------------------------------------------------------ apps that work through the bridge
+
+    /** The apps the user approved ([AppLinks]). */
+    @Synchronized
+    fun linkedApps(): List<LinkedApp> {
+        val arr = JSONArray(prefs.getString("linkedApps", "[]"))
+        return (0 until arr.length()).map { LinkedApp.of(arr.getJSONObject(it)) }
+    }
+
+    /** Null removes it. */
+    @Synchronized
+    fun setLinkedApp(pkg: String, app: LinkedApp?) {
+        val arr = JSONArray()
+        (linkedApps().filterNot { it.pkg == pkg } + listOfNotNull(app)).forEach { arr.put(it.json()) }
+        prefs.edit().putString("linkedApps", arr.toString()).apply()
+        version.value++
+    }
+
+    /** The computer (its fingerprint) those apps work with, when several are connected. Empty: the first one. */
+    var appComputer: String
+        get() = prefs.getString("appComputer", "") ?: ""
+        set(v) { prefs.edit().putString("appComputer", v).apply(); version.value++ }
+
     // ------------------------------------------------------------------ trust
 
     @Synchronized

@@ -48,7 +48,8 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 /** A link from another app, on its way to the separate browser of the computer [fp]. */
-class PendingLink(val fp: String, val url: String)
+/** [picture]: always as a picture, because a sign-in to Google works only like that. */
+class PendingLink(val fp: String, val url: String, val picture: Boolean = false)
 
 object Links {
     /** Set by [LinkActivity]; the main screen opens the browser, and the browser screen takes the link. */
