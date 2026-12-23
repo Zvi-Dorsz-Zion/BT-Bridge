@@ -3,7 +3,7 @@ plugins {
 }
 
 // It isn't installed as it is. maker/edit.js takes the code out of it and adds it to another app, so that the internet of that app
-// goes through the bridge. The names of the two classes in the manifest are written there too.
+// goes through the bridge. What is in its manifest is copied there too.
 // Plain Java with one library, so it stays small, and nothing in it may use resources: the other app has its own.
 android {
     namespace = "com.btbridge.inject"

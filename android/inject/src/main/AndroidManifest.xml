@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Only so that the code is kept when it is built. In the other app maker/edit.js writes the same things. -->
+<!-- maker/edit.js copies from here to the other app: whatever is inside "application", and "queries" of the library. -->
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
     <uses-permission android:name="android.permission.INTERNET" />
 

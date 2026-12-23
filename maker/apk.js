@@ -52,8 +52,8 @@ const Apk = (() => {
     const DATE = u32(0x5c210000); // 1 January 2026: the same app comes out the same
     for (const f of files) {
       const name = Bytes.utf8(f.name), about = Bytes.join(u16(f.method), DATE, u32(f.crc), u32(f.data.length), u32(f.size), u16(name.length));
-      // Android reads what isn't packed right out of the file, and wants it to begin at a multiple of 4.
-      const pad = f.method === 0 ? (4 - (at + 30 + name.length) % 4) % 4 : 0;
+      // Android reads what isn't packed right out of the file, and wants it to begin at a multiple of 4; machine code, of a page.
+      const step = f.name.endsWith('.so') ? 16384 : 4, pad = f.method === 0 ? (step - (at + 30 + name.length) % step) % step : 0;
       const head = Bytes.join(u32(0x04034b50), u16(20), u16(0x800), about, u16(pad), name, new Uint8Array(pad));
       list.push(u32(0x02014b50), u16(20), u16(20), u16(0x800), about, u16(0), u16(0), u16(0), u16(0), u32(0), u32(at), name);
       body.push(head, f.data);
@@ -161,6 +161,12 @@ const Apk = (() => {
 
   // -------------------------------------------------------------------- all of it
 
+  /** An APK of these files, signed. [old]: also in the way of Android 5 and 6, which has to open every file. */
+  async function finish(files, signer, old = true) {
+    const zip = writeZip(old ? [...await signOld(files, signer), ...files] : files), block = await signBlock(zip, signer);
+    return Bytes.join(zip.body, block, zip.list, zip.end(zip.body.length + block.length));
+  }
+
   /**
    * [app]: {url, name, id: the package name, there, phone, only, version: a number that grows, versionName, icons: {full, old} as PNG}.
    * [signer]: from KeyFile.ready. Returns the APK.
@@ -190,9 +196,8 @@ const Apk = (() => {
       }
     }
     if (Object.values(found).some(n => !n)) throw new Error('template ' + JSON.stringify(found));
-    const zip = writeZip([...await signOld(files, signer), ...files]), block = await signBlock(zip, signer);
-    return Bytes.join(zip.body, block, zip.list, zip.end(zip.body.length + block.length));
+    return finish(files, signer);
   }
 
-  return { make, readZip, content, FULL_ICON, OLD_ICON };
+  return { make, readZip, content, file, finish, FULL_ICON, OLD_ICON };
 })();
