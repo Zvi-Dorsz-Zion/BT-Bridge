@@ -1,6 +1,5 @@
 package com.btbridge.mail;
 
-import android.app.Activity;
 import android.app.AlertDialog;
 import android.content.ActivityNotFoundException;
 import android.content.Intent;
@@ -32,7 +31,7 @@ import java.util.Map;
 import java.util.Set;
 
 /** שיחה שלמה, במראה של ג'ימייל: הנושא, כרטיס לכל הודעה, וכפתורי התשובה למטה. */
-public final class ThreadActivity extends Activity implements Store.Listener, MailLink.Listener {
+public final class ThreadActivity extends Screen implements Store.Listener, MailLink.Listener {
     /** השיחה שעל המסך: עליה לא מתריעים. */
     static volatile String visible = "";
 
@@ -67,7 +66,7 @@ public final class ThreadActivity extends Activity implements Store.Listener, Ma
         scroll = new ScrollView(this);
         scroll.setFillViewport(true);
         page = Ui.col(this);
-        page.setPadding(0, 0, 0, Ui.dp(this, 24));
+        page.setPaddingRelative(0, 0, 0, Ui.dp(this, 24));
         scroll.addView(page, new FrameLayout.LayoutParams(Ui.MATCH, Ui.WRAP));
         root.addView(scroll, new LinearLayout.LayoutParams(Ui.MATCH, 0, 1));
         Ui.insets(root);
@@ -213,7 +212,7 @@ public final class ThreadActivity extends Activity implements Store.Listener, Ma
         page.removeAllViews();
 
         LinearLayout head = new LinearLayout(this);
-        head.setPadding(side, Ui.dp(this, 6), side - Ui.dp(this, 8), Ui.dp(this, 8));
+        head.setPaddingRelative(side, Ui.dp(this, 6), side - Ui.dp(this, 8), Ui.dp(this, 8));
         LinearLayout words = Ui.col(this);
         TextView s = Ui.text(this, row.optString("s").isEmpty() ? "(ללא נושא)" : row.optString("s"), Ui.narrow(this) ? 18 : 22, Ui.TEXT, false);
         s.setLineSpacing(0, 1.12f);
@@ -255,7 +254,7 @@ public final class ThreadActivity extends Activity implements Store.Listener, Ma
             TextView t = Ui.text(this, failed + "\nהקש כדי לנסות שוב", 14, Ui.SUB, false);
             t.setGravity(Gravity.CENTER);
             t.setTextAlignment(View.TEXT_ALIGNMENT_CENTER);
-            t.setPadding(side, Ui.dp(this, 20), side, Ui.dp(this, 20));
+            t.setPaddingRelative(side, Ui.dp(this, 20), side, Ui.dp(this, 20));
             t.setOnClickListener(v -> get());
             page.addView(t, Ui.lp(Ui.MATCH, Ui.WRAP));
         }
@@ -296,7 +295,7 @@ public final class ThreadActivity extends Activity implements Store.Listener, Ma
 
     private View folded(int n, int side) {
         LinearLayout l = Ui.row(this);
-        l.setPadding(side, Ui.dp(this, 8), side, Ui.dp(this, 8));
+        l.setPaddingRelative(side, Ui.dp(this, 8), side, Ui.dp(this, 8));
         l.setBackground(Ui.press(null, 0));
         TextView t = Ui.text(this, String.valueOf(n), 14, Ui.SUB, true);
         t.setGravity(Gravity.CENTER);
@@ -316,7 +315,7 @@ public final class ThreadActivity extends Activity implements Store.Listener, Ma
         JSONObject f = full.get(id);
         boolean small = Ui.narrow(this), draft = Store.hasLabel(x, "^r"), mine = x.optString("f").equalsIgnoreCase(acc.key);
         LinearLayout box = Ui.col(this), top = Ui.row(this);
-        top.setPadding(side, Ui.dp(this, 10), side - Ui.dp(this, 10), Ui.dp(this, 10));
+        top.setPaddingRelative(side, Ui.dp(this, 10), side - Ui.dp(this, 10), Ui.dp(this, 10));
         top.setBackground(Ui.press(null, 0));
         AvatarView av = new AvatarView(this);
         av.set(x.optString("n"), x.optString("f"), false);
@@ -362,7 +361,7 @@ public final class ThreadActivity extends Activity implements Store.Listener, Ma
         if (Store.hasLabel(x, "^s")) images = pictures.contains(id);
         if (has && !images) {
             LinearLayout l = Ui.row(this);
-            l.setPadding(side, Ui.dp(this, 6), side, Ui.dp(this, 6));
+            l.setPaddingRelative(side, Ui.dp(this, 6), side, Ui.dp(this, 6));
             l.addView(Ui.icon(this, R.drawable.ic_image, Ui.SUB), Ui.lp(Ui.dp(this, 22), Ui.dp(this, 22)));
             l.addView(Ui.text(this, "הצג תמונות", 14, Ui.ACCENT, true), Ui.margins(Ui.grow(), Ui.dp(this, 10), 0, 0, 0));
             l.setBackground(Ui.press(null, 0));
@@ -371,11 +370,20 @@ public final class ThreadActivity extends Activity implements Store.Listener, Ma
             box.addView(l, Ui.lp(Ui.MATCH, Ui.WRAP));
         }
         String tag = id + "|" + images + "|" + quotes.contains(id) + "|" + Ui.dark;
-        BodyView body = bodies.get(tag);
-        if (body == null) {
-            body = new BodyView(this, acc.index);
-            body.setTag(tag);
-            body.show(all, images);
+        FrameLayout body = new FrameLayout(this);
+        body.setMinimumHeight(Ui.dp(this, 24));
+        BodyView had = bodies.get(tag);
+        if (had != null) body.addView(had, new FrameLayout.LayoutParams(Ui.MATCH, Ui.WRAP));
+        else {
+            // המסך מופיע קודם, והרכיב הכבד אחריו
+            boolean with = images;
+            body.post(() -> body.postDelayed(() -> {
+                if (isFinishing() || body.getWindowToken() == null) return;
+                BodyView v = new BodyView(this, acc.index);
+                v.setTag(tag);
+                v.show(all, with);
+                body.addView(v, new FrameLayout.LayoutParams(Ui.MATCH, Ui.WRAP));
+            }, 60));
         }
         box.addView(body, Ui.margins(Ui.lp(Ui.MATCH, Ui.WRAP), side, Ui.dp(this, 2), side, Ui.dp(this, 6)));
         if (!quote.isEmpty()) {
@@ -428,7 +436,7 @@ public final class ThreadActivity extends Activity implements Store.Listener, Ma
         t.setTextIsSelectable(true);
         t.setLineSpacing(0, 1.3f);
         int p = Ui.dp(this, 20);
-        t.setPadding(p, p, p, 0);
+        t.setPaddingRelative(p, p, p, 0);
         new AlertDialog.Builder(this).setView(t).setPositiveButton("סגירה", null).show();
     }
 
@@ -462,7 +470,7 @@ public final class ThreadActivity extends Activity implements Store.Listener, Ma
         String name = a.optString("n"), type = a.optString("ty");
         LinearLayout l = Ui.row(this);
         l.setBackground(Ui.press(Ui.outline(0, Ui.dp(this, 12), Ui.LINE, Ui.dp(this, 1)), Ui.dp(this, 12)));
-        l.setPadding(Ui.dp(this, 14), Ui.dp(this, 8), Ui.dp(this, 4), Ui.dp(this, 8));
+        l.setPaddingRelative(Ui.dp(this, 14), Ui.dp(this, 8), Ui.dp(this, 4), Ui.dp(this, 8));
         l.addView(Ui.icon(this, RowView.icon(name, type), RowView.tint(name, type)), Ui.lp(Ui.dp(this, 28), Ui.dp(this, 28)));
         LinearLayout w = Ui.col(this);
         TextView n = Ui.line(Ui.text(this, name, 14, Ui.TEXT, false));

@@ -47,7 +47,7 @@ final class RowView extends FrameLayout {
         addView(back, new LayoutParams(Ui.MATCH, Ui.MATCH));
 
         front = new LinearLayout(c);
-        front.setPadding(gap, Ui.dp(c, small ? 9 : 12), gap - Ui.dp(c, 6), Ui.dp(c, small ? 9 : 12));
+        front.setPaddingRelative(gap, Ui.dp(c, small ? 9 : 12), gap - Ui.dp(c, 6), Ui.dp(c, small ? 9 : 12));
         avatar = new AvatarView(c);
         int a = Ui.dp(c, small ? 32 : 40);
         front.addView(avatar, Ui.margins(Ui.lp(a, a), 0, Ui.dp(c, 2), gap, 0));
@@ -172,7 +172,7 @@ final class RowView extends FrameLayout {
     private static View file(Context c, String name, String type) {
         LinearLayout l = Ui.row(c);
         l.setBackground(Ui.outline(Color.TRANSPARENT, Ui.dp(c, 16), Ui.LINE, Ui.dp(c, 1)));
-        l.setPadding(Ui.dp(c, 10), Ui.dp(c, 6), Ui.dp(c, 12), Ui.dp(c, 6));
+        l.setPaddingRelative(Ui.dp(c, 10), Ui.dp(c, 6), Ui.dp(c, 12), Ui.dp(c, 6));
         ImageView i = Ui.icon(c, icon(name, type), tint(name, type));
         i.setScaleType(ImageView.ScaleType.FIT_CENTER);
         l.addView(i, Ui.lp(Ui.dp(c, 18), Ui.dp(c, 18)));

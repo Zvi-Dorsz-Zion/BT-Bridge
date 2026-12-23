@@ -44,6 +44,7 @@ final class Drawer extends FrameLayout {
 
     void set(boolean on) {
         if (on && !open) { panel.getLayoutParams().width = width(); panel.requestLayout(); if (panel.getVisibility() != VISIBLE) at(0); }
+        panel.setVisibility(VISIBLE);
         open = on;
         float to = on ? 1 : 0;
         panel.animate().translationX(on ? 0 : width()).setDuration(220).withEndAction(() -> { if (!open) at(0); }).start();

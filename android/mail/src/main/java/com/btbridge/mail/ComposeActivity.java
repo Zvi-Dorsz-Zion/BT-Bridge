@@ -34,7 +34,7 @@ import java.util.List;
 import java.util.UUID;
 
 /** כתיבה: הודעה חדשה, תשובה, העברה או המשך של טיוטה. במראה של ג'ימייל. */
-public final class ComposeActivity extends Activity {
+public final class ComposeActivity extends Screen {
     private static final long MAX = 25L * 1024 * 1024;
     /** הודעה שחזרה מהדואר היוצא, בדרך למסך הזה. */
     private static JSONObject back;
@@ -50,6 +50,8 @@ public final class ComposeActivity extends Activity {
     private ImageView send;
     private TextView from, title;
     private boolean quoteOn, dirty, over, filling;
+    /** מה שהיה כתוב כשהמסך נפתח. */
+    private String base = "";
 
     static void again(Context c, JSONObject o) {
         back = o;
@@ -71,8 +73,11 @@ public final class ComposeActivity extends Activity {
         if (b != null && b.getString("mail") != null) restore(b.getString("mail"));
         else start(getIntent());
         filling = false;
+        base = written();
         look();
     }
+
+    private String written() { return to.json() + "|" + cc.json() + bcc.json() + "|" + subject.getText() + "|" + body.getText(); }
 
     @Override
     protected void onSaveInstanceState(Bundle b) {
@@ -104,7 +109,7 @@ public final class ComposeActivity extends Activity {
         root.addView(s, new LinearLayout.LayoutParams(Ui.MATCH, 0, 1));
 
         from = Ui.line(Ui.text(this, "", 15, Ui.TEXT, false));
-        from.setPadding(0, Ui.dp(this, 13), 0, Ui.dp(this, 13));
+        from.setPaddingRelative(0, Ui.dp(this, 13), 0, Ui.dp(this, 13));
         form.addView(field("מאת", from, null));
         from.setOnClickListener(v -> accounts());
         to = new PeopleField(this, this::touched);
@@ -145,7 +150,7 @@ public final class ComposeActivity extends Activity {
     private LinearLayout field(String label, View v, View end) {
         LinearLayout c = Ui.col(this), l = Ui.row(this);
         int side = Ui.dp(this, Ui.narrow(this) ? 10 : 16);
-        l.setPadding(side, 0, end == null ? side : side - Ui.dp(this, 8), 0);
+        l.setPaddingRelative(side, 0, end == null ? side : side - Ui.dp(this, 8), 0);
         TextView t = Ui.text(this, label, 15, Ui.SUB, false);
         l.addView(t, Ui.margins(Ui.lp(Ui.WRAP, Ui.WRAP), 0, 0, Ui.dp(this, 12), 0));
         t.setMinWidth(Ui.dp(this, 34));
@@ -164,7 +169,7 @@ public final class ComposeActivity extends Activity {
         e.setHintTextColor(Ui.SUB);
         e.setTextColor(Ui.TEXT);
         e.setTextSize(sp);
-        e.setPadding(0, Ui.dp(this, 12), 0, Ui.dp(this, 12));
+        e.setPaddingRelative(0, Ui.dp(this, 12), 0, Ui.dp(this, 12));
         e.setTextAlignment(View.TEXT_ALIGNMENT_VIEW_START);
         e.setTextDirection(View.TEXT_DIRECTION_ANY_RTL);
         e.addTextChangedListener(new android.text.TextWatcher() {
@@ -175,7 +180,7 @@ public final class ComposeActivity extends Activity {
         return e;
     }
 
-    private void touched() { if (!filling && to != null) dirty = true; if (send != null && to != null && cc != null && bcc != null) send.setAlpha(to.isEmpty() && cc.isEmpty() && bcc.isEmpty() ? .4f : 1); }
+    private void touched() { if (send != null && to != null && cc != null && bcc != null) send.setAlpha(to.isEmpty() && cc.isEmpty() && bcc.isEmpty() ? .4f : 1); }
 
     private void look() {
         from.setText(acc.key);
@@ -187,7 +192,7 @@ public final class ComposeActivity extends Activity {
         for (JSONObject f : files) {
             LinearLayout l = Ui.row(this);
             l.setBackground(Ui.outline(0, Ui.dp(this, 12), Ui.LINE, Ui.dp(this, 1)));
-            l.setPadding(Ui.dp(this, 12), Ui.dp(this, 4), 0, Ui.dp(this, 4));
+            l.setPaddingRelative(Ui.dp(this, 12), Ui.dp(this, 4), 0, Ui.dp(this, 4));
             l.addView(Ui.icon(this, RowView.icon(f.optString("n"), f.optString("ty")), RowView.tint(f.optString("n"), f.optString("ty"))), Ui.lp(Ui.dp(this, 24), Ui.dp(this, 24)));
             LinearLayout w = Ui.col(this);
             TextView n = Ui.line(Ui.text(this, f.optString("n"), 14, Ui.TEXT, false));
@@ -312,6 +317,7 @@ public final class ComposeActivity extends Activity {
                 for (int j = 0; at != null && j < at.length(); j++) files.add(new JSONObject(at.optJSONObject(j).toString()));
             } catch (JSONException ignored) { }
             filling = false;
+            base = written();
             look();
             body.requestFocus();
         });
@@ -426,6 +432,13 @@ public final class ComposeActivity extends Activity {
         sendNow();
     }
 
+    @Override
+    public void finish() {
+        View v = getCurrentFocus();
+        if (v != null) ((InputMethodManager) getSystemService(INPUT_METHOD_SERVICE)).hideSoftInputFromWindow(v.getWindowToken(), 0);
+        super.finish();
+    }
+
     private void sendNow() {
         JSONObject o = collect("send");
         try { o.put("at", System.currentTimeMillis() + MailLink.UNDO); } catch (JSONException ignored) { }
@@ -459,7 +472,7 @@ public final class ComposeActivity extends Activity {
 
     @Override
     public void onBackPressed() {
-        if (!over && dirty) draft();
+        if (!over && (dirty || !written().equals(base))) draft();
         over = true;
         super.onBackPressed();
     }

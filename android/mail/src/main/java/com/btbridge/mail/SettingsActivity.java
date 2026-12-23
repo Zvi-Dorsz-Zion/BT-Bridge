@@ -1,6 +1,5 @@
 package com.btbridge.mail;
 
-import android.app.Activity;
 import android.app.AlertDialog;
 import android.os.Bundle;
 import android.text.InputType;
@@ -15,7 +14,7 @@ import com.btbridge.link.BridgeState;
 import org.json.JSONObject;
 
 /** ההגדרות. */
-public final class SettingsActivity extends Activity implements MailLink.Listener, Store.Listener {
+public final class SettingsActivity extends Screen implements MailLink.Listener, Store.Listener {
     private LinearLayout page;
     private int accounts;
 
@@ -30,7 +29,7 @@ public final class SettingsActivity extends Activity implements MailLink.Listene
         root.addView(bar, Ui.lp(Ui.MATCH, Ui.dp(this, Ui.narrow(this) ? 46 : 56)));
         ScrollView s = new ScrollView(this);
         page = Ui.col(this);
-        page.setPadding(0, 0, 0, Ui.dp(this, 24));
+        page.setPaddingRelative(0, 0, 0, Ui.dp(this, 24));
         s.addView(page);
         root.addView(s, new LinearLayout.LayoutParams(Ui.MATCH, 0, 1));
         Ui.insets(root);
@@ -97,7 +96,7 @@ public final class SettingsActivity extends Activity implements MailLink.Listene
     private LinearLayout row(String t, String sub, Runnable run) {
         int side = Ui.dp(this, Ui.narrow(this) ? 12 : 20);
         LinearLayout l = Ui.row(this), w = Ui.col(this);
-        l.setPadding(side, Ui.dp(this, 10), side, Ui.dp(this, 10));
+        l.setPaddingRelative(side, Ui.dp(this, 10), side, Ui.dp(this, 10));
         l.setMinimumHeight(Ui.dp(this, 52));
         w.addView(Ui.text(this, t, 16, Ui.TEXT, false), Ui.lp(Ui.MATCH, Ui.WRAP));
         if (sub != null) {

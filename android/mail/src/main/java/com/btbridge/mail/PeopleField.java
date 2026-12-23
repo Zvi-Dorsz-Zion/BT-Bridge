@@ -41,7 +41,7 @@ final class PeopleField extends ViewGroup {
         input.setTextSize(15);
         input.setTextColor(Ui.TEXT);
         input.setSingleLine(true);
-        input.setPadding(0, Ui.dp(c, 8), 0, Ui.dp(c, 8));
+        input.setPaddingRelative(0, Ui.dp(c, 8), 0, Ui.dp(c, 8));
         input.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS);
         input.setImeOptions(EditorInfo.IME_ACTION_NEXT);
         input.setTextAlignment(TEXT_ALIGNMENT_VIEW_START);
@@ -111,7 +111,7 @@ final class PeopleField extends ViewGroup {
             String[] p = people.get(i);
             LinearLayout l = Ui.row(c);
             l.setBackground(Ui.press(Ui.outline(0, Ui.dp(c, 16), Ui.dark ? 0xFF5F6368 : 0xFFC4C7C5, Ui.dp(c, 1)), Ui.dp(c, 16)));
-            l.setPadding(Ui.dp(c, 4), Ui.dp(c, 3), Ui.dp(c, 10), Ui.dp(c, 3));
+            l.setPaddingRelative(Ui.dp(c, 4), Ui.dp(c, 3), Ui.dp(c, 10), Ui.dp(c, 3));
             AvatarView a = new AvatarView(c);
             a.set(p[1], p[0], false);
             l.addView(a, Ui.lp(Ui.dp(c, 24), Ui.dp(c, 24)));
@@ -166,7 +166,7 @@ final class PeopleField extends ViewGroup {
             LinearLayout l = Ui.row(c), w = Ui.col(c);
             l.setBackgroundColor(Ui.PANEL);
             l.setLayoutDirection(LAYOUT_DIRECTION_RTL);
-            l.setPadding(Ui.dp(c, 12), Ui.dp(c, 8), Ui.dp(c, 12), Ui.dp(c, 8));
+            l.setPaddingRelative(Ui.dp(c, 12), Ui.dp(c, 8), Ui.dp(c, 12), Ui.dp(c, 8));
             AvatarView a = new AvatarView(c);
             a.set(all.get(i)[1], all.get(i)[0], false);
             l.addView(a, Ui.lp(Ui.dp(c, 34), Ui.dp(c, 34)));

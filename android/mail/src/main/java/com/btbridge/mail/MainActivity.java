@@ -37,12 +37,13 @@ import java.util.List;
 import java.util.Set;
 
 /** רשימת הדואר, במראה של ג'ימייל. */
-public final class MainActivity extends Activity implements Store.Listener, MailLink.Listener, RowView.Taps, MailList.Moves {
+public final class MainActivity extends Screen implements Store.Listener, MailLink.Listener, RowView.Taps, MailList.Moves {
     private Store st;
     private Folder folder = Folder.PRIMARY;
     /** התיבה שהייתה לפני החיפוש. */
     private Folder before;
     private boolean typing;
+    private static boolean warm;
 
     private Drawer drawer;
     private FrameLayout root;
@@ -105,15 +106,15 @@ public final class MainActivity extends Activity implements Store.Listener, Mail
         int barH = Ui.dp(this, small ? 42 : 50), side = Ui.dp(this, small ? 8 : 16), space = Ui.dp(this, small ? 54 : 66);
         root = new FrameLayout(this);
         list = new MailList(this, this);
-        list.setPadding(0, space, 0, Ui.dp(this, 88));
+        list.setPaddingRelative(0, space, 0, Ui.dp(this, 88));
         LinearLayout head = Ui.col(this);
         strip = Ui.row(this);
         strip.setBackground(Ui.round(Ui.PANEL, Ui.dp(this, 12)));
-        strip.setPadding(Ui.dp(this, 14), Ui.dp(this, 4), Ui.dp(this, 6), Ui.dp(this, 4));
+        strip.setPaddingRelative(Ui.dp(this, 14), Ui.dp(this, 4), Ui.dp(this, 6), Ui.dp(this, 4));
         strip.setMinimumHeight(Ui.dp(this, 40));
         stripText = Ui.text(this, "", 13, Ui.TEXT, false);
         stripFix = Ui.text(this, "", 14, Ui.ACCENT, true);
-        stripFix.setPadding(Ui.dp(this, 10), Ui.dp(this, 8), Ui.dp(this, 10), Ui.dp(this, 8));
+        stripFix.setPaddingRelative(Ui.dp(this, 10), Ui.dp(this, 8), Ui.dp(this, 10), Ui.dp(this, 8));
         stripFix.setBackground(Ui.press(null, Ui.dp(this, 16)));
         stripFix.setOnClickListener(v -> MailLink.fix(this));
         strip.addView(stripText, Ui.grow());
@@ -125,7 +126,7 @@ public final class MainActivity extends Activity implements Store.Listener, Mail
         foot = Ui.text(this, "", 14, Ui.SUB, false);
         foot.setGravity(Gravity.CENTER);
         foot.setTextAlignment(View.TEXT_ALIGNMENT_CENTER);
-        foot.setPadding(side, Ui.dp(this, 24), side, Ui.dp(this, 24));
+        foot.setPaddingRelative(side, Ui.dp(this, 24), side, Ui.dp(this, 24));
         LinearLayout footBox = Ui.col(this);
         footBox.addView(foot, Ui.lp(Ui.MATCH, Ui.WRAP));
         list.addFooterView(footBox, null, false);
@@ -145,7 +146,7 @@ public final class MainActivity extends Activity implements Store.Listener, Mail
         query.setTextColor(Ui.TEXT);
         query.setTextSize(small ? 14.5f : 16);
         query.setSingleLine(true);
-        query.setPadding(Ui.dp(this, 4), 0, Ui.dp(this, 4), 0);
+        query.setPaddingRelative(Ui.dp(this, 4), 0, Ui.dp(this, 4), 0);
         query.setTextAlignment(View.TEXT_ALIGNMENT_VIEW_START);
         query.setInputType(InputType.TYPE_CLASS_TEXT);
         query.setImeOptions(EditorInfo.IME_ACTION_SEARCH | EditorInfo.IME_FLAG_NO_EXTRACT_UI);
@@ -172,7 +173,7 @@ public final class MainActivity extends Activity implements Store.Listener, Mail
         filterBox.setHorizontalScrollBarEnabled(false);
         filterBox.setBackgroundColor(Ui.BG);
         filters = Ui.row(this);
-        filters.setPadding(side, Ui.dp(this, 2), side, Ui.dp(this, 6));
+        filters.setPaddingRelative(side, Ui.dp(this, 2), side, Ui.dp(this, 6));
         filterBox.addView(filters);
         filterBox.setVisibility(View.GONE);
         tops.addView(filterBox, Ui.lp(Ui.MATCH, Ui.WRAP));
@@ -191,7 +192,7 @@ public final class MainActivity extends Activity implements Store.Listener, Mail
         fab.setGravity(Gravity.CENTER);
         fab.setBackground(Ui.press(Ui.round(Ui.FAB, Ui.dp(this, 16)), Ui.dp(this, 16)));
         if (Build.VERSION.SDK_INT >= 21) fab.setElevation(Ui.dp(this, 4));
-        fab.setPadding(Ui.dp(this, 16), 0, Ui.dp(this, 16), 0);
+        fab.setPaddingRelative(Ui.dp(this, 16), 0, Ui.dp(this, 16), 0);
         fab.addView(Ui.icon(this, R.drawable.ic_edit, Ui.ON_FAB), Ui.lp(Ui.dp(this, 24), Ui.dp(this, 24)));
         fabText = Ui.text(this, "כתיבה", 14.5f, Ui.ON_FAB, true);
         fab.addView(fabText, Ui.margins(Ui.lp(Ui.WRAP, Ui.WRAP), Ui.dp(this, 10), 0, Ui.dp(this, 4), 0));
@@ -220,6 +221,9 @@ public final class MainActivity extends Activity implements Store.Listener, Mail
         MailLink.poll();
         load(false);
         refreshAll();
+        ask();
+        // רכיב הדפדפן של ההודעות נטען לאט בפעם הראשונה. מתחילים כבר כאן, ברקע
+        if (!warm) { warm = true; new Thread(() -> { try { android.webkit.WebSettings.getDefaultUserAgent(getApplicationContext()); } catch (Exception ignored) { } }).start(); }
     }
 
     @Override
@@ -531,13 +535,13 @@ public final class MainActivity extends Activity implements Store.Listener, Mail
         hideSnack();
         LinearLayout l = Ui.row(this);
         l.setBackground(Ui.round(Ui.SNACK, Ui.dp(this, 6)));
-        l.setPadding(Ui.dp(this, 16), Ui.dp(this, 6), Ui.dp(this, 8), Ui.dp(this, 6));
+        l.setPaddingRelative(Ui.dp(this, 16), Ui.dp(this, 6), Ui.dp(this, 8), Ui.dp(this, 6));
         l.setMinimumHeight(Ui.dp(this, 48));
         if (Build.VERSION.SDK_INT >= 21) l.setElevation(Ui.dp(this, 6));
         l.addView(Ui.text(this, text, 14, Ui.dark ? 0xFF1F1F1F : 0xFFF2F2F2, false), Ui.grow());
         if (button != null) {
             TextView t = Ui.text(this, button, 14, Ui.ON_SNACK, true);
-            t.setPadding(Ui.dp(this, 12), Ui.dp(this, 10), Ui.dp(this, 12), Ui.dp(this, 10));
+            t.setPaddingRelative(Ui.dp(this, 12), Ui.dp(this, 10), Ui.dp(this, 12), Ui.dp(this, 10));
             t.setBackground(Ui.press(null, Ui.dp(this, 6)));
             t.setOnClickListener(v -> { hideSnack(); run.run(); });
             l.addView(t);
@@ -590,7 +594,8 @@ public final class MainActivity extends Activity implements Store.Listener, Mail
         Ui.flip(menu);
         me.setVisibility(View.GONE);
         filterBox.setVisibility(View.VISIBLE);
-        list.setPadding(0, Ui.dp(this, Ui.narrow(this) ? 92 : 106), 0, Ui.dp(this, 88));
+        fab.setVisibility(View.GONE);
+        list.setPaddingRelative(0, Ui.dp(this, Ui.narrow(this) ? 92 : 106), 0, Ui.dp(this, 88));
         filters();
         ((InputMethodManager) getSystemService(Context.INPUT_METHOD_SERVICE)).showSoftInput(query, 0);
         refreshAll();
@@ -606,7 +611,8 @@ public final class MainActivity extends Activity implements Store.Listener, Mail
         menu.setScaleX(1);
         me.setVisibility(View.VISIBLE);
         filterBox.setVisibility(View.GONE);
-        list.setPadding(0, Ui.dp(this, Ui.narrow(this) ? 54 : 66), 0, Ui.dp(this, 88));
+        fab.setVisibility(View.VISIBLE);
+        list.setPaddingRelative(0, Ui.dp(this, Ui.narrow(this) ? 54 : 66), 0, Ui.dp(this, 88));
         keyboardAway();
         go(before == null ? Folder.PRIMARY : before);
     }
@@ -629,7 +635,7 @@ public final class MainActivity extends Activity implements Store.Listener, Mail
             TextView t = Ui.text(this, f[1], 13, is ? Ui.ON_PICK : Ui.TEXT, false);
             int r = Ui.dp(this, 8);
             t.setBackground(Ui.press(is ? Ui.round(Ui.PICK, r) : Ui.outline(0, r, Ui.dark ? 0xFF5F6368 : 0xFFC4C7C5, Ui.dp(this, 1)), r));
-            t.setPadding(Ui.dp(this, 12), Ui.dp(this, 8), Ui.dp(this, 12), Ui.dp(this, 8));
+            t.setPaddingRelative(Ui.dp(this, 12), Ui.dp(this, 8), Ui.dp(this, 12), Ui.dp(this, 8));
             t.setOnClickListener(v -> { if (!on.remove(f[0])) on.add(f[0]); filters(); runSearch(); });
             filters.addView(t, Ui.margins(Ui.lp(Ui.WRAP, Ui.WRAP), 0, 0, Ui.dp(this, 8), 0));
         }
@@ -639,7 +645,7 @@ public final class MainActivity extends Activity implements Store.Listener, Mail
 
     private void panel(Store.Account a) {
         LinearLayout l = Ui.col(this);
-        l.setPadding(Ui.dp(this, 12), Ui.dp(this, 8), Ui.dp(this, 12), Ui.dp(this, 16));
+        l.setPaddingRelative(Ui.dp(this, 12), Ui.dp(this, 8), Ui.dp(this, 12), Ui.dp(this, 16));
         TextView name = Ui.text(this, "גשר מייל", 21, Ui.ACCENT, false);
         l.addView(name, Ui.margins(Ui.lp(Ui.MATCH, Ui.WRAP), Ui.dp(this, 14), Ui.dp(this, 14), 0, Ui.dp(this, 14)));
         if (a.tabs.isEmpty()) l.addView(item(a, new Folder(Folder.PRIMARY.q, "דואר נכנס", R.drawable.ic_inbox, Folder.PRIMARY.label)));
@@ -678,7 +684,7 @@ public final class MainActivity extends Activity implements Store.Listener, Mail
         LinearLayout l = Ui.row(this);
         int hgt = Ui.dp(this, Ui.narrow(this) ? 44 : 50);
         l.setBackground(Ui.press(Ui.round(is ? Ui.PICK : 0, hgt / 2f), hgt / 2f));
-        l.setPadding(Ui.dp(this, 14), 0, Ui.dp(this, 18), 0);
+        l.setPaddingRelative(Ui.dp(this, 14), 0, Ui.dp(this, 18), 0);
         int c = is ? Ui.ON_PICK : Ui.TEXT;
         l.addView(Ui.icon(this, icon, is ? Ui.ON_PICK : Ui.SUB), Ui.lp(Ui.dp(this, 24), Ui.dp(this, 24)));
         l.addView(Ui.line(Ui.text(this, text, 14.5f, c, is)), Ui.margins(Ui.grow(), Ui.dp(this, 14), 0, 0, 0));

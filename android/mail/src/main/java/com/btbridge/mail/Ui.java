@@ -191,7 +191,7 @@ final class Ui {
         int h = dp(c, 40);
         l.setBackground(press(outline(0, h / 2f, dark ? 0xFF8E918F : 0xFF747775, dp(c, 1)), h / 2f));
         boolean small = narrow(c);
-        l.setPadding(dp(c, small ? 6 : 14), 0, dp(c, small ? 6 : 14), 0);
+        l.setPaddingRelative(dp(c, small ? 6 : 14), 0, dp(c, small ? 6 : 14), 0);
         ImageView i = icon(c, res, SUB);
         if (flip) flip(i);
         if (!small) l.addView(i, lp(dp(c, 20), dp(c, 20)));
@@ -206,7 +206,7 @@ final class Ui {
     static TextView chip(Context c, String s) {
         TextView t = line(text(c, s, 11.5f, TEXT, false));
         t.setBackground(round(CHIP, dp(c, 4)));
-        t.setPadding(dp(c, 6), dp(c, 3), dp(c, 6), dp(c, 3));
+        t.setPaddingRelative(dp(c, 6), dp(c, 3), dp(c, 6), dp(c, 3));
         return t;
     }
 

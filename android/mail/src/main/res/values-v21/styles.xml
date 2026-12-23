@@ -5,6 +5,29 @@
         <item name="android:colorAccent">#FF0B57D0</item>
         <item name="android:colorPrimary">#FF0B57D0</item>
         <item name="android:colorControlActivated">#FF0B57D0</item>
-        <item name="android:textCursorDrawable">@null</item>
+        <item name="android:alertDialogTheme">@style/DialogLight</item>
+        <item name="android:popupMenuStyle">@style/PopupLight</item>
+    </style>
+    <style name="AppThemeDark" parent="android:Theme.Material.NoActionBar">
+        <item name="android:windowBackground">@color/dark</item>
+        <item name="android:colorAccent">#FFA8C7FA</item>
+        <item name="android:colorPrimary">#FFA8C7FA</item>
+        <item name="android:colorControlActivated">#FFA8C7FA</item>
+        <item name="android:alertDialogTheme">@style/DialogDark</item>
+        <item name="android:popupMenuStyle">@style/PopupDark</item>
+    </style>
+    <style name="DialogLight" parent="android:Theme.Material.Light.Dialog.Alert">
+        <item name="android:windowBackground">@drawable/dialog_light</item>
+        <item name="android:colorAccent">#FF0B57D0</item>
+    </style>
+    <style name="DialogDark" parent="android:Theme.Material.Dialog.Alert">
+        <item name="android:windowBackground">@drawable/dialog_dark</item>
+        <item name="android:colorAccent">#FFA8C7FA</item>
+    </style>
+    <style name="PopupLight" parent="android:Widget.Material.Light.PopupMenu">
+        <item name="android:popupBackground">@drawable/popup_light</item>
+    </style>
+    <style name="PopupDark" parent="android:Widget.Material.PopupMenu">
+        <item name="android:popupBackground">@drawable/popup_dark</item>
     </style>
 </resources>
