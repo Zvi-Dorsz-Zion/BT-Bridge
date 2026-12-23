@@ -544,7 +544,8 @@ fun RemoteScreen(s: Session, target: RemoteTarget?, start: String? = null, sides
         sides?.opening(l, sides.computer, fresh)
         client.input(if (fresh || !s.has("tabs") || tabs.size >= BrowserTab.MOST) "navigate" else "tab-new", extra = { put("url", l.url) })
         // The browser was already open, with copies of the pages: this one tab turns to pictures once it is there.
-        if (l.picture && copy != null) {
+        // Not in this effect: it ends as soon as the link was taken.
+        if (l.picture && copy != null) scope.launch {
             delay(1200)
             client.input("live", extra = { put("on", false) })
         }
