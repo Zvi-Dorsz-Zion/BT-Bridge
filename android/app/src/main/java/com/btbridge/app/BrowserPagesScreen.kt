@@ -219,7 +219,7 @@ private fun BookmarksList(
         if (m != null) {
             if (shown.isEmpty()) hint(if (q.isNotEmpty()) "לא נמצאו סימניות מתאימות." else if (path.isEmpty()) "עוד אין סימניות." else "התיקייה ריקה.")
             if (m.more) hint("יש יותר מדי סימניות, ולכן חלק מהן לא מוצגות.")
-            if (!m.account && path.isEmpty() && q.isEmpty()) hint("כדי לראות כאן את הסימניות של החשבון שלך: בגשר בלוטוס שבמחשב, הגדרות ← הדפדפן הנפרד, ושם להתחבר לחשבון.")
+            if (!m.account && path.isEmpty() && q.isEmpty()) hint("כדי לראות כאן את הסימניות של החשבון שלך: בגשר בלוטוס שבמחשב, הגדרות ← דפדפן ← הדפדפן הנפרד, ושם להתחבר לחשבון.")
         }
     }
 
@@ -300,7 +300,7 @@ private fun RecentList(s: Session, reload: Int, loading: (Boolean) -> Unit, erro
             header(d.name.ifBlank { "מכשיר אחר" } + ago(d.at).let { if (it.isEmpty()) "" else " · $it" })
             items(d.tabs) { PageRow(it.url, it.title, "", onOpen) }
         }
-        if (r.devices.isEmpty()) hint("כאן יופיעו גם הכרטיסיות שפתוחות במכשירים האחרים שלך, כשהדפדפן הנפרד מחובר לחשבון שלך (במחשב: הגדרות ← הדפדפן הנפרד).")
+        if (r.devices.isEmpty()) hint("כאן יופיעו גם הכרטיסיות שפתוחות במכשירים האחרים שלך, כשהדפדפן הנפרד מחובר לחשבון שלך (במחשב: הגדרות ← דפדפן ← הדפדפן הנפרד).")
     }
 }
 

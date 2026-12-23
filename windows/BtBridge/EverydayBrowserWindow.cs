@@ -44,6 +44,7 @@ public sealed class EverydayBrowserWindow : Window
         close.Click += (_, _) => Close();
         root.Children.Add(close);
         Content = root;
+        Look.Dress(this, scroll: true);
 
         _timer.Tick += (_, _) => Refresh();
         _timer.Start();
@@ -61,7 +62,7 @@ public sealed class EverydayBrowserWindow : Window
     private void Refresh()
     {
         var on = EverydayBrowser.Connected;
-        _status.Foreground = on.Count > 0 ? Brushes.SeaGreen : (Brush)Application.Current.Resources["Muted"];
+        _status.Ink(on.Count > 0 ? "Success" : "Muted");
         _status.Text = on.Count > 0 ? "✓ מחובר: " + string.Join(", ", on.Select(b => b.Name))
             : EverydayBrowser.IsPrepared ? "התיקייה מוכנה. ממתין לדפדפן… (אחרי ההוספה זה יכול לקחת חצי דקה)" : "התוסף עוד לא הוכן.";
     }
@@ -105,8 +106,5 @@ public sealed class EverydayBrowserWindow : Window
         Text = s, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, top, 0, 4), FontWeight = bold ? FontWeights.SemiBold : FontWeights.Normal,
     };
 
-    private static TextBlock Note(string s) => new()
-    {
-        Text = s, TextWrapping = TextWrapping.Wrap, FontSize = 12, Foreground = (Brush)Application.Current.Resources["Muted"], Margin = new Thickness(0, 8, 0, 0),
-    };
+    private static TextBlock Note(string s) => Look.Note(s, 8);
 }

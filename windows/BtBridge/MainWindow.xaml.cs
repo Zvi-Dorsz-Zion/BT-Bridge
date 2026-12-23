@@ -18,6 +18,9 @@ public sealed class DeviceHeader
     public string Action { get; init; } = "";
     public Visibility ActionVisibility => Action.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
     public bool IsHeader => true;
+    public bool IsConnected => false;
+    /// <summary>What a screen reader says for this line.</summary>
+    public string ReadAs => Title;
 }
 
 public sealed class DeviceItem
@@ -40,7 +43,11 @@ public sealed class DeviceItem
         : Trusted ? "מוכר · לא מחובר"
         : "מזווג · לחיצה כפולה מתחברת";
 
-    public Brush SubBrush => Session != null ? Brushes.SeaGreen : (Brush)Application.Current.Resources["Muted"];
+    public bool IsConnected => Session != null;
+    /// <summary>A computer when we know it is one; otherwise a phone.</summary>
+    public string Glyph => Session?.PeerOs == "windows" ? "\uE7F8" : "\uE8EA";
+    /// <summary>What a screen reader says for this line.</summary>
+    public string ReadAs => Name + ", " + Sub;
 }
 
 public partial class MainWindow : Window
@@ -63,6 +70,12 @@ public partial class MainWindow : Window
         Icon = AppIcon.Window();
         FileList.ItemsSource = _items;
         TransferList.ItemsSource = _transfers;
+        Look.Dress(this);
+        MaxHeight = double.PositiveInfinity;
+        _transfers.CollectionChanged += (_, _) => ShowTransfers();
+        ShowTransfers();
+        MenuMaker.Visibility = SiteMaker.Available ? Visibility.Visible : Visibility.Collapsed;
+        MenuEditor.Visibility = SiteMaker.EditorAvailable ? Visibility.Visible : Visibility.Collapsed;
 
         _b.AskPassword = (peer, wrong) => Dispatcher.Invoke(() =>
         {
@@ -130,7 +143,7 @@ public partial class MainWindow : Window
         if (full != null)
         {
             _banner ??= new ControlBanner(() => ScreenSource.StopAll());
-            _banner.SetText($"📱 {_b.DisplayName(full.Session)} צופה במסך ושולט בו");
+            _banner.SetText($"{_b.DisplayName(full.Session)} צופה במסך ושולט בו");
             _banner.Show();
         }
         else
@@ -138,6 +151,42 @@ public partial class MainWindow : Window
             _banner?.Close();
             _banner = null;
         }
+    }
+
+    // ---------------------------------------------------------------- the window's own layout
+
+    /// <summary>Follows the size of the window: in a narrow one the buttons keep only their icons, and the file names take the room that is left.</summary>
+    private void Main_SizeChanged(object sender, SizeChangedEventArgs e)
+    {
+        Ui.SetCompact(SessionActions, Main.ActualWidth < 740);
+        Ui.SetCompact(Toolbar, Main.ActualWidth < 830);
+        TransferList.MaxHeight = Math.Clamp(Main.ActualHeight * 0.24, 96, 190);
+        FitColumns();
+    }
+
+    private void FitColumns()
+    {
+        if (FileList.View is not GridView g) return;
+        if (_search != null) FolderColumn.Width = Math.Clamp(Main.ActualWidth * 0.3, 140, 280);
+        double others = g.Columns.Where(c => c != NameColumn).Sum(c => double.IsNaN(c.Width) ? c.ActualWidth : c.Width);
+        // The margins of the list and its scroll bar.
+        NameColumn.Width = Math.Max(150, Main.ActualWidth - others - 54);
+    }
+
+    private void ShowTransfers()
+    {
+        bool any = _transfers.Count > 0;
+        TransferList.Visibility = ClearBtn.Visibility = any ? Visibility.Visible : Visibility.Collapsed;
+        NoTransfers.Visibility = any ? Visibility.Collapsed : Visibility.Visible;
+    }
+
+    /// <summary>A button that opens a small menu (its own right-click menu).</summary>
+    private void DropDown_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is not Button { ContextMenu: { } menu } b) return;
+        menu.PlacementTarget = b;
+        menu.Placement = System.Windows.Controls.Primitives.PlacementMode.Bottom;
+        menu.IsOpen = true;
     }
 
     // ---------------------------------------------------------------- devices
@@ -234,10 +283,12 @@ public partial class MainWindow : Window
     private void ShowSelected()
     {
         var d = Selected;
+        bool on = d?.Session != null;
         ConnectBtn.IsEnabled = d?.CanConnect == true;
-        DisconnectBtn.IsEnabled = d?.Session != null;
-        Toolbar.IsEnabled = PathBox.IsEnabled = SessionActions.IsEnabled = d?.Session != null;
-        SessionActions.Visibility = d?.Session != null ? Visibility.Visible : Visibility.Collapsed;
+        ConnectBtn.Visibility = on ? Visibility.Collapsed : Visibility.Visible;
+        DisconnectBtn.Visibility = on ? Visibility.Visible : Visibility.Collapsed;
+        Explorer.Visibility = on ? Visibility.Visible : Visibility.Collapsed;
+        EmptyState.Visibility = on ? Visibility.Collapsed : Visibility.Visible;
         if (d?.Session == null) VersionNotice.Visibility = Visibility.Collapsed;
 
         if (d?.Session == null)
@@ -247,10 +298,10 @@ public partial class MainWindow : Window
             PathBox.Text = "";
             HeaderText.Text = d?.Name ?? "";
             HeaderSub.Text = "";
-            Placeholder.Text = d == null
-                ? "בחר מכשיר מהרשימה.\nאם הטלפון לא מופיע, לחץ " + (_b.Settings.WifiOnly ? "\"חיבור בוויפי\"." : "\"חפש וצמד מכשיר חדש\".")
-                : d.Connecting ? "מתחבר…" : "לא מחובר.\nלחץ \"התחבר\", או לחיצה כפולה על המכשיר.";
-            Placeholder.Visibility = Visibility.Visible;
+            EmptyTitle.Text = d == null ? "בחר מכשיר מהרשימה" : d.Name;
+            EmptyText.Text = d == null ? "אם הטלפון לא מופיע, לחץ \"הוסף מכשיר\"."
+                : d.Connecting ? "מתחבר…" : "המכשיר לא מחובר. ודא שגשר בלוטוס פועל גם בו.";
+            EmptyConnectBtn.Visibility = d?.CanConnect == true ? Visibility.Visible : Visibility.Collapsed;
             return;
         }
 
@@ -349,6 +400,14 @@ public partial class MainWindow : Window
     }
 
     private void NoAppSend_Click(object sender, RoutedEventArgs e) => new NoAppSendWindow { Owner = this }.Show();
+
+    private void SiteMaker_Click(object sender, RoutedEventArgs e) => new SiteMakerWindow { Owner = this }.ShowDialog();
+
+    private void AppEditor_Click(object sender, RoutedEventArgs e)
+    {
+        try { Process.Start(new ProcessStartInfo(SiteMaker.PrepareEditor()) { UseShellExecute = true }); }
+        catch (Exception ex) { Log.Write("app editor: " + ex); Err(ex, "הדף לא נפתח."); }
+    }
 
     private WifiConnectWindow? _wifiWindow;
 
@@ -719,7 +778,7 @@ public partial class MainWindow : Window
             var (items, more) = await RemoteFs.SearchAsync(s, _path, q);
             if (s != _current) return;
             _search = q;
-            FolderColumn.Width = 280;
+            FitColumns();
             FoldersFirstBox.Visibility = Visibility.Collapsed;
             foreach (var i in items) _items.Add(i);
             SortText.Text = $"תוצאות החיפוש של \"{q}\" ב-{where}: {items.Count}" +
@@ -737,8 +796,10 @@ public partial class MainWindow : Window
 
     private void EndSearchMode()
     {
+        if (_search == null) return;
         _search = null;
         FolderColumn.Width = 0;
+        FitColumns();
     }
 
     private async void OpenContainingFolder_Click(object sender, RoutedEventArgs e)
@@ -887,12 +948,14 @@ public partial class MainWindow : Window
     {
         int n = FileList.SelectedItems.Count;
         SelectionText.Text = n > 1 ? $"נבחרו {n} פריטים  ·  " : "";
+        SelectionActions.Visibility = n > 0 ? Visibility.Visible : Visibility.Collapsed;
+        RenameBtn.Visibility = n == 1 ? Visibility.Visible : Visibility.Collapsed;
         AllBox.IsChecked = _items.Count > 0 && n == _items.Count;
     }
 
     // ---------------------------------------------------------------- saved places
 
-    /// <summary>The "★ שמורים" button: the saved places on this device, and adding or removing the current folder.</summary>
+    /// <summary>The "שמורים" button: the saved places on this device, and adding or removing the current folder.</summary>
     private void Saved_Click(object sender, RoutedEventArgs e)
     {
         if (_current is not { } s) return;
@@ -902,14 +965,17 @@ public partial class MainWindow : Window
             menu.Items.Add(new MenuItem { Header = "עוד אין שמורים. אפשר לשמור תיקייה או קובץ בקליק ימני.", IsEnabled = false });
         foreach (var p in saved)
         {
-            var item = new MenuItem { Header = (p.IsDir ? "📁 " : "📄 ") + p.Name, ToolTip = p.Path };
+            // As a text of its own: in a menu, "_" in a name would become a keyboard mark and disappear.
+            var item = new MenuItem { Header = new TextBlock { Text = p.Name }, ToolTip = p.Path };
+            Ui.SetIcon(item, FileIcon.Of(new RemoteItem(p.Name, p.Path, p.IsDir, 0, 0)));
             item.Click += async (_, _) => await OpenItem(new RemoteItem(p.Name, p.Path, p.IsDir, 0, 0));
             menu.Items.Add(item);
         }
         menu.Items.Add(new Separator());
         bool here = _path.Length > 0 && _search == null;
         bool isSaved = here && _b.Settings.IsSaved(s.PeerFp, _path);
-        var add = new MenuItem { Header = "★ שמור את התיקייה הנוכחית", IsEnabled = here && !isSaved };
+        var add = new MenuItem { Header = "שמור את התיקייה הנוכחית", IsEnabled = here && !isSaved };
+        Ui.SetIcon(add, "\uE734");
         add.Click += (_, _) => _b.Settings.AddSaved(s.PeerFp, new SavedPlace { Name = FolderName(_path), Path = _path, IsDir = true });
         menu.Items.Add(add);
         var remove = new MenuItem { Header = "הסר את התיקייה הנוכחית מהשמורים", IsEnabled = isSaved };
@@ -930,7 +996,7 @@ public partial class MainWindow : Window
         if (_current is not { } s) return;
         foreach (var i in SelectedItems().Where(i => !i.Saved))
             _b.Settings.AddSaved(s.PeerFp, new SavedPlace { Name = i.Name, Path = i.Path, IsDir = i.IsDir });
-        ((App)Application.Current).Balloon("נשמר. אפשר לחזור אליו מהכפתור \"★ שמורים\" או מרשימת המקומות.");
+        ((App)Application.Current).Balloon("נשמר. אפשר לחזור אליו מהכפתור \"שמורים\" או מרשימת המקומות.");
     }
 
     private async void UnsaveItems_Click(object sender, RoutedEventArgs e)

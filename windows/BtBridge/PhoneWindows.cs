@@ -19,7 +19,7 @@ public sealed class NotesWindow : Window
     private readonly TextBlock _empty = new()
     {
         Text = "עוד לא הגיעו התראות מהטלפון.\nכדי שיגיעו, אשר בטלפון \"גישה להתראות\" לגשר בלוטוס.",
-        TextAlignment = TextAlignment.Center, Foreground = Brushes.Gray, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(20),
+        TextAlignment = TextAlignment.Center, TextWrapping = TextWrapping.Wrap, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(20),
     };
 
     public NotesWindow()
@@ -52,6 +52,8 @@ public sealed class NotesWindow : Window
         grid.Children.Add(_empty);
         root.Children.Add(grid);
         Content = root;
+        _empty.Ink("Muted");
+        Look.Dress(this);
         Refresh();
     }
 
@@ -69,7 +71,7 @@ public sealed class NotesWindow : Window
         var when = new FrameworkElementFactory(typeof(TextBlock));
         when.SetBinding(TextBlock.TextProperty, new System.Windows.Data.Binding(nameof(PhoneNote.When)));
         when.SetValue(TextBlock.FontSizeProperty, 11.0);
-        when.SetValue(TextBlock.ForegroundProperty, Brushes.Gray);
+        when.SetResourceReference(TextBlock.ForegroundProperty, "Muted");
         panel.AppendChild(head);
         panel.AppendChild(text);
         panel.AppendChild(when);

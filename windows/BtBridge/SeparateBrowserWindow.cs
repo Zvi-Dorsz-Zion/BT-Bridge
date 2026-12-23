@@ -60,6 +60,7 @@ public sealed class SeparateBrowserWindow : Window
         close.Click += (_, _) => Close();
         root.Children.Add(close);
         Content = root;
+        Look.Dress(this, scroll: true);
 
         _chrome.Checked += (_, _) => Choose("chrome");
         _edge.Checked += (_, _) => Choose("edge");
@@ -100,12 +101,12 @@ public sealed class SeparateBrowserWindow : Window
             : "להתחברות: בחלון שייפתח לחץ על סמל האדם למעלה, התחבר לחשבון מיקרוסופט והפעל את הסנכרון. חכה כדקה, ואז סגור את החלון.";
         if (BrowserHost.IsWindowOpen(exe))
         {
-            _status.Foreground = Brushes.DarkOrange;
+            _status.Ink("Warning");
             _status.Text = "החלון פתוח. כל עוד הוא פתוח אי אפשר לגלוש מהטלפון, ולכן סגור אותו כשתסיים.";
             return;
         }
         var account = BrowserHost.AccountOf(exe);
-        _status.Foreground = account != null ? Brushes.SeaGreen : (Brush)Application.Current.Resources["Muted"];
+        _status.Ink(account != null ? "Success" : "Muted");
         _status.Text = account != null ? $"✓ מחובר לחשבון \u2066{account}\u2069" : "עוד לא מחובר לחשבון.";
     }
 
@@ -117,7 +118,7 @@ public sealed class SeparateBrowserWindow : Window
                 MessageBoxOptions.RtlReading | MessageBoxOptions.RightAlign) != MessageBoxResult.Yes) return;
         _opening = true;
         _open.IsEnabled = _chrome.IsEnabled = _edge.IsEnabled = false;
-        _status.Foreground = (Brush)Application.Current.Resources["Muted"];
+        _status.Ink("Muted");
         _status.Text = "פותח…";
         string? error = null;
         // Not on the window's thread: closing the browser that is in use first can take seconds.
@@ -137,8 +138,5 @@ public sealed class SeparateBrowserWindow : Window
         Text = s, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, top, 0, 4), FontWeight = bold ? FontWeights.SemiBold : FontWeights.Normal,
     };
 
-    private static TextBlock Note(string s) => new()
-    {
-        Text = s, TextWrapping = TextWrapping.Wrap, FontSize = 12, Foreground = (Brush)Application.Current.Resources["Muted"], Margin = new Thickness(0, 8, 0, 0),
-    };
+    private static TextBlock Note(string s) => Look.Note(s, 8);
 }

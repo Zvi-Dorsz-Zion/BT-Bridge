@@ -22,9 +22,9 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -42,6 +42,16 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Bluetooth
 import androidx.compose.material.icons.automirrored.filled.BluetoothSearching
+import androidx.compose.material.icons.filled.Apps
+import androidx.compose.material.icons.filled.Devices
+import androidx.compose.material.icons.filled.Info
+import androidx.compose.material.icons.filled.Language
+import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.Tune
+import androidx.compose.material.icons.filled.VerifiedUser
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.material.icons.filled.Computer
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Settings
@@ -67,10 +77,7 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
-import androidx.compose.material3.darkColorScheme
-import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -84,13 +91,10 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
-import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import com.btbridge.app.core.BrowserWay
 import com.btbridge.app.core.Session
@@ -115,11 +119,8 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         BridgeService.start(this)
         setContent {
-            val dark = isSystemInDarkTheme()
-            MaterialTheme(colorScheme = if (dark) darkColorScheme(primary = Color(0xFF60A5FA)) else lightColorScheme(primary = Color(0xFF2563EB))) {
-                CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
-                    AppRoot(resumed.intValue)
-                }
+            BridgeTheme {
+                AppRoot(resumed.intValue)
             }
         }
     }
@@ -142,16 +143,20 @@ class MainActivity : ComponentActivity() {
 
 private sealed interface Screen {
     data object Home : Screen
+    /** What can be done with a computer that is connected. */
+    data class Device(val fp: String) : Screen
     data class Explorer(val fp: String) : Screen
     /** The computer's whole screen, or (with [target]) one of its programs or the separate browser.
-     *  [fromLink]: opened by a link in another app, and closing it goes back there. */
-    data class Remote(val fp: String, val target: RemoteTarget? = null, val fromLink: Boolean = false) : Screen
+     *  [fromLink]: opened by a link in another app, and closing it goes back there. Otherwise closing it goes to [back]. */
+    data class Remote(val fp: String, val target: RemoteTarget? = null, val fromLink: Boolean = false, val back: Screen = Device(fp)) : Screen
     /** "Programs on the computer": pick one program or the separate browser. */
-    data class Apps(val fp: String) : Screen
+    data class Apps(val fp: String, val back: Screen = Device(fp)) : Screen
     /** The tabs of the computer's everyday browser. */
-    data class Everyday(val fp: String) : Screen
-    data object Transfers : Screen
-    data object Settings : Screen
+    data class Everyday(val fp: String, val back: Screen = Device(fp)) : Screen
+    /** The transfers, over the screen they were opened from. */
+    data class Transfers(val back: Screen) : Screen
+    /** [page]: opened straight at this subject. */
+    data class Settings(val page: SettingsPage? = null) : Screen
     data object Scan : Screen
     data object WifiConnect : Screen
     data object NoAppSend : Screen
@@ -170,6 +175,10 @@ private fun AppRoot(resumed: Int) {
     var screen by remember { mutableStateOf<Screen>(Screen.Home) }
     val sessions by b.sessions.collectAsState()
     val ctx = LocalContext.current
+    // Where the user was in each device's files, for coming back to them from another screen.
+    val places = rememberSaveableStateHolder()
+    // Another phone has only files to offer.
+    val device = { s: Session -> if (s.peerOs == "windows") Screen.Device(s.peerFp) else Screen.Explorer(s.peerFp) }
     // A link from another app: the separate browser opens (or stays, when it is already open), and takes the link itself.
     val link by Links.pending.collectAsState()
     LaunchedEffect(link) {
@@ -177,25 +186,32 @@ private fun AppRoot(resumed: Int) {
     }
 
     when (val s = screen) {
-        Screen.Home -> HomeScreen(resumed, onOpen = { screen = Screen.Explorer(it.peerFp) },
-            onTransfers = { screen = Screen.Transfers }, onSettings = { screen = Screen.Settings }, onScan = { screen = Screen.Scan },
+        Screen.Home -> HomeScreen(resumed, onOpen = { screen = device(it) },
+            onTransfers = { screen = Screen.Transfers(s) }, onSettings = { screen = Screen.Settings() },
+            onPermissions = { screen = Screen.Settings(SettingsPage.PERMISSIONS) }, onScan = { screen = Screen.Scan },
             onWifi = { screen = Screen.WifiConnect }, onNoApp = { screen = Screen.NoAppSend })
+        is Screen.Device -> {
+            val session = sessions.firstOrNull { it.peerFp == s.fp }
+            if (session == null) LaunchedEffect(Unit) { screen = Screen.Home }
+            else DeviceScreen(session, onBack = { screen = Screen.Home }, onTransfers = { screen = Screen.Transfers(s) },
+                onFiles = { screen = Screen.Explorer(s.fp) }, onApps = { screen = Screen.Apps(s.fp) },
+                onBrowse = { screen = Screen.Remote(s.fp, RemoteTarget("דפדפן נפרד", browser = true)) },
+                onScreen = { screen = Screen.Remote(s.fp) }, onEveryday = { screen = Screen.Everyday(s.fp) })
+        }
         is Screen.Explorer -> {
             val session = sessions.firstOrNull { it.peerFp == s.fp }
             if (session == null) LaunchedEffect(Unit) { screen = Screen.Home }
-            else ExplorerScreen(session, onBack = { screen = Screen.Home }, onTransfers = { screen = Screen.Transfers },
-                onRemote = { screen = Screen.Remote(s.fp) }, onApps = { screen = Screen.Apps(s.fp) })
+            else places.SaveableStateProvider("files " + s.fp) {
+                ExplorerScreen(session, onBack = { screen = if (session.peerOs == "windows") Screen.Device(s.fp) else Screen.Home },
+                    onTransfers = { screen = Screen.Transfers(s) },
+                    onRemote = { screen = Screen.Remote(s.fp, back = s) }, onApps = { screen = Screen.Apps(s.fp, back = s) })
+            }
         }
         is Screen.Remote -> {
             val session = sessions.firstOrNull { it.peerFp == s.fp }
             val close = {
                 Links.pending.value = null
-                screen = when {
-                    s.fromLink -> Screen.Home
-                    s.target?.pc != null -> Screen.Everyday(s.fp)
-                    s.target != null -> Screen.Apps(s.fp)
-                    else -> Screen.Explorer(s.fp)
-                }
+                screen = if (s.fromLink) Screen.Home else s.back
                 if (s.fromLink) (ctx as? android.app.Activity)?.moveTaskToBack(true)
             }
             val gone = { Links.pending.value = null; screen = Screen.Home }
@@ -204,7 +220,7 @@ private fun AppRoot(resumed: Int) {
                 if (s.target?.browser == true) BrowserScreen(s.fp, session, s.target, onGone = gone, onClose = close)
                 else if (session == null) LaunchedEffect(Unit) { gone() }
                 else {
-                    val browse = { url: String -> screen = Screen.Remote(s.fp, RemoteTarget("דפדפן נפרד", browser = true, start = url)) }
+                    val browse = { url: String -> screen = Screen.Remote(s.fp, RemoteTarget("דפדפן נפרד", browser = true, start = url), back = s.back) }
                     if (s.target?.window != null && session.has("outline")) ProgramScreen(session, s.target, onBrowse = browse, onClose = close)
                     else RemoteScreen(session, s.target, onBrowse = browse, onClose = close)
                 }
@@ -213,19 +229,19 @@ private fun AppRoot(resumed: Int) {
         is Screen.Apps -> {
             val session = sessions.firstOrNull { it.peerFp == s.fp }
             if (session == null) LaunchedEffect(Unit) { screen = Screen.Home }
-            else AppsScreen(session, onBack = { screen = Screen.Explorer(s.fp) }, onEveryday = { screen = Screen.Everyday(s.fp) },
-                onOpen = { screen = Screen.Remote(s.fp, it) })
+            else AppsScreen(session, onBack = { screen = s.back }, onEveryday = { screen = Screen.Everyday(s.fp, back = s) },
+                onOpen = { screen = Screen.Remote(s.fp, it, back = s) })
         }
         is Screen.Everyday -> {
             val session = sessions.firstOrNull { it.peerFp == s.fp }
             if (session == null) LaunchedEffect(Unit) { screen = Screen.Home }
-            else EverydayScreen(session, onBack = { screen = Screen.Apps(s.fp) }, onOpen = { screen = Screen.Remote(s.fp, it) })
+            else EverydayScreen(session, onBack = { screen = s.back }, onOpen = { screen = Screen.Remote(s.fp, it, back = s) })
         }
-        Screen.Transfers -> TransfersScreen(onBack = { screen = Screen.Home })
-        Screen.Settings -> SettingsScreen(resumed, onBack = { screen = Screen.Home }, onApps = { screen = Screen.LinkedApps })
-        Screen.LinkedApps -> LinkedAppsScreen(onBack = { screen = Screen.Settings })
-        Screen.Scan -> ScanScreen(onBack = { screen = Screen.Home }, onConnected = { screen = Screen.Explorer(it.peerFp) })
-        Screen.WifiConnect -> WifiConnectScreen(onBack = { screen = Screen.Home }, onConnected = { screen = Screen.Explorer(it.peerFp) })
+        is Screen.Transfers -> TransfersScreen(onBack = { screen = s.back })
+        is Screen.Settings -> SettingsScreen(resumed, s.page, onBack = { screen = Screen.Home }, onApps = { screen = Screen.LinkedApps })
+        Screen.LinkedApps -> LinkedAppsScreen(onBack = { screen = Screen.Settings() })
+        Screen.Scan -> ScanScreen(onBack = { screen = Screen.Home }, onConnected = { screen = device(it) })
+        Screen.WifiConnect -> WifiConnectScreen(onBack = { screen = Screen.Home }, onConnected = { screen = device(it) })
         Screen.NoAppSend -> NoAppSendScreen(onBack = { screen = Screen.Home })
     }
     IdentityPrompt()
@@ -343,7 +359,7 @@ fun deviceRows(b: Bridge): Pair<List<DeviceRow>, List<DeviceRow>> {
 @OptIn(ExperimentalMaterial3Api::class)
 @SuppressLint("MissingPermission")
 @Composable
-private fun HomeScreen(resumed: Int, onOpen: (Session) -> Unit, onTransfers: () -> Unit, onSettings: () -> Unit, onScan: () -> Unit, onWifi: () -> Unit, onNoApp: () -> Unit) {
+private fun HomeScreen(resumed: Int, onOpen: (Session) -> Unit, onTransfers: () -> Unit, onSettings: () -> Unit, onPermissions: () -> Unit, onScan: () -> Unit, onWifi: () -> Unit, onNoApp: () -> Unit) {
     val b = App.bridge
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -355,6 +371,7 @@ private fun HomeScreen(resumed: Int, onOpen: (Session) -> Unit, onTransfers: () 
     var menuFor by remember { mutableStateOf<DeviceRow?>(null) }
     var renaming by remember { mutableStateOf<DeviceRow?>(null) }
     var removing by remember { mutableStateOf<RemoveTarget?>(null) }
+    var forgetting by remember { mutableStateOf<ForgetTarget?>(null) }
     var showOthers by remember { mutableStateOf(false) }
 
     val btPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { }
@@ -399,7 +416,7 @@ private fun HomeScreen(resumed: Int, onOpen: (Session) -> Unit, onTransfers: () 
                         r.trusted -> "מוכר · לא מחובר"
                         else -> "מזווג · הקש כדי להתחבר"
                     },
-                    color = if (r.session != null) Color(0xFF16A34A) else MaterialTheme.colorScheme.onSurfaceVariant,
+                    color = if (r.session != null) MaterialTheme.colorScheme.success else MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             },
             leadingContent = { Icon(if (r.trusted) Icons.Filled.Computer else Icons.Filled.Bluetooth, null) },
@@ -444,12 +461,13 @@ private fun HomeScreen(resumed: Int, onOpen: (Session) -> Unit, onTransfers: () 
                     askAllFiles(ctx, askStorage)
                 }
             }
-            if (showMissing) item {
-                Notice("עוד לא אושר: ${missing.joinToString(", ")}.", "פרטים", secondary = "אל תזכיר",
-                    onSecondary = { b.store.dismissedPermissions = missing.toSet() }, onClick = onSettings)
-            }
             item { Text(if (mine.isEmpty()) "עוד לא התחברת לאף מכשיר" else "המכשירים שלי", Modifier.padding(16.dp, 12.dp, 16.dp, 4.dp), fontWeight = FontWeight.SemiBold) }
             items(mine, key = { "m" + it.key }) { DeviceRowItem(it) }
+            // Below the devices: a reminder must not push them off a small screen.
+            if (showMissing) item {
+                Notice("עוד לא אושר: ${missing.joinToString(", ")}.", "פרטים", secondary = "אל תזכיר",
+                    onSecondary = { b.store.dismissedPermissions = missing.toSet() }, onClick = onPermissions)
+            }
             if (others.isNotEmpty()) {
                 val show = showOthers || mine.isEmpty()
                 item {
@@ -487,11 +505,7 @@ private fun HomeScreen(resumed: Int, onOpen: (Session) -> Unit, onTransfers: () 
                     if (r.session == null && (r.device != null || r.fp.isNotEmpty())) TextButton(onClick = { menuFor = null; connect(r) }) { Text("התחבר") }
                     if (r.session != null) TextButton(onClick = { r.session.close(); menuFor = null }) { Text("נתק") }
                     TextButton(onClick = { renaming = r; menuFor = null }) { Text("שנה כינוי") }
-                    if (r.trusted) TextButton(onClick = {
-                        r.session?.close()
-                        b.store.forget(r.fp)
-                        menuFor = null
-                    }) { Text("שכח מכשיר (בפעם הבאה תידרש סיסמה)") }
+                    if (r.trusted) TextButton(onClick = { forgetting = ForgetTarget(r.fp, r.name); menuFor = null }) { Text("שכח מכשיר (בפעם הבאה תידרש סיסמה)") }
                     TextButton(onClick = {
                         removing = RemoveTarget(r.fp, r.key, r.name, r.device != null)
                         menuFor = null
@@ -517,6 +531,7 @@ private fun HomeScreen(resumed: Int, onOpen: (Session) -> Unit, onTransfers: () 
         )
     }
     removing?.let { RemoveDeviceDialogs(it) { removing = null } }
+    forgetting?.let { ForgetDeviceDialog(it) { forgetting = null } }
     message?.let { MessageDialog(it) { message = null } }
     if (identityNotice) MessageDialog("המפתח של הטלפון לא נטען, ולכן נוצר מפתח חדש. המכשירים המוכרים יבקשו את הסיסמה פעם אחת.") {
         identityNotice = false
@@ -540,12 +555,22 @@ private fun missingOptional(ctx: Context): List<String> {
 fun Notice(text: String, action: String, secondary: String? = null, onSecondary: () -> Unit = {}, onClick: () -> Unit) {
     Card(Modifier.fillMaxWidth().padding(16.dp, 6.dp),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.secondaryContainer)) {
-        Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
-            Text(text, Modifier.weight(1f))
-            Spacer(Modifier.width(8.dp))
-            Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                Button(onClick = onClick) { Text(action) }
-                if (secondary != null) TextButton(onClick = onSecondary) { Text(secondary) }
+        BoxWithConstraints(Modifier.padding(12.dp)) {
+            if (maxWidth < 260.dp) Column {
+                // A small screen: the buttons under the text, or it would be a column of single words.
+                Text(text)
+                Row(Modifier.align(Alignment.End), verticalAlignment = Alignment.CenterVertically) {
+                    if (secondary != null) TextButton(onClick = onSecondary) { Text(secondary) }
+                    Button(onClick = onClick) { Text(action) }
+                }
+            }
+            else Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(text, Modifier.weight(1f))
+                Spacer(Modifier.width(8.dp))
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    Button(onClick = onClick) { Text(action) }
+                    if (secondary != null) TextButton(onClick = onSecondary) { Text(secondary) }
+                }
             }
         }
     }
@@ -558,6 +583,25 @@ fun MessageDialog(text: String, onDismiss: () -> Unit) {
 }
 
 // ---------------------------------------------------------------------- remove device
+
+private class ForgetTarget(val fp: String, val name: String)
+
+/** "Forget device": asks, closes its connection and forgets it. The Bluetooth pairing stays. */
+@Composable
+private fun ForgetDeviceDialog(t: ForgetTarget, onDone: () -> Unit) = AlertDialog(
+    onDismissRequest = onDone,
+    title = { Text("לשכוח את ${t.name}?") },
+    text = { Text("בחיבור הבא תידרש שוב סיסמה. הצימוד בבלוטוס לא משתנה.") },
+    confirmButton = {
+        TextButton(onClick = {
+            val b = App.bridge
+            b.sessionFor(t.fp)?.let { s -> b.runInBackground { runCatching { s.close() } } }
+            b.store.forget(t.fp)
+            onDone()
+        }) { Text("שכח") }
+    },
+    dismissButton = { TextButton(onClick = onDone) { Text("ביטול") } },
+)
 
 /** A device to remove: [fp] is empty for a paired device that never connected; [key] is its Bluetooth address key. */
 private class RemoveTarget(val fp: String, val key: String, val name: String, val paired: Boolean)
@@ -886,10 +930,22 @@ fun friendlyPath(p: String): String {
 
 // ---------------------------------------------------------------------- settings
 
+/** The subjects of the settings, in the order they are listed. */
+enum class SettingsPage(val title: String, val detail: String, val icon: ImageVector) {
+    GENERAL("כללי", "שם הטלפון, הורדות וניקוי", Icons.Filled.Tune),
+    CONNECTION("חיבור", "וויפי בלבד, רשת ישירה", Icons.Filled.Wifi),
+    PRIVACY("פרטיות ושליטה", "סיסמה, שליטה מהמחשב, לוח הדבקה והתראות", Icons.Filled.Lock),
+    BROWSER("דפדפן וקישורים", "איך דפים מוצגים, ופתיחת קישורים דרך המחשב", Icons.Filled.Language),
+    PERMISSIONS("הרשאות", "מה מאושר בטלפון, ולמה צריך אותו", Icons.Filled.VerifiedUser),
+    DEVICES("מכשירים מוכרים", "מי מתחבר בלי סיסמה", Icons.Filled.Devices),
+    APPS("אפליקציות דרך הגשר", "גשר צ'אט, גשר מייל וחשבון גוגל", Icons.Filled.Apps),
+    ABOUT("אודות", "גרסה, טביעת אצבע ורישיונות", Icons.Filled.Info),
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @SuppressLint("BatteryLife", "MissingPermission")
 @Composable
-private fun SettingsScreen(resumed: Int, onBack: () -> Unit, onApps: () -> Unit) {
+private fun SettingsScreen(resumed: Int, start: SettingsPage?, onBack: () -> Unit, onApps: () -> Unit) {
     val b = App.bridge
     val ctx = LocalContext.current
     val v by b.store.version.collectAsState()
@@ -903,7 +959,12 @@ private fun SettingsScreen(resumed: Int, onBack: () -> Unit, onApps: () -> Unit)
     val askStorage = rememberStorageAsk()
     val askBrowser = rememberBrowserAsk()
     var removing by remember { mutableStateOf<RemoveTarget?>(null) }
-    BackHandler(onBack = onBack)
+    var forgetting by remember { mutableStateOf<ForgetTarget?>(null) }
+    /** The subject that is open; null: the list of them. */
+    var page by rememberSaveable { mutableStateOf(start) }
+    // A subject that was opened straight from the home screen goes back there.
+    val back = { if (page == null || page == start) onBack() else page = null }
+    BackHandler(onBack = back)
     if (changingPw) {
         BackHandler { changingPw = false }
         SetPasswordScreen(firstRun = false, onDone = { changingPw = false })
@@ -915,7 +976,7 @@ private fun SettingsScreen(resumed: Int, onBack: () -> Unit, onApps: () -> Unit)
         Row(verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
                 Text((if (ok) "✓ " else "✗ ") + title, fontWeight = FontWeight.SemiBold,
-                    color = if (ok) Color(0xFF16A34A) else MaterialTheme.colorScheme.error)
+                    color = if (ok) MaterialTheme.colorScheme.success else MaterialTheme.colorScheme.error)
                 Text(detail, style = MaterialTheme.typography.bodySmall)
             }
             if (!ok) TextButton(onClick = action) { Text("אשר") }
@@ -934,7 +995,7 @@ private fun SettingsScreen(resumed: Int, onBack: () -> Unit, onApps: () -> Unit)
     @Composable
     fun Toggle(title: String, detail: String, on: Boolean, set: (Boolean) -> Unit) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Column(Modifier.weight(1f)) {
+            Column(Modifier.weight(1f).padding(end = 12.dp)) {
                 Text(title)
                 Text(detail, style = MaterialTheme.typography.bodySmall)
             }
@@ -955,135 +1016,166 @@ private fun SettingsScreen(resumed: Int, onBack: () -> Unit, onApps: () -> Unit)
     }
 
     Scaffold(topBar = {
-        TopAppBar(title = { Text("הגדרות") },
-            navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "חזור") } })
+        TopAppBar(title = { Text(page?.title ?: "הגדרות") },
+            navigationIcon = { IconButton(onClick = back) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "חזור") } })
     }) { pad ->
-        Column(Modifier.padding(pad).padding(16.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            v.let { }
-            resumed.let { }
-            OutlinedTextField(name, { name = it }, label = { Text("שם הטלפון (כפי שיופיע במחשב)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-            Button(enabled = name.isNotBlank() && name != b.store.deviceName, onClick = { b.store.setDeviceName(name.trim()) }) { Text("שמור שם") }
-            OutlinedButton(onClick = { changingPw = true }) { Text("שינוי הסיסמה של הטלפון…") }
-            var cleanupMenu by remember { mutableStateOf(false) }
-            val cleanupChoices = listOf(1 to "שעה", 6 to "6 שעות", 24 to "יום", 24 * 7 to "שבוע")
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.weight(1f)) {
-                    Text("מחיקת קבצים שנפתחו רק לצפייה")
-                    Text("קבצים שהורדת בכפתור \"הורד\" נשמרים בהורדות ולא נמחקים.", style = MaterialTheme.typography.bodySmall)
+        v.let { }
+        resumed.let { }
+        val shown = page
+        if (shown == null) {
+            Column(Modifier.padding(pad).verticalScroll(rememberScrollState())) {
+                val missing = missingOptional(ctx).size + if (allFilesGranted()) 0 else 1
+                SettingsPage.entries.forEach { p ->
+                    ListItem(
+                        headlineContent = { Text(p.title) },
+                        supportingContent = {
+                            if (p == SettingsPage.PERMISSIONS && missing > 0) Text("חסרות: $missing", color = MaterialTheme.colorScheme.error)
+                            else Text(p.detail)
+                        },
+                        leadingContent = { Icon(p.icon, null, tint = MaterialTheme.colorScheme.primary) },
+                        modifier = Modifier.clickable { if (p == SettingsPage.APPS) onApps() else page = p },
+                    )
+                    HorizontalDivider()
                 }
-                Box {
-                    TextButton(onClick = { cleanupMenu = true }) {
-                        Text("אחרי " + (cleanupChoices.firstOrNull { it.first == b.store.viewCleanupHours }?.second ?: "שעה"))
+            }
+            return@Scaffold
+        }
+        // A key for each subject: it opens at its top, and not where the one before it was scrolled to.
+        androidx.compose.runtime.key(shown) {
+            Column(Modifier.padding(pad).fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                when (shown) {
+                    SettingsPage.GENERAL -> {
+                        OutlinedTextField(name, { name = it }, label = { Text("שם הטלפון (כפי שיופיע במחשב)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                        Button(enabled = name.isNotBlank() && name != b.store.deviceName, onClick = { b.store.setDeviceName(name.trim()) }) { Text("שמור שם") }
+                        var cleanupMenu by remember { mutableStateOf(false) }
+                        val cleanupChoices = listOf(1 to "שעה", 6 to "6 שעות", 24 to "יום", 24 * 7 to "שבוע")
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Column(Modifier.weight(1f)) {
+                                Text("מחיקת קבצים שנפתחו רק לצפייה")
+                                Text("קבצים שהורדת בכפתור \"הורד\" נשמרים בהורדות ולא נמחקים.", style = MaterialTheme.typography.bodySmall)
+                            }
+                            Box {
+                                TextButton(onClick = { cleanupMenu = true }) {
+                                    Text("אחרי " + (cleanupChoices.firstOrNull { it.first == b.store.viewCleanupHours }?.second ?: "שעה"))
+                                }
+                                androidx.compose.material3.DropdownMenu(cleanupMenu, { cleanupMenu = false }) {
+                                    cleanupChoices.forEach { (h, label) ->
+                                        androidx.compose.material3.DropdownMenuItem(text = { Text(label) }, onClick = { cleanupMenu = false; b.store.viewCleanupHours = h })
+                                    }
+                                }
+                            }
+                        }
+                        Text("תיקיית הורדות: " + if (allFilesGranted()) "הורדות ← גשר בלוטוס" else "תיקייה פנימית של האפליקציה (אשר \"גישה לכל הקבצים\" כדי לשמור בהורדות)", style = MaterialTheme.typography.bodySmall)
                     }
-                    androidx.compose.material3.DropdownMenu(cleanupMenu, { cleanupMenu = false }) {
-                        cleanupChoices.forEach { (h, label) ->
-                            androidx.compose.material3.DropdownMenuItem(text = { Text(label) }, onClick = { cleanupMenu = false; b.store.viewCleanupHours = h })
+                    SettingsPage.CONNECTION -> {
+                        Toggle("וויפי בלבד", "לא להשתמש בבלוטוס. הטלפון והמחשב צריכים להיות באותה רשת. מחשב חדש מוסיפים במסך הראשי, ב\"התחבר בוויפי\".",
+                            b.store.wifiOnly) { b.store.wifiOnly = it; b.applyWifiOnly() }
+                        if (DirectHotspot.supported) Toggle("רשת ישירה", "כשאין רשת משותפת, לפתוח נקודה חמה זמנית למחשב (להעברות גדולות ולשליטה). נסגרת לבד אחרי 90 שניות בלי שימוש.",
+                            b.store.directMode != "off") { b.store.directMode = if (it) "auto" else "off" }
+                        else NotHere("רשת ישירה", "דורשת אנדרואיד 8 ומעלה. בטלפון הזה החיבור המהיר עובד רק כשהטלפון והמחשב באותה רשת וויפי.")
+                    }
+                    SettingsPage.PRIVACY -> {
+                        OutlinedButton(onClick = { changingPw = true }) { Text("שינוי הסיסמה של הטלפון…") }
+                        Toggle("לאפשר שליטה בטלפון",
+                            if (BridgeAccessibility.gesturesSupported) "מכשירים מוכרים יכולים לצפות במסך ולשלוט בו"
+                            else "מכשירים מוכרים יכולים לצפות במסך. שליטה מהמחשב דורשת אנדרואיד 7 ומעלה.",
+                            b.store.allowControl) { b.store.allowControl = it }
+                        Toggle("לוח הדבקה משותף", "טקסט שמעתיקים במחשב אפשר להדביק בטלפון. מהטלפון למחשב: כשפותחים את האפליקציה, " +
+                            "או בכפתור \"שלח את הלוח למחשב\" בהתראה של גשר בלוטוס (אנדרואיד לא מרשה לקרוא את הלוח ברקע).",
+                            b.store.shareClipboard) { b.store.shareClipboard = it }
+                        Toggle("התראות הטלפון במחשב", "התראות שמופיעות בטלפון יופיעו גם במחשב, ליד השעון. צריך לאשר \"גישה להתראות\" בהגדרות ← הרשאות.",
+                            b.store.forwardNotifications) { b.store.forwardNotifications = it }
+                    }
+                    SettingsPage.BROWSER -> {
+                        Text("פתיחת קישורים דרך המחשב", fontWeight = FontWeight.SemiBold)
+                        val defaultBrowser = isDefaultBrowser(ctx)
+                        Text(when {
+                            defaultBrowser -> "גשר בלוטוס הוא דפדפן ברירת המחדל: כל קישור נפתח דרך המחשב."
+                            Build.VERSION.SDK_INT >= 31 -> "כדי לפתוח קישור אחד: שתף אותו ובחר \"דפדפן דרך המחשב\". כדי שכל הקישורים ייפתחו שם, אפשר להגדיר את גשר בלוטוס כדפדפן ברירת המחדל. זו לא חובה."
+                            else -> "כשפותחים קישור מאפליקציה אחרת אפשר לבחור \"דפדפן דרך המחשב\". כדי שכל הקישורים ייפתחו שם, " +
+                                (if (hasDefaultAppsPage) "אפשר להגדיר את גשר בלוטוס כדפדפן ברירת המחדל. זו לא חובה." else "בוחרים בו ואז \"תמיד\". זו לא חובה.")
+                        }, style = MaterialTheme.typography.bodySmall)
+                        if (hasDefaultAppsPage && !defaultBrowser) OutlinedButton(onClick = askBrowser) { Text("הגדר כדפדפן ברירת מחדל…") }
+
+                        HorizontalDivider()
+                        Text("איך הדפדפן מציג דפים", Modifier.padding(top = 8.dp), fontWeight = FontWeight.SemiBold)
+                        Text("אפשר לעבור מדרך לדרך גם בתפריט של הדפדפן.", style = MaterialTheme.typography.bodySmall)
+                        val way = b.store.browserWay
+                        WayChoice("אוטומטי", (if (FastWeb.supported) "בוויפי מצב מהיר, ובבלוטוס העתק חי. " else "בטלפון הזה: העתק חי. ") +
+                            "אתרי החשבון של גוגל, ואתרים שהעברת לדפדפן שבמחשב, נפתחים שם.", way == BrowserWay.AUTO) { b.store.browserWay = BrowserWay.AUTO }
+                        // Most people never need the others. They show when one of them is chosen, or when asked for.
+                        var allWays by rememberSaveable { mutableStateOf(way != BrowserWay.AUTO) }
+                        if (!allWays) TextButton(onClick = { allWays = true }) { Text("מתקדם: לבחור דרך קבועה") }
+                        else {
+                            WayChoice("העתק חי", "הדף רץ בדפדפן הנפרד שבמחשב, עם ההתחברויות שלו, והטלפון מצייר אותו. בטלפון ישן, או מול מחשב עם גרסה ישנה, מוצגת תמונה.",
+                                way == BrowserWay.LIVE) { b.store.browserWay = BrowserWay.LIVE }
+                            WayChoice("תמונה", "אותו דפדפן, והדף תמיד מגיע מהמחשב כתמונה.", way == BrowserWay.PICTURE) { b.store.browserWay = BrowserWay.PICTURE }
+                            if (FastWeb.supported) WayChoice("מצב מהיר", "דפדפן אחר, בטלפון עצמו, עם האינטרנט של המחשב. וידאו עובד עם קול, אבל אין בו ההתחברויות מהמחשב.",
+                                way == BrowserWay.FAST) { b.store.browserWay = BrowserWay.FAST }
+                            else NotHere("מצב מהיר", "רכיב הדפדפן בטלפון הזה ישן מדי. אפשר לעדכן את \"Android System WebView\".")
                         }
                     }
-                }
-            }
-            Text("תיקיית הורדות: " + if (allFilesGranted()) "הורדות ← גשר בלוטוס" else "תיקייה פנימית של האפליקציה (אשר \"גישה לכל הקבצים\" כדי לשמור בהורדות)", style = MaterialTheme.typography.bodySmall)
-
-            HorizontalDivider()
-            Toggle("וויפי בלבד", "לא להשתמש בבלוטוס. הטלפון והמחשב צריכים להיות באותה רשת. מחשב חדש מוסיפים במסך הראשי, ב\"התחבר בוויפי\".",
-                b.store.wifiOnly) { b.store.wifiOnly = it; b.applyWifiOnly() }
-            Toggle("לאפשר שליטה בטלפון",
-                if (BridgeAccessibility.gesturesSupported) "מכשירים מוכרים יכולים לצפות במסך ולשלוט בו"
-                else "מכשירים מוכרים יכולים לצפות במסך. שליטה מהמחשב דורשת אנדרואיד 7 ומעלה.",
-                b.store.allowControl) { b.store.allowControl = it }
-            if (DirectHotspot.supported) Toggle("רשת ישירה", "כשאין רשת משותפת, לפתוח נקודה חמה זמנית למחשב (להעברות גדולות ולשליטה). נסגרת לבד אחרי 90 שניות בלי שימוש.",
-                b.store.directMode != "off") { b.store.directMode = if (it) "auto" else "off" }
-            else NotHere("רשת ישירה", "דורשת אנדרואיד 8 ומעלה. בטלפון הזה החיבור המהיר עובד רק כשהטלפון והמחשב באותה רשת וויפי.")
-            Toggle("לוח הדבקה משותף", "טקסט שמעתיקים במחשב אפשר להדביק בטלפון. מהטלפון למחשב: כשפותחים את האפליקציה, " +
-                "או בכפתור \"שלח את הלוח למחשב\" בהתראה של גשר בלוטוס (אנדרואיד לא מרשה לקרוא את הלוח ברקע).",
-                b.store.shareClipboard) { b.store.shareClipboard = it }
-            Toggle("התראות הטלפון במחשב", "התראות שמופיעות בטלפון יופיעו גם במחשב, ליד השעון. צריך לאשר \"גישה להתראות\" למטה.",
-                b.store.forwardNotifications) { b.store.forwardNotifications = it }
-
-            HorizontalDivider()
-            Text("פתיחת קישורים דרך המחשב", fontWeight = FontWeight.SemiBold)
-            val defaultBrowser = isDefaultBrowser(ctx)
-            Text(when {
-                defaultBrowser -> "גשר בלוטוס הוא דפדפן ברירת המחדל: כל קישור נפתח דרך המחשב."
-                Build.VERSION.SDK_INT >= 31 -> "כדי לפתוח קישור אחד: שתף אותו ובחר \"דפדפן דרך המחשב\". כדי שכל הקישורים ייפתחו שם, אפשר להגדיר את גשר בלוטוס כדפדפן ברירת המחדל. זו לא חובה."
-                else -> "כשפותחים קישור מאפליקציה אחרת אפשר לבחור \"דפדפן דרך המחשב\". כדי שכל הקישורים ייפתחו שם, " +
-                    (if (hasDefaultAppsPage) "אפשר להגדיר את גשר בלוטוס כדפדפן ברירת המחדל. זו לא חובה." else "בוחרים בו ואז \"תמיד\". זו לא חובה.")
-            }, style = MaterialTheme.typography.bodySmall)
-            Text("איך הדפדפן מציג דפים", Modifier.padding(top = 8.dp), fontWeight = FontWeight.SemiBold)
-            Text("אפשר לעבור מדרך לדרך גם בתפריט של הדפדפן.", style = MaterialTheme.typography.bodySmall)
-            val way = b.store.browserWay
-            WayChoice("אוטומטי", (if (FastWeb.supported) "בוויפי מצב מהיר, ובבלוטוס העתק חי. " else "בטלפון הזה: העתק חי. ") +
-                "אתרי החשבון של גוגל, ואתרים שהעברת לדפדפן שבמחשב, נפתחים שם.", way == BrowserWay.AUTO) { b.store.browserWay = BrowserWay.AUTO }
-            WayChoice("העתק חי", "הדף רץ בדפדפן הנפרד שבמחשב, עם ההתחברויות שלו, והטלפון מצייר אותו. בטלפון ישן, או מול מחשב עם גרסה ישנה, מוצגת תמונה.",
-                way == BrowserWay.LIVE) { b.store.browserWay = BrowserWay.LIVE }
-            WayChoice("תמונה", "אותו דפדפן, והדף תמיד מגיע מהמחשב כתמונה.", way == BrowserWay.PICTURE) { b.store.browserWay = BrowserWay.PICTURE }
-            if (FastWeb.supported) WayChoice("מצב מהיר", "דפדפן אחר, בטלפון עצמו, עם האינטרנט של המחשב. וידאו עובד עם קול, אבל אין בו ההתחברויות מהמחשב.",
-                way == BrowserWay.FAST) { b.store.browserWay = BrowserWay.FAST }
-            else NotHere("מצב מהיר", "רכיב הדפדפן בטלפון הזה ישן מדי. אפשר לעדכן את \"Android System WebView\".")
-            if (hasDefaultAppsPage && !defaultBrowser) OutlinedButton(onClick = askBrowser) { Text("הגדר כדפדפן ברירת מחדל…") }
-
-            HorizontalDivider()
-            Text("אפליקציות דרך הגשר", fontWeight = FontWeight.SemiBold)
-            Text("אפליקציות אחרות בטלפון, כמו \"גשר צ'אט\", שעובדות דרך החיבור למחשב. כאן גם מתחברים לחשבון בדפדפן הנפרד.", style = MaterialTheme.typography.bodySmall)
-            OutlinedButton(onClick = onApps) { Text("אפליקציות וחשבון…") }
-
-            HorizontalDivider()
-            Text("הרשאות", fontWeight = FontWeight.SemiBold)
-            Perm(if (Build.VERSION.SDK_INT >= 30) "גישה לכל הקבצים" else "גישה לקבצים", "כדי שהמחשב יראה את כל הקבצים", allFilesGranted()) {
-                askAllFiles(ctx, askStorage)
-            }
-            if (BridgeAccessibility.gesturesSupported) Perm("שליטה מהמחשב (נגישות)", "הגדרות ← נגישות ← גשר בלוטוס ← הפעל. בלי זה המחשב רק רואה את המסך.", BridgeAccessibility.isEnabled(ctx)) {
-                ctx.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
-            }
-            else NotHere("שליטה מהמחשב", "דורשת אנדרואיד 7 ומעלה. בטלפון הזה המחשב יכול רק לצפות במסך.")
-            Perm(if (DirectHotspot.supported) "מיקום (לרשת ישירה ולחיפוש מכשירים)" else "מיקום (לחיפוש מכשירים)",
-                if (Build.VERSION.SDK_INT < 31) "בחלון האישור בחר \"בזמן השימוש באפליקציה\" ולא \"רק הפעם\", אחרת תתבקש לאשר שוב בכל פעם. " +
-                    "באנדרואיד 11 צריך גם שהמיקום יהיה דלוק בזמן השימוש." else "",
-                nearbyGranted(ctx)) { perms.launch(nearbyPermissions()) }
-            if (Build.VERSION.SDK_INT >= 33) Perm("התראות של גשר בלוטוס", "כדי לראות כשמגיע קובץ ומה מצב החיבור",
-                granted(ctx, Manifest.permission.POST_NOTIFICATIONS)) { askNotifications() }
-            Perm("גישה להתראות", "כדי שהתראות הטלפון יופיעו במחשב", BridgeNotifications.isEnabled(ctx)) {
-                // Android 5.0 has no direct page for it: it sits under "security" there.
-                runCatching { ctx.startActivity(Intent(if (Build.VERSION.SDK_INT >= 22) Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS else Settings.ACTION_SECURITY_SETTINGS)) }
-            }
-            // Both are always allowed before Android 6.0 / 8.0, so their buttons appear only on newer phones.
-            Perm("פעולה ברקע בלי הגבלה", "כדי שהחיבור לא ינותק כשהמסך כבוי", batteryUnrestricted(ctx)) {
-                if (Build.VERSION.SDK_INT >= 23) runCatching { ctx.startActivity(Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:" + ctx.packageName))) }
-            }
-            Perm("התקנת אפליקציות", "כדי להתקין אפליקציות שנשלחו מהמחשב", LocalFiles.canInstallApps(ctx)) {
-                if (Build.VERSION.SDK_INT >= 26) ctx.startActivity(Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:" + ctx.packageName)))
-            }
-
-            HorizontalDivider()
-            Text("מכשירים מוכרים (מתחברים בלי סיסמה)", fontWeight = FontWeight.SemiBold)
-            val trusted = b.store.trusted()
-            if (trusted.isEmpty()) Text("אין עדיין.")
-            trusted.forEach { t ->
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Column(Modifier.weight(1f)) {
-                        Text(b.store.nameFor(t.fp, t.name))
-                        Text(com.btbridge.app.core.Crypto.fingerprintDigits(t.fp), style = MaterialTheme.typography.bodySmall)
+                    SettingsPage.PERMISSIONS -> {
+                        Perm(if (Build.VERSION.SDK_INT >= 30) "גישה לכל הקבצים" else "גישה לקבצים", "כדי שהמחשב יראה את כל הקבצים", allFilesGranted()) {
+                            askAllFiles(ctx, askStorage)
+                        }
+                        if (BridgeAccessibility.gesturesSupported) Perm("שליטה מהמחשב (נגישות)", "הגדרות ← נגישות ← גשר בלוטוס ← הפעל. בלי זה המחשב רק רואה את המסך.", BridgeAccessibility.isEnabled(ctx)) {
+                            ctx.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
+                        }
+                        else NotHere("שליטה מהמחשב", "דורשת אנדרואיד 7 ומעלה. בטלפון הזה המחשב יכול רק לצפות במסך.")
+                        Perm(if (DirectHotspot.supported) "מיקום (לרשת ישירה ולחיפוש מכשירים)" else "מיקום (לחיפוש מכשירים)",
+                            if (Build.VERSION.SDK_INT < 31) "בחלון האישור בחר \"בזמן השימוש באפליקציה\" ולא \"רק הפעם\", אחרת תתבקש לאשר שוב בכל פעם. " +
+                                "באנדרואיד 11 צריך גם שהמיקום יהיה דלוק בזמן השימוש." else "",
+                            nearbyGranted(ctx)) { perms.launch(nearbyPermissions()) }
+                        if (Build.VERSION.SDK_INT >= 33) Perm("התראות של גשר בלוטוס", "כדי לראות כשמגיע קובץ ומה מצב החיבור",
+                            granted(ctx, Manifest.permission.POST_NOTIFICATIONS)) { askNotifications() }
+                        Perm("גישה להתראות", "כדי שהתראות הטלפון יופיעו במחשב", BridgeNotifications.isEnabled(ctx)) {
+                            // Android 5.0 has no direct page for it: it sits under "security" there.
+                            runCatching { ctx.startActivity(Intent(if (Build.VERSION.SDK_INT >= 22) Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS else Settings.ACTION_SECURITY_SETTINGS)) }
+                        }
+                        // Both are always allowed before Android 6.0 / 8.0, so their buttons appear only on newer phones.
+                        Perm("פעולה ברקע בלי הגבלה", "כדי שהחיבור לא ינותק כשהמסך כבוי", batteryUnrestricted(ctx)) {
+                            if (Build.VERSION.SDK_INT >= 23) runCatching { ctx.startActivity(Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:" + ctx.packageName))) }
+                        }
+                        Perm("התקנת אפליקציות", "כדי להתקין אפליקציות שנשלחו מהמחשב", LocalFiles.canInstallApps(ctx)) {
+                            if (Build.VERSION.SDK_INT >= 26) ctx.startActivity(Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:" + ctx.packageName)))
+                        }
                     }
-                    TextButton(onClick = {
-                        // Like "forget device" on the home screen: its open connection closes too.
-                        b.sessionFor(t.fp)?.let { s -> b.runInBackground { runCatching { s.close() } } }
-                        b.store.forget(t.fp)
-                    }) { Text("הסר") }
-                    TextButton(onClick = {
-                        val paired = b.hasBtPermission() && runCatching {
-                            b.adapter()?.bondedDevices?.any { Bridge.key(it.address) == t.address }
-                        }.getOrNull() == true
-                        removing = RemoveTarget(t.fp, t.address, b.store.nameFor(t.fp, t.name), paired)
-                    }) { Text("הסר מהרשימה…") }
+                    SettingsPage.DEVICES -> {
+                        Text("המכשירים האלה מתחברים בלי סיסמה.", style = MaterialTheme.typography.bodySmall)
+                        val trusted = b.store.trusted()
+                        if (trusted.isEmpty()) Text("אין עדיין.")
+                        trusted.forEach { t ->
+                            Column {
+                                Text(b.store.nameFor(t.fp, t.name), fontWeight = FontWeight.SemiBold)
+                                Text(com.btbridge.app.core.Crypto.fingerprintDigits(t.fp), style = MaterialTheme.typography.bodySmall)
+                                // Under the name, so a small screen has room for both.
+                                Row {
+                                    // Like "forget device" on the home screen.
+                                    TextButton(onClick = { forgetting = ForgetTarget(t.fp, b.store.nameFor(t.fp, t.name)) }) { Text("שכח") }
+                                    TextButton(onClick = {
+                                        val paired = b.hasBtPermission() && runCatching {
+                                            b.adapter()?.bondedDevices?.any { Bridge.key(it.address) == t.address }
+                                        }.getOrNull() == true
+                                        removing = RemoveTarget(t.fp, t.address, b.store.nameFor(t.fp, t.name), paired)
+                                    }) { Text("הסר מהרשימה…") }
+                                }
+                            }
+                        }
+                    }
+                    SettingsPage.ABOUT -> {
+                        Text("טביעת האצבע של הטלפון: ${com.btbridge.app.core.Crypto.fingerprintDigits(b.me.fp)}", style = MaterialTheme.typography.bodySmall)
+                        Text("גרסה ${com.btbridge.app.core.AppInfo.version}", style = MaterialTheme.typography.bodySmall)
+                        var licenses by remember { mutableStateOf(false) }
+                        TextButton(onClick = { licenses = true }) { Text("רכיבים של אחרים ורישיונות") }
+                        if (licenses) LicensesDialog { licenses = false }
+                    }
+                    // Has a screen of its own.
+                    SettingsPage.APPS -> {}
                 }
             }
-            HorizontalDivider()
-            Text("טביעת האצבע של הטלפון: ${com.btbridge.app.core.Crypto.fingerprintDigits(b.me.fp)}", style = MaterialTheme.typography.bodySmall)
-            Text("גרסה ${com.btbridge.app.core.AppInfo.version}", style = MaterialTheme.typography.bodySmall)
-            var licenses by remember { mutableStateOf(false) }
-            TextButton(onClick = { licenses = true }) { Text("רכיבים של אחרים ורישיונות") }
-            if (licenses) LicensesDialog { licenses = false }
         }
     }
     removing?.let { RemoveDeviceDialogs(it) { removing = null } }
+    forgetting?.let { ForgetDeviceDialog(it) { forgetting = null } }
 }

@@ -32,17 +32,14 @@ public sealed class SiteMakerWindow : Window
         root.Children.Add(_url);
         root.Children.Add(_status);
         var buttons = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 8, 0, 0) };
-        var close = new Button { Content = "סגור", MinWidth = 90, IsCancel = true, Margin = new Thickness(8, 0, 0, 0) };
+        var close = new Button { Content = "סגור", MinWidth = 90, IsCancel = true, Margin = new Thickness(5, 3, 3, 3) };
         close.Click += (_, _) => Close();
         buttons.Children.Add(_go);
         buttons.Children.Add(close);
         root.Children.Add(buttons);
-        root.Children.Add(new TextBlock
-        {
-            Text = "הדף שיוצר את האפליקציה נפתח בדפדפן שלך, אבל נמצא כולו במחשב הזה, ולא שולח כלום.",
-            TextWrapping = TextWrapping.Wrap, FontSize = 12, Foreground = (Brush)Application.Current.Resources["Muted"], Margin = new Thickness(0, 10, 0, 0),
-        });
+        root.Children.Add(Look.Note("הדף שיוצר את האפליקציה נפתח בדפדפן שלך, אבל נמצא כולו במחשב הזה, ולא שולח כלום.", 10));
         Content = root;
+        Look.Dress(this, scroll: true);
         _go.Click += async (_, _) => await Go();
         Closed += (_, _) => _stop.Cancel();
         Loaded += (_, _) => _url.Focus();
@@ -79,7 +76,7 @@ public sealed class SiteMakerWindow : Window
 
     private void Say(string text, bool bad = false)
     {
-        _status.Foreground = bad ? Brushes.Firebrick : (Brush)Application.Current.Resources["Muted"];
+        _status.Ink(bad ? "Danger" : "Muted");
         _status.Text = text;
     }
 

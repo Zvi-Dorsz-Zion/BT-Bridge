@@ -122,7 +122,7 @@ fun WifiConnectScreen(onBack: () -> Unit, onConnected: (Session) -> Unit) {
                 })
                 return@Column
             }
-            Text("במחשב: פתח את גשר בלוטוס ולחץ \"חיבור בוויפי\". שני המכשירים צריכים להיות באותה רשת. אין צורך באינטרנט.")
+            Text("במחשב: פתח את גשר בלוטוס ולחץ \"הוסף מכשיר\" ואז \"חיבור בוויפי\". שני המכשירים צריכים להיות באותה רשת. אין צורך באינטרנט.")
             if (busy) Row(verticalAlignment = Alignment.CenterVertically) {
                 CircularProgressIndicator(Modifier.size(22.dp), strokeWidth = 2.dp)
                 Text("מתחבר…", Modifier.padding(horizontal = 8.dp))
