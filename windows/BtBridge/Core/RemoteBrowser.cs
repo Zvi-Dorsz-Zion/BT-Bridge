@@ -130,6 +130,7 @@ public sealed class RemoteBrowser : IScreenGrabber, IInputSink, IDisposable
                 {
                     c.Page.Live = new LivePage(c, Shrink);
                     c.Page.Live.CantChanged += () => { if (c == _active) Show(c); };
+                    c.Page.Live.UncopiedChanged += () => { if (c == _active) PushLive(); };
                     await c.Page.Live.StartAsync().ConfigureAwait(false);
                 }
                 await c.Page.Watch.StartAsync().ConfigureAwait(false);
@@ -174,6 +175,9 @@ public sealed class RemoteBrowser : IScreenGrabber, IInputSink, IDisposable
     /// <summary>What is shown changed: another tab, or a picture in place of a copy, or the other way around.</summary>
     internal event Action? ShownChanged;
 
+    /// <summary>The viewer looks at something else for now. Its tabs go on, and nothing of them is sent.</summary>
+    private volatile bool _resting;
+
     private string _lastLive = "";
     private readonly object _showGate = new();
 
@@ -183,6 +187,12 @@ public sealed class RemoteBrowser : IScreenGrabber, IInputSink, IDisposable
         lock (_showGate)
         {
             if (c != _active) return;
+            if (_resting)
+            {
+                c.Fire("Page.stopScreencast");
+                c.Page.Live?.Stop();
+                return;
+            }
             if (Copies(c))
             {
                 c.Fire("Page.stopScreencast");
@@ -209,6 +219,11 @@ public sealed class RemoteBrowser : IScreenGrabber, IInputSink, IDisposable
         var c = _active;
         var o = new JsonObject { ["on"] = Copies(c) };
         if (c.Page.Live?.Cant is { } why) o["why"] = why;
+        if (Copies(c) && c.Page.Live!.Uncopied is var (video, canvas))
+        {
+            if (video > 0) o["video"] = video;
+            if (canvas > 0) o["canvas"] = canvas;
+        }
         var text = o.ToJsonString();
         lock (_showGate)
         {
@@ -638,7 +653,7 @@ public sealed class RemoteBrowser : IScreenGrabber, IInputSink, IDisposable
     /// <summary>What only the browser's screen sends. False: it is something else.</summary>
     private bool UiInput(string? t, JsonObject ev)
     {
-        if (!_ui || t is not ("size" or "stop" or "back" or "forward" or "find" or "pick" or "mobile")) return false;
+        if (!_ui || t is not ("size" or "rest" or "stop" or "back" or "forward" or "find" or "pick" or "mobile")) return false;
         var c = _active;
         if (t == "size")
         {
@@ -648,6 +663,14 @@ public sealed class RemoteBrowser : IScreenGrabber, IInputSink, IDisposable
             _vh = vh;
             _sizedAt = Environment.TickCount64;
             c.Fire("Emulation.setDeviceMetricsOverride", Size(c));
+            return true;
+        }
+        if (t == "rest")
+        {
+            bool rest = ev["on"]?.GetValue<bool>() == true;
+            if (_resting == rest) return true;
+            _resting = rest;
+            Show(c);
             return true;
         }
         if (t == "stop")

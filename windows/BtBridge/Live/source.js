@@ -277,6 +277,7 @@ function poll() {
       if (!n.currentSrc || !n.complete || shown.get(n) === n.currentSrc || !(mirror.getId(n) > 0)) continue;
       const a = {}; fixImage(n, a); if (a.src) attr(n, a);
     }
+    for (const n of root.querySelectorAll('video,canvas')) if (!areas.has(n)) { areas.set(n, 0); eye.observe(n); }
     for (const n of root.querySelectorAll('[popover]')) {
       const id = mirror.getId(n); if (!(id > 0)) continue;
       const on = n.matches(':popover-open');
@@ -292,7 +293,26 @@ function poll() {
     if (n.matches(':defined')) { waiting.delete(n); const id = mirror.getId(n); if (id > 0) custom('define', { id, name: n.localName }); }
   }
   if (live.suspects.length && !live.checking) { live.checking = 1; custom('suspects', { id: 0 }); }
-  pollMarks();
+  pollMarks(); measure();
+}
+
+/**
+ * Films, and drawings that the page's code makes, are not in the copy. How much of the screen they take, in pixels of the page,
+ * is told when it changes. Measured from here also in a frame of another site: the browser knows what of it can really be seen.
+ */
+const areas = new Map(); let told = '0,0';
+const eye = new IntersectionObserver(l => { for (const x of l) areas.set(x.target, x.intersectionRect.width * x.intersectionRect.height); }, { threshold: [0, .1, .25, .5, .75, 1] });
+/** A film without sound that goes round and round, or a drawing that can't be touched, is only a decoration. */
+const plain = n => n.tagName === 'VIDEO' ? n.autoplay && n.loop && n.muted && !n.controls : getComputedStyle(n).pointerEvents === 'none';
+function measure() {
+  let video = 0, canvas = 0;
+  for (const [n, area] of areas) {
+    if (!n.isConnected) { eye.unobserve(n); areas.delete(n); continue; }
+    if (area < 1 || plain(n) || !n.checkVisibility({ opacityProperty: true, visibilityProperty: true })) continue;
+    if (n.tagName === 'VIDEO') video += area; else canvas += area;
+  }
+  const s = Math.round(video) + ',' + Math.round(canvas); if (s === told) return;
+  told = s; custom('uncopied', { id: 0, video, canvas, screen: innerWidth * innerHeight });
 }
 let soon = 0;
 function later() { clearTimeout(soon); soon = setTimeout(poll, 60); }
@@ -343,16 +363,7 @@ const live = {
   poll,
   full() { try { if (stopRecording) record.takeFullSnapshot(); } catch (e) { failed(e); } },
   start() { if (stopRecording) live.full(); else { wanted = true; begin(); } },
-  stop() { wanted = false; if (!stopRecording) return; stopRecording(); stopRecording = null; clearInterval(timer); },
-  /** How much of the screen shows what can't be copied (0 to 1). */
-  uncopied() {
-    const o = { video: 0, canvas: 0 };
-    for (const n of document.querySelectorAll('video,canvas')) {
-      const r = n.getBoundingClientRect(), w = Math.max(0, Math.min(innerWidth, r.right) - Math.max(0, r.left)), h = Math.max(0, Math.min(innerHeight, r.bottom) - Math.max(0, r.top));
-      o[n.tagName.toLowerCase()] += w * h / (innerWidth * innerHeight);
-    }
-    return o;
-  },
+  stop() { wanted = false; if (!stopRecording) return; stopRecording(); stopRecording = null; clearInterval(timer); told = '0,0'; },
 };
 globalThis.btbLive = live;
 

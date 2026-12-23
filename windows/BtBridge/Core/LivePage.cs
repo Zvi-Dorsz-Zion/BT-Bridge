@@ -66,6 +66,10 @@ internal sealed class LivePage : IDisposable
     public string? Cant { get; private set; }
     public event Action? CantChanged;
 
+    /// <summary>How much of the screen (0 to 1) shows a film, or a drawing that the page's code makes: that isn't in the copy.</summary>
+    public (double Video, double Canvas) Uncopied { get; private set; }
+    public event Action? UncopiedChanged;
+
     // ---------------------------------------------------------------- the script in the page
 
     private static readonly Lazy<string> Script = new(() =>
@@ -105,6 +109,8 @@ internal sealed class LivePage : IDisposable
         /// <summary>Counts whole pictures: the numbers from before are no longer right.</summary>
         public int Taken;
         public bool Placing;
+        /// <summary>What isn't copied, and the whole screen, in pixels of the page.</summary>
+        public double Video, Canvas, Screen;
     }
 
     private readonly Dictionary<(string? Session, int Context), Recorder> _recorders = new();
@@ -146,8 +152,10 @@ internal sealed class LivePage : IDisposable
             _on = false;
             Clear();
             all = _recorders.Values.ToArray();
+            foreach (var r in all) r.Video = r.Canvas = 0;
         }
         foreach (var r in all) _ = Try(r, "btbLive.stop()");
+        Measure();
     }
 
     public void Dispose()
@@ -173,6 +181,9 @@ internal sealed class LivePage : IDisposable
     }
 
     private static bool IsWeb(string url) => url.StartsWith("http://", StringComparison.OrdinalIgnoreCase) || url.StartsWith("https://", StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>A PDF, a picture or a film that was opened by itself: the browser shows it with a page of its own, which has nothing to copy.</summary>
+    private static bool IsText(string mime) => !Regex.IsMatch(mime, "^(image|video|audio)/|pdf", RegexOptions.IgnoreCase);
 
     /// <summary>Frames may also be empty, or made by the page itself. Never a file of this computer or a page of the browser.</summary>
     private static bool IsFrame(string url) => IsWeb(url) || url.Length == 0 || Regex.IsMatch(url, "^(about|data|blob):", RegexOptions.IgnoreCase);
@@ -203,6 +214,7 @@ internal sealed class LivePage : IDisposable
                     _main = rec;
                     rec.State = State.Main;
                     Clear();
+                    _ = Task.Run(Measure);
                 }
                 _recorders[(session, context)] = rec;
             }
@@ -269,9 +281,14 @@ internal sealed class LivePage : IDisposable
                 {
                     ForgetFiles(f["loaderId"]?.GetValue<string>() ?? "");
                     var url = f["url"]?.GetValue<string>() ?? "";
-                    SetCant(url == "about:blank" || (IsWeb(url) && f["unreachableUrl"] == null) ? null : "page");
+                    SetCant(url == "about:blank" || (IsWeb(url) && f["unreachableUrl"] == null && IsText(f["mimeType"]?.GetValue<string>() ?? "")) ? null : "page");
                 }
                 _ = Install(session, f);
+                break;
+            case "Page.frameDetached":
+                // A film that was closed can't tell that it is gone.
+                lock (_gate) foreach (var r in _recorders.Values.Where(r => r.Frame == p["frameId"]?.GetValue<string>())) r.Video = r.Canvas = 0;
+                Measure();
                 break;
             case "Target.attachedToTarget":
                 if (p["targetInfo"]?["type"]?.GetValue<string>() == "iframe" && p["sessionId"]?.GetValue<string>() is { } s) _ = Enter(s);
@@ -394,6 +411,15 @@ internal sealed class LivePage : IDisposable
         if (kind == 5 && e["data"]?["tag"]?.GetValue<string>() == "suspects")
         {
             _ = FindClosed(rec);
+            return;
+        }
+        if (kind == 5 && e["data"]?["tag"]?.GetValue<string>() == "uncopied")
+        {
+            if (e["data"]!["payload"] is not JsonObject u) return;
+            // One frame may have had another page before.
+            foreach (var r in _recorders.Values.Where(r => r.Frame == rec.Frame)) r.Video = r.Canvas = 0;
+            (rec.Video, rec.Canvas, rec.Screen) = (Num(u, "video"), Num(u, "canvas"), Num(u, "screen"));
+            _ = Task.Run(Measure);
             return;
         }
         if (kind == 5 && e["data"]?["tag"]?.GetValue<string>() == "failed")
@@ -750,8 +776,27 @@ internal sealed class LivePage : IDisposable
     /// <summary>Runs a script next to ours, in the page itself. For the tests.</summary>
     internal Task<JsonNode?> InPage(string expr) => _main is { } m ? Run(m, expr) : Task.FromResult<JsonNode?>(null);
 
-    /// <summary>{video, canvas}: how much of the screen (0 to 1) shows what can't be copied.</summary>
-    public async Task<JsonObject?> Uncopied() => _on && _main is { } m ? await Try(m, "btbLive.uncopied()").ConfigureAwait(false) as JsonObject : null;
+    /// <summary>Adds up what the page and its frames said. In steps, so that scrolling doesn't bring news without end.</summary>
+    private void Measure()
+    {
+        lock (_gate)
+        {
+            // Only the page itself knows how large the screen is.
+            double all = _tab.Page.W * (double)_tab.Page.H, video = 0, canvas = 0;
+            if (_main is { Screen: > 0 } m) all = m.Screen;
+            if (_on && all > 0)
+                foreach (var r in _recorders.Values.Where(r => r == _main || r.State != State.Hidden))
+                {
+                    video += r.Video;
+                    canvas += r.Canvas;
+                }
+            static double Step(double v) => Math.Round(Math.Clamp(v, 0, 1) * 20) / 20;
+            var now = (Step(video / Math.Max(1, all)), Step(canvas / Math.Max(1, all)));
+            if (now == Uncopied) return;
+            Uncopied = now;
+        }
+        UncopiedChanged?.Invoke();
+    }
 
     // ---------------------------------------------------------------- files
 
