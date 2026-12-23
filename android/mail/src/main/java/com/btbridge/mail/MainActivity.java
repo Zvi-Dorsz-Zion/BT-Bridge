@@ -196,6 +196,8 @@ public final class MainActivity extends Screen implements Store.Listener, MailLi
         fab.addView(Ui.icon(this, R.drawable.ic_edit, Ui.ON_FAB), Ui.lp(Ui.dp(this, 24), Ui.dp(this, 24)));
         fabText = Ui.text(this, "כתיבה", 14.5f, Ui.ON_FAB, true);
         fab.addView(fabText, Ui.margins(Ui.lp(Ui.WRAP, Ui.WRAP), Ui.dp(this, 10), 0, Ui.dp(this, 4), 0));
+        // במסך צר מאוד הכפתור הרחב מסתיר שורה שלמה
+        if (small) fabText.setVisibility(View.GONE);
         fab.setContentDescription("כתיבה");
         fab.setOnClickListener(v -> { if (st.current() == null) MailLink.toast(this, "עוד אין חשבון מחובר"); else startActivity(new Intent(this, ComposeActivity.class)); });
         FrameLayout.LayoutParams fp = new FrameLayout.LayoutParams(Ui.WRAP, Ui.dp(this, 56), Gravity.BOTTOM | Gravity.LEFT);
@@ -379,7 +381,7 @@ public final class MainActivity extends Screen implements Store.Listener, MailLi
     @Override
     public void scrolled(int dy) {
         if (selected.isEmpty() && !search()) { if (dy > 6 && list.getFirstVisiblePosition() > 0) showBar(false); else if (dy < -6) showBar(true); }
-        if (Math.abs(dy) > 6) fabText.setVisibility(dy > 0 ? View.GONE : View.VISIBLE);
+        if (Math.abs(dy) > 6) fabText.setVisibility(dy > 0 || Ui.narrow(this) ? View.GONE : View.VISIBLE);
     }
 
     private void showBar(boolean show) {
