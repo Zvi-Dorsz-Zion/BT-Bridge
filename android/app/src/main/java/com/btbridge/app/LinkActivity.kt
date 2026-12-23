@@ -25,6 +25,7 @@ import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -47,9 +48,13 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-/** A link from another app, on its way to the separate browser of the computer [fp]. */
-/** [picture]: always as a picture, because a sign-in to Google works only like that. */
-class PendingLink(val fp: String, val url: String, val picture: Boolean = false)
+/**
+ * A link from another app, on its way to the separate browser of the computer [fp].
+ * [picture]: always as a picture, because a sign-in to Google works only like that.
+ * [home]: from an icon of the home screen, so it is seen like an app, without the bar. [there]: that icon was made in the computer's
+ * browser, and opens there also when other pages open in the phone's own.
+ */
+class PendingLink(val fp: String, val url: String, val picture: Boolean = false, val home: Boolean = false, val there: Boolean = false)
 
 object Links {
     /** Set by [LinkActivity]; the main screen opens the browser, and the browser screen takes the link. */
@@ -69,7 +74,13 @@ object Links {
  * This app as a browser: a link tapped in another app (or "share" of a link) opens in the computer's separate browser.
  * With one connected computer it goes there at once; otherwise the same list of devices as in "share" is shown.
  */
-class LinkActivity : ComponentActivity() {
+open class LinkActivity : ComponentActivity() {
+    /** The computer that is meant. Empty: any. */
+    protected open val computer: String get() = ""
+    /** That one, or the only one there is, is connected without asking. */
+    protected open val byItself get() = false
+    protected open fun link(fp: String, url: String) = PendingLink(fp, url)
+
     /** Bumped in onResume, so the list is read again after returning from the system's Bluetooth question. */
     private val resumed = mutableIntStateOf(0)
 
@@ -87,7 +98,8 @@ class LinkActivity : ComponentActivity() {
             finish()
             return
         }
-        App.bridge.sessions.value.filter { it.has("browser") }.singleOrNull()?.let {
+        val able = App.bridge.sessions.value.filter { it.has("browser") }
+        (able.firstOrNull { it.peerFp == computer } ?: able.singleOrNull())?.let {
             show(it, url)
             return
         }
@@ -104,7 +116,7 @@ class LinkActivity : ComponentActivity() {
     }
 
     private fun show(s: Session, url: String) {
-        Links.pending.value = PendingLink(s.peerFp, url)
+        Links.pending.value = link(s.peerFp, url)
         startActivity(Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
         finish()
     }
@@ -118,6 +130,8 @@ class LinkActivity : ComponentActivity() {
         /** Adding a new computer; the link waits here meanwhile. */
         var scanning by rememberSaveable { mutableStateOf(false) }
         var wifi by rememberSaveable { mutableStateOf(false) }
+        /** The computer that is meant was already tried by itself. */
+        var tried by rememberSaveable { mutableStateOf(false) }
         // A touch outside the window must not close it in the middle of connecting.
         val locked = busy != null || scanning || wifi
         SideEffect { setFinishOnTouchOutside(!locked) }
@@ -140,6 +154,13 @@ class LinkActivity : ComponentActivity() {
             }
         }
 
+        LaunchedEffect(Unit) {
+            if (tried || !byItself) return@LaunchedEffect
+            tried = true
+            val known = deviceRows(b).first
+            (known.firstOrNull { it.fp == computer } ?: known.singleOrNull())?.let { d -> openOn(d.key) { d.session ?: b.connectTo(d.device, d.fp) } }
+        }
+
         if (scanning) {
             ScanScreen(onBack = { scanning = false }, onConnected = { s ->
                 scanning = false
@@ -156,7 +177,7 @@ class LinkActivity : ComponentActivity() {
         }
 
         Column(Modifier.padding(16.dp)) {
-            Text("באיזה מחשב לפתוח את הקישור?", fontWeight = FontWeight.SemiBold, style = MaterialTheme.typography.titleMedium)
+            Text(if (byItself) "באיזה מחשב לפתוח את האתר?" else "באיזה מחשב לפתוח את הקישור?", fontWeight = FontWeight.SemiBold, style = MaterialTheme.typography.titleMedium)
             Text(url, Modifier.padding(bottom = 8.dp), maxLines = 2, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall)
             error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
             // The list gives way on a small screen, so "cancel" below it always stays in view.
@@ -167,6 +188,17 @@ class LinkActivity : ComponentActivity() {
             TextButton(onClick = { finish() }, modifier = Modifier.fillMaxWidth()) { Text("ביטול") }
         }
     }
+}
+
+/**
+ * What an icon of the home screen opens ([HomeSites]): the same, for one site and with the computer that it was made with.
+ * Also what an app of a site opens (android/site), when it was made for a site with the computer's sign-ins; it knows no computer.
+ * When that one isn't connected, it is connected first, and the list of devices is there in case it can't be.
+ */
+class SiteActivity : LinkActivity() {
+    override val byItself get() = true
+    override val computer: String get() = intent.getStringExtra(HomeSites.COMPUTER) ?: ""
+    override fun link(fp: String, url: String) = PendingLink(fp, url, home = true, there = intent.getBooleanExtra(HomeSites.THERE, false))
 }
 
 // ---------------------------------------------------------------------- the default browser (only if the user wants it)

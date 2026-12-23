@@ -365,6 +365,21 @@ public final class BridgeLink {
     }
 
     /**
+     * A way to the internet for a whole browser component (or anything else that can use a proxy): every address it asks for goes
+     * through the computer. Needs "internet" in the manifest. Waits; not on the main thread.
+     * Ask again each time the state becomes {@link BridgeState#READY}: after a break it may be another one.
+     */
+    public BridgeProxy proxy() throws IOException { return new BridgeProxy(ask(put(new JSONObject(), "op", "proxy"), null, 40).answer); }
+
+    /** Why the last try to reach a site through {@link #proxy} failed, in words for the user. Null when it isn't known. */
+    public String proxyProblem(String host) {
+        try {
+            String s = ask(put(new JSONObject(), "op", "proxy-why", "host", host), null, 10).answer.optString("why");
+            return s.isEmpty() ? null : s;
+        } catch (IOException e) { return e.getMessage(); }
+    }
+
+    /**
      * Shows a notification on the computer too. Call it together with a notification that is posted on the phone, with the same
      * words: when the user already sees all the phone's notifications on the computer, it isn't shown there twice.
      */

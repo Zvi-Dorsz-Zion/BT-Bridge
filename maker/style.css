@@ -1,0 +1,31 @@
+:root { color-scheme: light dark; --back: #f3f4f6; --card: #fff; --text: #111827; --quiet: #5b6472; --line: #d1d5db; --blue: #2563eb; --on: #fff; --good: #dcfce7; --bad: #fee2e2; --badText: #991b1b; }
+@media (prefers-color-scheme: dark) { :root { --back: #111827; --card: #1f2937; --text: #f3f4f6; --quiet: #a7b0bd; --line: #4b5563; --blue: #60a5fa; --on: #0b1220; --good: #14432a; --bad: #4c1d1d; --badText: #fecaca; } }
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+body { margin: 0; background: var(--back); color: var(--text); font: 16px/1.5 "Segoe UI", Arimo, Arial, sans-serif; }
+main { max-width: 640px; margin: 0 auto; padding: 16px; }
+h1 { font-size: 26px; margin: 8px 0; }
+h2 { font-size: 18px; margin: 0 0 8px; }
+p { margin: 6px 0; }
+section, details { background: var(--card); border-radius: 12px; padding: 16px; margin: 14px 0; }
+summary { cursor: pointer; }
+.quiet, small { color: var(--quiet); font-size: 14px; }
+small { display: block; }
+label { display: block; margin: 10px 0; }
+input[type=text], input[type=password], select { display: block; width: 100%; margin-top: 4px; padding: 9px 10px; font: inherit; color: inherit; background: var(--back); border: 1px solid var(--line); border-radius: 8px; }
+input[type=file] { position: absolute; opacity: 0; width: 1px; height: 1px; }
+.choice { display: flex; gap: 10px; align-items: flex-start; }
+.choice input { margin: 5px 0 0; flex: none; }
+.choice b { display: block; }
+button, .button { display: inline-block; font: inherit; font-weight: 600; padding: 8px 14px; border-radius: 8px; border: 1px solid var(--blue); background: transparent; color: var(--blue); cursor: pointer; text-decoration: none; margin: 4px 0; }
+button.plain { border-color: transparent; font-weight: 400; }
+button.main { width: 100%; padding: 13px; font-size: 18px; background: var(--blue); color: var(--on); }
+button:disabled { opacity: .55; cursor: default; }
+:focus-visible, .button:focus-within { outline: 3px solid var(--blue); outline-offset: 2px; }
+.icon { display: flex; gap: 14px; align-items: center; flex-wrap: wrap; }
+.icon > div { flex: 1; min-width: 170px; }
+canvas { width: 72px; height: 72px; border-radius: 50%; flex: none; box-shadow: 0 0 0 1px var(--line); }
+.good { background: var(--good); }
+div.good { padding: 10px 12px; border-radius: 8px; }
+.bad { background: var(--bad); color: var(--badText); padding: 10px 12px; border-radius: 8px; }
+ol { padding-inline-start: 22px; margin: 8px 0; }

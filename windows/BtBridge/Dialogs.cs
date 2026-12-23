@@ -267,6 +267,12 @@ public sealed class SettingsWindow : DialogBase
         var everyday = new Button { Content = "הדפדפן הרגיל בטלפון: הוספת התוסף…", HorizontalAlignment = HorizontalAlignment.Left, Margin = new Thickness(0, 6, 0, 0) };
         everyday.Click += (_, _) => new EverydayBrowserWindow { Owner = this }.ShowDialog();
         Body.Children.Add(everyday);
+        if (SiteMaker.Available)
+        {
+            var maker = new Button { Content = "יצירת אפליקציה לטלפון מאתר…", HorizontalAlignment = HorizontalAlignment.Left, Margin = new Thickness(0, 6, 0, 0) };
+            maker.Click += (_, _) => new SiteMakerWindow { Owner = this }.ShowDialog();
+            Body.Children.Add(maker);
+        }
 
         Body.Children.Add(Text("מכשירים מוכרים (מתחברים בלי סיסמה)", bold: true, top: 14));
         Body.Children.Add(_trusted);

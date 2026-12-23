@@ -1,0 +1,93 @@
+<!doctype html>
+<html lang="he" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<!-- Nothing here can go out: no address is allowed, not even this page's own. -->
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; form-action 'none'; base-uri 'none'">
+<title>יצירת אפליקציה מאתר - גשר בלוטוס</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<main>
+  <header>
+    <h1>יצירת אפליקציה מאתר</h1>
+    <p>מאתר לאפליקציה לאנדרואיד, שנפתחת דרך המחשב. בטלפון צריכה להיות מותקנת גם האפליקציה "גשר בלוטוס", והמחשב צריך להיות מחובר.</p>
+    <p class="quiet">הכול נעשה בדף הזה, במחשב שלך. שום דבר לא נשלח.</p>
+  </header>
+
+  <section>
+    <h2>1. האתר</h2>
+    <label>כתובת האתר<input id="url" type="text" inputmode="url" dir="ltr" placeholder="example.com" autocomplete="off" spellcheck="false"></label>
+    <label>שם האפליקציה<input id="name" type="text" maxlength="50" autocomplete="off"></label>
+    <div class="icon">
+      <canvas id="icon" width="432" height="432" role="img" aria-label="הסמל של האפליקציה"></canvas>
+      <div>
+        <label class="button">בחר תמונה לסמל<input id="picture" type="file" accept="image/*"></label>
+        <button id="noPicture" type="button" class="plain" hidden>בלי תמונה, אות בלבד</button>
+        <p class="quiet">בלי תמונה, הסמל הוא האות הראשונה של השם.</p>
+      </div>
+    </div>
+  </section>
+
+  <section>
+    <h2>2. איך האתר נפתח</h2>
+    <label class="choice"><input type="radio" name="way" value="here" checked><span><b>באפליקציה עצמה</b>האתר מוצג בטלפון, והאינטרנט מגיע מהמחשב. אם צריך להתחבר לאתר, מתחברים בתוך האפליקציה. מתאים לרוב האתרים.</span></label>
+    <label class="choice"><input type="radio" name="way" value="there"><span><b>בדפדפן שבמחשב</b>עם ההתחברויות שכבר יש בדפדפן הנפרד של גשר בלוטוס. מתאים לג'ימייל ולאתרים אחרים של גוגל, שלא מאפשרים להתחבר בתוך אפליקציה.</span></label>
+    <div id="hereOnly">
+      <label class="choice"><input type="checkbox" id="phone"><span>לבקש את האתר בגרסה לטלפון</span></label>
+      <label class="choice"><input type="checkbox" id="only"><span>רק האתר הזה<small>קישורים לאתרים אחרים לא ייפתחו. התחברות דרך אתר אחר לא תעבוד.</small></span></label>
+    </div>
+  </section>
+
+  <section>
+    <h2>3. החתימה</h2>
+    <p>כל אפליקציה באנדרואיד חתומה. עדכון מתקבל רק אם הוא חתום באותה חתימה, ולכן שומרים אותה ומשתמשים בה בכל האפליקציות שיוצרים כאן.</p>
+    <div id="signed" class="good" hidden><span id="signedName"></span><button id="another" type="button" class="plain">חתימה אחרת</button></div>
+    <div id="unsigned">
+      <label class="choice"><input type="radio" name="key" value="new" checked><span><b>ליצור לי חתימה</b>קובץ חתימה חדש יישמר במחשב.</span></label>
+      <label class="choice"><input type="radio" name="key" value="mine"><span><b>יש לי חתימה</b>קובץ ‎.jks,‏ ‎.keystore,‏ ‎.p12 או ‎.pfx.</span></label>
+      <div id="newKey">
+        <label>שם בעל החתימה<input id="owner" type="text" maxlength="60" autocomplete="off"></label>
+        <label>סיסמה לקובץ (לפחות 6 תווים)<input id="newPassword" type="password" autocomplete="new-password"></label>
+        <label>אותה סיסמה שוב<input id="newPassword2" type="password" autocomplete="new-password"></label>
+        <button id="createKey" type="button">צור חתימה ושמור את הקובץ</button>
+        <p class="quiet">כדאי לשמור עותק של הקובץ ושל הסיסמה. בלעדיהם אי אפשר לעדכן אפליקציה שכבר נוצרה, אלא רק להסיר אותה ולהתקין מחדש.</p>
+      </div>
+      <div id="myKey" hidden>
+        <label class="button">בחר קובץ חתימה<input id="keyFile" type="file" accept=".jks,.keystore,.p12,.pfx,.bks"></label> <span id="keyFileName"></span>
+        <label>הסיסמה של הקובץ<input id="password" type="password" autocomplete="off"></label>
+        <label>הסיסמה של המפתח (רק אם היא שונה)<input id="keyPassword" type="password" autocomplete="off"></label>
+        <label id="whichRow" hidden>איזו חתימה<select id="which"></select></label>
+        <button id="openKey" type="button">פתח את החתימה</button>
+      </div>
+      <label class="choice"><input type="checkbox" id="remember" checked><span>לזכור את החתימה בדפדפן הזה<small>בפעם הבאה לא צריך לבחור קובץ. מי שמשתמש בדפדפן הזה יוכל ליצור אפליקציות בחתימה שלך, אבל לא להעתיק אותה.</small></span></label>
+    </div>
+  </section>
+
+  <details>
+    <summary>מתקדם</summary>
+    <label>מזהה האפליקציה<input id="id" type="text" dir="ltr" autocomplete="off" spellcheck="false"></label>
+    <p class="quiet">אפליקציה עם אותו מזהה ואותה חתימה מעדכנת את הקודמת. כדי להתקין שתי אפליקציות של אותו אתר, צריך מזהה אחר לכל אחת.</p>
+  </details>
+
+  <p id="problem" class="bad" role="alert" hidden></p>
+  <button id="make" type="button" class="main">צור אפליקציה</button>
+  <section id="done" class="good" hidden aria-live="polite">
+    <h2>האפליקציה מוכנה</h2>
+    <p><a id="save" class="button">שמור שוב את <bdi id="saveName"></bdi></a></p>
+    <ol>
+      <li>הקובץ נשמר בהורדות של המחשב. שולחים אותו לטלפון בגשר בלוטוס, או בכל דרך אחרת.</li>
+      <li>בטלפון מקישים עליו ומאשרים את ההתקנה. אנדרואיד עשוי לבקש פעם אחת אישור להתקין אפליקציות ממקור כזה.</li>
+      <li id="doneHere">בפתיחה הראשונה מאשרים את האפליקציה בגשר בלוטוס.</li>
+    </ol>
+  </section>
+</main>
+<script id="template" type="text/plain"></script>
+<script id="start" type="application/json">{}</script>
+<script src="keys.js"></script>
+<script src="apk.js"></script>
+<script src="rules.js"></script>
+<script src="page.js"></script>
+</body>
+</html>
