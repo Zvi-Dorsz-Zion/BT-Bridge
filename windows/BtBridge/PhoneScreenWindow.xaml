@@ -23,7 +23,7 @@
             <Button local:Ui.Icon="&#xE713;" Click="Quick_Click" ToolTip="הגדרות מהירות" />
             <Button local:Ui.Icon="&#xE72E;" Click="Lock_Click" ToolTip="נעילת מסך" />
             <Button Content="אפליקציות" local:Ui.Icon="&#xE71D;" Click="Apps_Click" ToolTip="פתיחת אפליקציה בטלפון" />
-            <ComboBox x:Name="ProfileBox" Width="110" Margin="3" SelectionChanged="Profile_Changed" Focusable="False">
+            <ComboBox x:Name="ProfileBox" Width="142" Margin="3" Background="#374151" Foreground="White" BorderBrush="#4B5563" SelectionChanged="Profile_Changed" Focusable="False">
                 <ComboBoxItem Content="איכות: אוטומטי" Tag="auto" IsSelected="True" />
                 <ComboBoxItem Content="חד" Tag="sharp" />
                 <ComboBoxItem Content="מהיר" Tag="fast" />
