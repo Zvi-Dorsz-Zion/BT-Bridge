@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- maker/edit.js copies from here to the other app: whatever is inside "application", and "queries" of the library. -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <uses-permission android:name="android.permission.INTERNET" />
+
+    <application android:allowBackup="false">
+        <meta-data android:name="com.btbridge.link.USES" android:value="internet" />
+        <provider android:name="com.btbridge.inject.Start" android:authorities="com.btbridge.inject.start" android:exported="false" android:initOrder="2147483647" />
+        <activity android:name="com.btbridge.inject.Ask" android:exported="false" android:theme="@android:style/Theme.Translucent.NoTitleBar" />
+    </application>
+</manifest>

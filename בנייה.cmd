@@ -9,7 +9,7 @@ set "DST=C:\src\btbridge-build"
 
 echo === Android ===
 robocopy "%ROOT%android\app" "%DST%\app" /MIR /XD build /NFL /NDL /NJH /NJS >nul
-for %%m in (link sample chat mail site) do robocopy "%ROOT%android\%%m" "%DST%\%%m" /MIR /XD build /NFL /NDL /NJH /NJS >nul
+for %%m in (link sample chat mail site inject) do robocopy "%ROOT%android\%%m" "%DST%\%%m" /MIR /XD build /NFL /NDL /NJH /NJS >nul
 robocopy "%ROOT%android\signing" "%DST%\signing" /MIR /NFL /NDL /NJH /NJS >nul
 for %%f in (build.gradle.kts settings.gradle.kts gradle.properties local.properties) do copy /Y "%ROOT%android\%%f" "%DST%\%%f" >nul
 rem ה-Java של Android Studio, ותיקייה זמנית קצרה (אחרת Java בווינדוס נכשל ב-loopback)
@@ -26,6 +26,9 @@ if not exist "%ROOT%maker\dist" mkdir "%ROOT%maker\dist"
 powershell -NoProfile -ExecutionPolicy Bypass -File "%ROOT%maker\build.ps1" -Template "%DST%\site\build\outputs\apk\release\site-release.apk" -Out "%ROOT%maker\dist\maker.html"
 if errorlevel 1 (echo בניית הדף נכשלה & exit /b 1)
 copy /Y "%ROOT%maker\dist\maker.html" "%ROOT%יצירת אפליקציה מאתר.html" >nul
+powershell -NoProfile -ExecutionPolicy Bypass -File "%ROOT%maker\build.ps1" -Page edit.html -Template "%DST%\inject\build\outputs\apk\release\inject-release.apk" -Out "%ROOT%maker\dist\edit.html"
+if errorlevel 1 (echo בניית דף העריכה נכשלה & exit /b 1)
+copy /Y "%ROOT%maker\dist\edit.html" "%ROOT%אפליקציה דרך המחשב.html" >nul
 
 echo === Windows ===
 dotnet publish "%ROOT%windows\BtBridge\BtBridge.csproj" -c Release -r win-x64 --self-contained false -p:PublishSingleFile=true -o "%ROOT%windows\publish" -nologo -v q
@@ -40,3 +43,4 @@ echo   %ROOT%BtBridge.apk
 echo   %ROOT%BtBridge-Chat.apk
 echo   %ROOT%BtBridge-Mail.apk
 echo   %ROOT%יצירת אפליקציה מאתר.html
+echo   %ROOT%אפליקציה דרך המחשב.html

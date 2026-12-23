@@ -23,3 +23,5 @@ include(":chat")
 include(":mail")
 // The template from which maker/ makes an app of a site
 include(":site")
+// What maker/edit.js puts into another app, so that its internet goes through the bridge
+include(":inject")
