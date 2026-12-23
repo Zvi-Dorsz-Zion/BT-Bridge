@@ -168,6 +168,37 @@ public sealed class AppSettings
         Save();
     }
 
+    /// <summary>The same, for "גשר מייל".</summary>
+    public List<int> MailAccounts { get; set; } = new() { 0 };
+
+    public List<int> MailAccountList()
+    {
+        lock (Gate) return MailAccounts.Count == 0 ? new List<int> { 0 } : MailAccounts.Distinct().Order().ToList();
+    }
+
+    public int AddMailAccount()
+    {
+        int n;
+        lock (Gate)
+        {
+            n = MailAccounts.Count == 0 ? 1 : MailAccounts.Max() + 1;
+            if (MailAccounts.Count == 0) MailAccounts.Add(0);
+            MailAccounts.Add(n);
+        }
+        Save();
+        return n;
+    }
+
+    public void RemoveMailAccount(int n)
+    {
+        lock (Gate)
+        {
+            MailAccounts.Remove(n);
+            if (MailAccounts.Count == 0) MailAccounts.Add(0);
+        }
+        Save();
+    }
+
     /// <summary>Local nicknames by fingerprint (or by Bluetooth address for devices never connected).</summary>
     public Dictionary<string, string> Nicknames { get; set; } = new();
 
