@@ -19,3 +19,5 @@ include(":app")
 include(":link", ":sample")
 // "גשר צ'אט": Google Chat through the bridge
 include(":chat")
+// "גשר מייל": Gmail through the bridge
+include(":mail")

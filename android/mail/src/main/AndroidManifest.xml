@@ -1,0 +1,91 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+    <!-- בלי בלוטוס ובלי אינטרנט: הכול עובר דרך גשר בלוטוס -->
+    <uses-permission android:name="android.permission.VIBRATE" />
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <!-- שמירת קובץ מצורף בהורדות, עד אנדרואיד 9 -->
+    <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" android:maxSdkVersion="28" />
+
+    <queries>
+        <intent>
+            <action android:name="android.intent.action.VIEW" />
+            <data android:mimeType="*/*" />
+        </intent>
+        <intent>
+            <action android:name="android.intent.action.VIEW" />
+            <data android:scheme="https" />
+        </intent>
+        <intent>
+            <action android:name="android.intent.action.GET_CONTENT" />
+            <data android:mimeType="*/*" />
+        </intent>
+    </queries>
+
+    <application
+        android:name=".MailApp"
+        android:label="@string/app_name"
+        android:icon="@drawable/icon"
+        android:theme="@style/AppTheme"
+        android:supportsRtl="true"
+        android:allowBackup="false">
+
+        <meta-data android:name="com.btbridge.link.USES" android:value="service:gmail,internet,sites,notify,background" />
+        <meta-data android:name="com.btbridge.link.SITES" android:value="mail.google.com" />
+
+        <activity
+            android:name=".MainActivity"
+            android:launchMode="singleTask"
+            android:configChanges="orientation|screenSize|keyboardHidden|screenLayout|smallestScreenSize"
+            android:windowSoftInputMode="stateHidden|adjustResize"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+                <category android:name="android.intent.category.APP_EMAIL" />
+            </intent-filter>
+        </activity>
+
+        <activity android:name=".ThreadActivity" android:exported="false"
+            android:configChanges="orientation|screenSize|keyboardHidden|screenLayout|smallestScreenSize" />
+
+        <!-- גם "שלח מייל" ו"שתף" מאפליקציות אחרות -->
+        <activity android:name=".ComposeActivity" android:exported="true"
+            android:configChanges="orientation|screenSize|keyboardHidden|screenLayout|smallestScreenSize"
+            android:windowSoftInputMode="adjustResize">
+            <intent-filter>
+                <action android:name="android.intent.action.SENDTO" />
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="mailto" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.SEND" />
+                <action android:name="android.intent.action.SEND_MULTIPLE" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="*/*" />
+            </intent-filter>
+        </activity>
+
+        <activity android:name=".SettingsActivity" android:exported="false" />
+
+        <receiver android:name=".ActionReceiver" android:exported="false" />
+
+        <!-- נותן לאפליקציה אחרת לקרוא קובץ מצורף אחד שהמשתמש פתח -->
+        <provider
+            android:name=".Files"
+            android:authorities="com.btbridge.mail.files"
+            android:exported="false"
+            android:grantUriPermissions="true" />
+
+        <!-- כל עוד מחשב מחובר, הגשר מחזיק את האפליקציה פעילה דרך השירות הזה -->
+        <service
+            android:name="com.btbridge.link.BridgeAppService"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="com.btbridge.link.APP" />
+            </intent-filter>
+        </service>
+    </application>
+</manifest>
