@@ -86,8 +86,10 @@ import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.listSaver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.toMutableStateList
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -155,7 +157,7 @@ fun ExplorerScreen(s: Session, onBack: () -> Unit, onTransfers: () -> Unit, onRe
     val live = sessions.firstOrNull { it === s }
 
     /** Folders visited before this one: Back goes exactly one step back. */
-    val history = remember(s) { mutableStateListOf<String>() }
+    val history = rememberSaveable(s.peerFp, saver = listSaver<SnapshotStateList<String>, String>({ it.toList() }, { it.toMutableStateList() })) { mutableStateListOf() }
     val storeVersion by b.store.version.collectAsState()
 
     fun load(p: String, remember: Boolean = true) {
@@ -201,7 +203,17 @@ fun ExplorerScreen(s: Session, onBack: () -> Unit, onTransfers: () -> Unit, onRe
         scope.launch { if (path == target) load(target, remember = false) }
     }
 
-    LaunchedEffect(s) { load(path, remember = false) }
+    LaunchedEffect(s) {
+        if (path.isEmpty()) load(path, remember = false)
+        else {
+            // Back in the folder that was open before. It may be gone by now: then the list of places, and not an error.
+            loading = true
+            val l = runCatching { withContext(Dispatchers.IO) { RemoteFs.list(s, path) } }.getOrNull()
+            loading = false
+            if (l != null) listing = l
+            else { history.clear(); load("", remember = false) }
+        }
+    }
 
     /** Phone Back and the arrow at the top do the same: one step back, and only from the first folder to the device list. */
     fun goBack() {
@@ -241,17 +253,7 @@ fun ExplorerScreen(s: Session, onBack: () -> Unit, onTransfers: () -> Unit, onRe
         }
     }
 
-    // "Send to computer": straight into its downloads folder, wherever we are browsing.
-    val pickInbox = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
-        if (uris.isEmpty()) return@rememberLauncherForActivityResult
-        scope.launch(Dispatchers.IO) {
-            val files = uris.mapNotNull { runCatching { LocalFiles.fromUri(ctx, it) }.getOrNull() }
-            if (files.sumOf { it.size } > BIG) b.ensureFastFiles(s)
-            files.forEach { f ->
-                b.queue(Transfer(f.name, upload = true, s.peerFp) { ss, t -> RemoteFs.upload(ss, f.open, f.size, f.mtime, f.name, t, inbox = true) })
-            }
-        }
-    }
+    val sendFiles = rememberInboxPicker(s)
 
     val inFolder = path.isNotEmpty()
     val inResults = results != null
@@ -313,7 +315,6 @@ fun ExplorerScreen(s: Session, onBack: () -> Unit, onTransfers: () -> Unit, onRe
                         }) { Icon(Icons.Filled.SelectAll, "בחר הכל") }
                     } else {
                         IconButton(onClick = { searchOpen = !searchOpen }) { Icon(Icons.Filled.Search, "חיפוש") }
-                        if (s.peerOs == "windows") IconButton(onClick = onRemote) { Icon(Icons.Filled.DesktopWindows, "מסך המחשב") }
                         IconButton(onClick = onTransfers) { Icon(Icons.Filled.SwapVert, "העברות") }
                         IconButton(onClick = { menu = true }) { Icon(Icons.Filled.MoreVert, "עוד") }
                         DropdownMenu(menu, { menu = false }) {
@@ -339,7 +340,7 @@ fun ExplorerScreen(s: Session, onBack: () -> Unit, onTransfers: () -> Unit, onRe
                                     onClick = { menu = false; load(up) })
                             }
                             DropdownMenuItem(text = { Text("שלח קבצים להורדות של ${b.displayName(s)}") }, leadingIcon = { Icon(Icons.AutoMirrored.Filled.Send, null) },
-                                onClick = { menu = false; pickInbox.launch(arrayOf("*/*")) })
+                                onClick = { menu = false; sendFiles() })
                             if (s.peerOs == "windows") DropdownMenuItem(text = { Text("שליטה במסך המחשב") }, leadingIcon = { Icon(Icons.Filled.DesktopWindows, null) },
                                 onClick = { menu = false; onRemote() })
                             if (s.has("window") || s.has("browser")) DropdownMenuItem(
