@@ -399,12 +399,15 @@ public sealed class RemoteBrowser : IScreenGrabber, IInputSink, IDisposable
                     try
                     {
                         var c = await TakeTab(id).ConfigureAwait(false);
-                        c.Url = url;
+                        static bool None(string u) => u.Length == 0 || u == "about:blank";
+                        // Often a tab is there before its address is, and that came while we were connecting to it.
+                        if (None(c.Url)) c.Url = url;
+                        if (None(c.Url)) try { c.Url = await c.Eval("location.href").ConfigureAwait(false); } catch (IOException) { }
                         c.Page.Opener = opener;
-                        AskAsChosen(c, url);
+                        AskAsChosen(c, c.Url);
                         Select(c);
                         // It started loading before it got the phone's size and identity.
-                        if (url.Length > 0 && url != "about:blank") c.Fire("Page.reload");
+                        if (!None(c.Url)) c.Fire("Page.reload");
                     }
                     catch (Exception ex) { Log.Write("browser tab: " + ex.Message); }
                     finally { lock (_tabs) _attaching.Remove(id); }

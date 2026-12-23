@@ -215,6 +215,8 @@ static class LiveTests
             // A link to a new tab, with a film in it.
             p.Tap("l");
             Check("LIVE-TAB", Wait(() => p.Node("film") > 0 && (p.Last("tabs") as JsonArray)?.Count == 2));
+            string Address() { lock (p.News) return p.News.LastOrDefault(o => o["url"] != null)?["url"]!.GetValue<string>() ?? ""; }
+            Check("LIVE-TAB-ADDRESS", Wait(() => Address() == at + "/film" && (p.Last("tabs") as JsonArray)!.Any(t => t!["url"]!.GetValue<string>() == at + "/film" && t["active"]!.GetValue<bool>())), Address() + " " + p.Last("tabs")?.ToJsonString());
             Check("LIVE-FILM", Wait(() => Live("video")?.GetValue<double>() is > .4 and < .6), Live("video")?.ToString() ?? "none");
             Go("/a.pdf");
             Check("LIVE-PDF", Wait(() => Live("why")?.GetValue<string>() == "page" && Live("on")?.GetValue<bool>() == false), p.Last("live")?.ToJsonString() ?? "");
