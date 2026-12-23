@@ -16,6 +16,7 @@ import android.webkit.JavascriptInterface
 import android.webkit.RenderProcessGoneDetail
 import android.webkit.ServiceWorkerClient
 import android.webkit.ServiceWorkerController
+import android.webkit.WebChromeClient
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
 import android.webkit.WebSettings
@@ -106,6 +107,10 @@ class LiveWeb(ctx: Context, private val say: (type: String, extra: JSONObject) -
         setBackgroundColor(Color.WHITE)
         addJavascriptInterface(Page(), "app")
         webViewClient = Client()
+        // Films don't play in the copy. Without this the component draws a large "play" sign in the place of each.
+        webChromeClient = object : WebChromeClient() {
+            override fun getDefaultVideoPoster(): Bitmap = Bitmap.createBitmap(1, 1, Bitmap.Config.ARGB_8888)
+        }
         open[mark] = this
         serveWorker()
         loadUrl("$HOME?$mark")

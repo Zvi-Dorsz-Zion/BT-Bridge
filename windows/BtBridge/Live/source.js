@@ -79,6 +79,7 @@ function cleanAttrs(n, a, tag) {
   if (tag === 'link' && !/stylesheet/i.test(a.rel || n.rel)) delete a.href; // icons and loading ahead: not part of the picture
   if (tag === 'form') delete a.action;
   if (tag === 'video' || tag === 'audio') { for (const k in a) if (k.startsWith('rr_media')) delete a[k]; delete a.src; delete a.autoplay; a.preload = 'none'; }
+  if (tag === 'video') delete a.controls; // there is nothing to play on the phone: only the picture that the site shows before it
   if (tag === 'use') for (const k of ['href', 'xlink:href']) if (outside(a[k])) a[k] = 'https://btb.local/r/' + encodeURIComponent(a[k]);
 }
 

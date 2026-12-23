@@ -30,7 +30,11 @@ async function start(first) {
   R.startLive(first.timestamp + 1e9);
 }
 
-/** A page that isn't made for phones is wider than the screen: made smaller, as browsers do. One pixel is only rounding. */
+/**
+ * A page that isn't made for phones is wider than the screen: made smaller, as browsers do. One pixel is only rounding.
+ * Only its drawing is smaller, so the frame still takes its whole size here. That is cut off in page.html ("clip"): otherwise
+ * our own page could be scrolled too, and taps would land beside what is seen.
+ */
 function fit() {
   if (!R || !width) return;
   const k = width - innerWidth <= 1 ? 1 : innerWidth / width;
