@@ -152,6 +152,7 @@ object AppLinks {
         use == AppAsk.BACKGROUND -> "לפעול ברקע כל עוד מחשב מחובר"
         use == AppAsk.SITES -> null // shown with the sites themselves
         use == AppAsk.SERVICE + "gchat" -> "לקרוא את הצ'אט של גוגל, לשלוח בו הודעות ולמחוק הודעות שלך"
+        use == AppAsk.SERVICE + "gmail" -> "לקרוא את הדואר שלך בג'ימייל, לשלוח דואר בשמך ולמחוק הודעות"
         use.startsWith(AppAsk.SERVICE) -> "להשתמש בשירות \"${use.removePrefix(AppAsk.SERVICE)}\" שבמחשב"
         else -> "משהו שהגרסה הזו של גשר בלוטוס לא מכירה: $use"
     }
