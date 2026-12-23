@@ -56,6 +56,8 @@ class LiveWeb(ctx: Context, private val say: (type: String, extra: JSONObject) -
     var onDrawn: ((Long) -> Unit)? = null
     /** The finger pulls the page down from its top: how far (pixels), and whether it was just lifted there. */
     var onPull: ((Float, Boolean) -> Unit)? = null
+    /** Two fingers enlarged the page, or it is back at its normal size. */
+    var onZoom: ((Boolean) -> Unit)? = null
     /** The component ended (the phone was short of memory). This one is of no use any more; pictures were asked for instead. */
     var onGone: (() -> Unit)? = null
 
@@ -90,7 +92,10 @@ class LiveWeb(ctx: Context, private val say: (type: String, extra: JSONObject) -
             textZoom = 100
             // Pictures without encryption in a page of ours that is "https". All of them come from us anyway.
             mixedContentMode = WebSettings.MIXED_CONTENT_ALWAYS_ALLOW
-            setSupportZoom(false)
+            // With two fingers. How much is in page.html; the buttons of old phones aren't shown.
+            setSupportZoom(true)
+            builtInZoomControls = true
+            displayZoomControls = false
         }
         overScrollMode = OVER_SCROLL_NEVER
         isVerticalScrollBarEnabled = false
@@ -131,6 +136,9 @@ class LiveWeb(ctx: Context, private val say: (type: String, extra: JSONObject) -
     /** Pictures instead of the copy, from now on. */
     private fun picture() = later { say("live", JSONObject().put("on", false)) }
 
+    /** Back from what two fingers enlarged. */
+    fun normalSize() { if (!gone) zoomBy(.02f) } // it stops at the least that page.html allows. (.01f is refused: as a float it is a little less than .01)
+
     /** A small copy of what is on the screen, [width] pixels wide. */
     fun small(width: Int): Bitmap? {
         if (gone || this.width <= 0 || height <= 0) return null
@@ -157,6 +165,7 @@ class LiveWeb(ctx: Context, private val say: (type: String, extra: JSONObject) -
         synchronized(here) { here.clear() }
         onDrawn = null
         onPull = null
+        onZoom = null
         waiting = null
         out.shutdown()
         return true
@@ -191,6 +200,7 @@ class LiveWeb(ctx: Context, private val say: (type: String, extra: JSONObject) -
                 "image" -> later { order(o.getString("at"), o.getString("url"), o.getInt("w")) }
                 "want" -> later { want(o.getString("id"), o.getString("url")) }
                 "shown" -> { val seq = o.getLong("d"); main.post { onDrawn?.invoke(seq) } }
+                "zoom" -> { val on = o.getBoolean("on"); main.post { onZoom?.invoke(on) } }
                 "pull" -> main.post { mayPull = true } // about the finger that is on the screen now: not behind what is being sent
             }
         }

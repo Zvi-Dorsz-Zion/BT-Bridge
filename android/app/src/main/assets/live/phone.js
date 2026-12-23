@@ -1,7 +1,7 @@
 // Runs in our own fixed page in the phone's browser component (LiveWeb.kt), after the drawing library (replay.js, rrweb).
 // Draws the live copy (PROTOCOL.md section 7, "live"), and says what was tapped and scrolled by the number of the element.
 // Everything goes out through toPc(json). "t" is node-tap or node-scroll as in the protocol, or for the app itself: image
-// (order this picture, and call phone.ready), want (a file that worker.js waits for: call phone.got), pull (this finger may pull the page to refresh it), shown (a whole page can be seen), live (it can't be drawn).
+// (order this picture, and call phone.ready), want (a file that worker.js waits for: call phone.got), pull (this finger may pull the page to refresh it), zoom (whether two fingers enlarged it), shown (a whole page can be seen), live (it can't be drawn).
 const say = o => toPc(JSON.stringify(o));
 const quiet = new WeakMap(); // a scroll that the computer asked for -> its place, so that it isn't sent back
 const warnings = [];
@@ -37,6 +37,10 @@ function fit() {
   R.iframe.style.transformOrigin = '0 0'; R.iframe.style.transform = k < 1 ? `scale(${k})` : '';
 }
 addEventListener('resize', fit);
+/** Two fingers enlarge what is drawn, and the page doesn't know of it: a tap is told by its element, and that stays the same. */
+const enlarged = () => visualViewport.scale > 1.01;
+let large = false;
+visualViewport.addEventListener('resize', () => { if (enlarged() !== large) { large = !large; say({ t: 'zoom', on: large }); } });
 
 function custom(e) {
   const { tag, payload } = e.data; if (tag === 'find') return marks(payload);
@@ -121,7 +125,7 @@ function takeScrolls() {
 
 /** Nothing under the finger can scroll up any more: pulling down from here refreshes the page. */
 function touched(e) {
-  if (e.touches.length > 1) return;
+  if (e.touches.length > 1 || enlarged()) return;
   for (let p = e.composedPath()[0]; p; p = p.parentNode || p.host || (p.defaultView && p !== R.iframe.contentDocument ? p.defaultView.frameElement : null)) if (p.nodeType === 1 && p.scrollTop > 0) return;
   say({ t: 'pull' });
 }
