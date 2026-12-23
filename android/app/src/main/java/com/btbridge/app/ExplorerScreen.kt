@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
@@ -373,7 +374,7 @@ fun ExplorerScreen(s: Session, onBack: () -> Unit, onTransfers: () -> Unit, onRe
                   Text("בהורדה או בהעתקה: מחק מהמחשב בסיום", style = MaterialTheme.typography.bodySmall)
               }
               BottomAppBar {
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Top) {
                     BarAction(Icons.Filled.Download, "הורד") { downloadChosen(b.store.downloadDir, b.store.downloadLabel) }
                     BarAction(Icons.Filled.ContentCopy, "העתק לטלפון") { copyTarget = chosen }
                     if (chosen.none { it.isDir }) BarAction(Icons.Filled.Share, "שתף") {
@@ -629,9 +630,10 @@ private fun Modifier.dragToSelect(
 }
 
 @Composable
-private fun BarAction(icon: ImageVector, label: String, onClick: () -> Unit) {
+private fun RowScope.BarAction(icon: ImageVector, label: String, onClick: () -> Unit) {
+    // Equal parts of the width: on a small screen a long name takes two lines, and no action is pushed out.
     Column(
-        Modifier.clickable(onClick = onClick).padding(horizontal = 6.dp, vertical = 4.dp),
+        Modifier.weight(1f).clickable(onClick = onClick).padding(horizontal = 1.dp, vertical = 4.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         Icon(icon, null)
