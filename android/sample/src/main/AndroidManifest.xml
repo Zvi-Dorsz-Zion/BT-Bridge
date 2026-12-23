@@ -1,0 +1,37 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+
+    <application
+        android:name=".SampleApp"
+        android:label="@string/app_name"
+        android:icon="@android:drawable/stat_sys_data_bluetooth"
+        android:supportsRtl="true"
+        android:allowBackup="false">
+
+        <!-- What the app needs. The user sees this, and approves it once -->
+        <meta-data android:name="com.btbridge.link.USES" android:value="internet,sites,files,notify,background" />
+        <!-- The sites it asks from inside, with the user's login there -->
+        <meta-data android:name="com.btbridge.link.SITES" android:value="github.com" />
+
+        <activity
+            android:name=".MainActivity"
+            android:exported="true"
+            android:configChanges="orientation|screenSize|keyboardHidden">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+
+        <!-- Only for an app that works in the background too -->
+        <service
+            android:name="com.btbridge.link.BridgeAppService"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="com.btbridge.link.APP" />
+            </intent-filter>
+        </service>
+    </application>
+</manifest>
