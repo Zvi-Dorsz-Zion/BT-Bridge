@@ -1,4 +1,3 @@
-using System.Diagnostics;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
@@ -31,16 +30,12 @@ public sealed class EverydayBrowserWindow : Window
         var root = new StackPanel { Margin = new Thickness(20, 16, 20, 16) };
         root.Children.Add(Line("כך אפשר לראות בטלפון את הכרטיסיות שפתוחות בכרום או באדג' הרגיל שלך, עם כל ההתחברויות, ולהמשיך מהן. לשם כך צריך להוסיף לדפדפן תוסף, פעם אחת."));
         root.Children.Add(Line("איך מוסיפים:", top: 10, bold: true));
-        root.Children.Add(Step("1.", "הכן את התיקייה של התוסף. הנתיב שלה יועתק.", "הכן והעתק את הנתיב", () =>
-        {
-            EverydayBrowser.Prepare();
-            Clipboard.SetText(EverydayBrowser.Folder);
-        }));
-        root.Children.Add(Step("2.", "בדפדפן הרגיל, הדבק בשורת הכתובת את הכתובת של דף התוספים.", "העתק כתובת לכרום", () => Clipboard.SetText("chrome://extensions"),
-            "העתק כתובת לאדג'", () => Clipboard.SetText("edge://extensions")));
-        root.Children.Add(Step("3.", "בדף שנפתח הפעל את המתג \"מצב מפתח\", ולחץ על הכפתור לטעינת תוסף מתיקייה (\u2066Load unpacked\u2069)."));
-        root.Children.Add(Step("4.", "בחלון שנפתח הדבק את הנתיב של התיקייה, ואשר.", "העתק שוב את הנתיב", () => Clipboard.SetText(EverydayBrowser.Folder),
-            "פתח את התיקייה", () => { if (EverydayBrowser.IsPrepared) Process.Start(new ProcessStartInfo("explorer.exe") { ArgumentList = { EverydayBrowser.Folder } }); }));
+        // Each button copies what the user pastes right after it: first the address of the extensions page, and the folder only when it is asked for.
+        root.Children.Add(Step("1.", "לחץ על הדפדפן שלך. הכתובת של דף התוספים תועתק. הדבק אותה בשורת הכתובת של הדפדפן, ולחץ אנטר.",
+            "כרום: העתק את הכתובת", () => Copy("chrome://extensions"), "אדג': העתק את הכתובת", () => Copy("edge://extensions")));
+        root.Children.Add(Step("2.", "בדף שנפתח הפעל את המתג \"מצב מפתח\", ולחץ על הכפתור לטעינת תוסף מתיקייה (\u2066Load unpacked\u2069)."));
+        root.Children.Add(Step("3.", "ייפתח חלון לבחירת תיקייה. העתק כאן את הנתיב, הדבק אותו שם בשורה \"תיקייה\" שלמטה, ואשר.",
+            "העתק את נתיב התיקייה", () => Copy(EverydayBrowser.Folder)));
         root.Children.Add(_status);
         root.Children.Add(Note("בזמן שהטלפון מציג כרטיסייה, הדפדפן מראה למעלה פס שלפיו התוסף מנפה באגים. זה רגיל, ונעלם בסוף. לחיצה על \"ביטול\" בפס מפסיקה את הצפייה."));
         root.Children.Add(Note("התוסף מדבר רק עם גשר בלוטוס, ורק בתוך המחשב הזה. מי שמחובר מהטלפון למחשב הזה יוכל לראות את הכרטיסיות הפתוחות ולפעול בהן. גלישה בסתר לא מוצגת."));
@@ -54,6 +49,13 @@ public sealed class EverydayBrowserWindow : Window
         _timer.Start();
         Closed += (_, _) => _timer.Stop();
         Refresh();
+    }
+
+    /// <summary>The folder is there from the first button on, whichever one that is.</summary>
+    private static void Copy(string text)
+    {
+        EverydayBrowser.Prepare();
+        Clipboard.SetText(text);
     }
 
     private void Refresh()
