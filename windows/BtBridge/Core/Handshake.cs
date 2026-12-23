@@ -68,7 +68,9 @@ public static class Handshake
         // 0.8: the separate browser's page as a live copy, which the phone draws itself ("live" in screen-open).
         "live",
         // 0.9: the computer's everyday browser ("window-url", "pc-tabs", and "pc" in screen-open).
-        "pcweb" };
+        "pcweb",
+        // 0.9: a program's window as a list of what is in it ("outline", "outline-do").
+        "outline" };
 
     /// <summary>PBKDF2 rounds a peer may ask for: fewer would make a captured proof easy to crack, more would freeze us.</summary>
     public const int MinIter = 10_000, MaxIter = 5_000_000;

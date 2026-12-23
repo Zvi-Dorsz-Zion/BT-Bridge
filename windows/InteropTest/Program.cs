@@ -23,6 +23,7 @@ if (mode == "nettest") return await NetTests.Run();
 if (mode == "webtest") return await NoAppTests.RunWeb();
 if (mode == "obextest") return await NoAppTests.RunObex();
 if (mode == "explorertest") return AppTests.RunExplorer(args[1]);
+if (mode == "outlinetest") return await OutlineTests.Run(args.Length > 1);
 if (mode == "browsertest") return await AppTests.RunBrowser(args.Length > 1 ? args[1] : "edge", part: args.Length > 2 ? args[2] : "");
 if (mode == "search")
 {

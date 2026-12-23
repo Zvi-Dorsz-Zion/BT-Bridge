@@ -548,6 +548,16 @@ public sealed class Bridge : IRequestHandler
             }
             case "windows":
                 return new JsonObject { ["ok"] = true, ["items"] = AppWindows.List(), ["browser"] = BrowserHost.FindBrowser(Settings.Browser) != null };
+            case "outline":
+                if (!Settings.AllowControl)
+                    throw new RemoteException("denied", "השליטה במחשב הזה כבויה בהגדרות של גשר בלוטוס במחשב");
+                return await Outline.ReadAsync(new IntPtr(req["h"]?.GetValue<long>() ?? 0), req["have"]?.GetValue<string>(), req["first"]?.GetValue<bool>() == true);
+            case "outline-do":
+                if (!Settings.AllowControl)
+                    throw new RemoteException("denied", "השליטה במחשב הזה כבויה בהגדרות של גשר בלוטוס במחשב");
+                await Outline.DoAsync(new IntPtr(req["h"]?.GetValue<long>() ?? 0), req["tag"]?.GetValue<string>() ?? "", req["i"]?.GetValue<int>() ?? -1,
+                    req["a"]?.GetValue<string>() ?? "", req["s"]?.GetValue<string>());
+                return new JsonObject { ["ok"] = true };
             case "pc-tabs":
                 if (!Settings.AllowControl)
                     throw new RemoteException("denied", "השליטה במחשב הזה כבויה בהגדרות של גשר בלוטוס במחשב");
