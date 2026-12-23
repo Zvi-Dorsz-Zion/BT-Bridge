@@ -16,6 +16,7 @@ import com.btbridge.app.core.AppChannel
 import com.btbridge.app.core.CancelToken
 import com.btbridge.app.core.Crypto
 import com.btbridge.app.core.Heb
+import com.btbridge.app.core.LocalProxy
 import com.btbridge.app.core.Log
 import com.btbridge.app.core.RemoteException
 import com.btbridge.app.core.RemoteFs
@@ -250,6 +251,9 @@ internal class AppClient(private val ctx: Context, val uid: Int, val pkg: String
     private val channels = ConcurrentHashMap<Int, AppChannel>()
     private val running = ConcurrentHashMap<Int, CancelToken>()
     @Volatile private var told = ""
+    /** The app's own way to the internet ([way]), and the computer that is told that somebody browses through it. */
+    private var proxy: LocalProxy? = null
+    private var through: Session? = null
 
     fun tellState() {
         val s = AppLinks.stateOf(pkg)
@@ -262,6 +266,7 @@ internal class AppClient(private val ctx: Context, val uid: Int, val pkg: String
 
     fun closeAll(why: String) {
         running.values.forEach { it.cancel() }
+        endProxy()
         // Not here: this may be the thread that reads the connection.
         b.runInBackground { channels.values.forEach { it.close(why) } }
     }
@@ -293,6 +298,8 @@ internal class AppClient(private val ctx: Context, val uid: Int, val pkg: String
                     "open" -> { openChannel(me, req); answer(OK()) }
                     "file" -> { sendFile(me, req.str("name") ?: "קובץ", body, stop); answer(OK()) }
                     "fetch" -> fetch(me, req, body, stop, ::answer)
+                    "proxy" -> answer(way(me))
+                    "proxy-why" -> answer(OK().put("why", synchronized(this) { proxy }?.problem(req.str("host") ?: "") ?: ""))
                     else -> throw RemoteException(BridgeException.UNSUPPORTED, "גשר בלוטוס בטלפון לא מכיר את הבקשה הזו. צריך לעדכן אותו")
                 }
             } catch (e: Exception) {
@@ -361,6 +368,38 @@ internal class AppClient(private val ctx: Context, val uid: Int, val pkg: String
             sink.onFail("")
             throw e
         } finally { p[0].close() }
+    }
+
+    /**
+     * All of the app's internet through the computer, for a browser component inside it: a proxy like the one of the phone's own
+     * browser ([FastWeb]), for this app alone. Others on the phone see the port too, and don't have the password.
+     */
+    private fun way(me: LinkedApp): JSONObject {
+        need(me, AppAsk.INTERNET)
+        val s = computer()
+        if (!s.has("net")) throw RemoteException(BridgeException.UNSUPPORTED, "צריך לעדכן את גשר בלוטוס במחשב")
+        val p = synchronized(this) {
+            // The approval may have been taken back while this was on its way, and nobody would close it any more.
+            if (AppLinks.client(uid) !== this || AppLinks.approved(pkg) == null) throw RemoteException(BridgeException.NOT_APPROVED, "צריך לאשר את האפליקציה בגשר בלוטוס")
+            if (through !== s) {
+                through?.browsing?.decrementAndGet()
+                through = s.also { it.browsing.incrementAndGet() }
+            }
+            proxy ?: LocalProxy { AppLinks.computer() }.also { proxy = it; it.start() }
+        }
+        // As in the browser itself (FastBrowser): only an old direct network has to be out of the way first.
+        if (b.hotspot.active) b.ensureInternet(s) else b.runInBackground { b.ensureInternet(s) }
+        return OK().put("host", LocalProxy.HOST).put("port", p.port).put("user", p.user).put("password", p.password).put("realm", p.realm)
+    }
+
+    private fun endProxy() {
+        val p = synchronized(this) {
+            through?.browsing?.decrementAndGet()
+            through = null
+            proxy.also { proxy = null }
+        }
+        // Not here: this may be the main thread.
+        if (p != null) b.runInBackground { p.close() }
     }
 
     private fun sendFile(me: LinkedApp, name: String, body: ParcelFileDescriptor?, stop: CancelToken) {
