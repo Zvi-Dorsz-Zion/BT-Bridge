@@ -1134,19 +1134,20 @@ private fun SettingsScreen(resumed: Int, start: SettingsPage?, onBack: () -> Uni
                         val trusted = b.store.trusted()
                         if (trusted.isEmpty()) Text("אין עדיין.")
                         trusted.forEach { t ->
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Column(Modifier.weight(1f)) {
-                                    Text(b.store.nameFor(t.fp, t.name))
-                                    Text(com.btbridge.app.core.Crypto.fingerprintDigits(t.fp), style = MaterialTheme.typography.bodySmall)
+                            Column {
+                                Text(b.store.nameFor(t.fp, t.name), fontWeight = FontWeight.SemiBold)
+                                Text(com.btbridge.app.core.Crypto.fingerprintDigits(t.fp), style = MaterialTheme.typography.bodySmall)
+                                // Under the name, so a small screen has room for both.
+                                Row {
+                                    // Like "forget device" on the home screen.
+                                    TextButton(onClick = { forgetting = ForgetTarget(t.fp, b.store.nameFor(t.fp, t.name)) }) { Text("שכח") }
+                                    TextButton(onClick = {
+                                        val paired = b.hasBtPermission() && runCatching {
+                                            b.adapter()?.bondedDevices?.any { Bridge.key(it.address) == t.address }
+                                        }.getOrNull() == true
+                                        removing = RemoveTarget(t.fp, t.address, b.store.nameFor(t.fp, t.name), paired)
+                                    }) { Text("הסר מהרשימה…") }
                                 }
-                                // Like "forget device" on the home screen.
-                                TextButton(onClick = { forgetting = ForgetTarget(t.fp, b.store.nameFor(t.fp, t.name)) }) { Text("שכח") }
-                                TextButton(onClick = {
-                                    val paired = b.hasBtPermission() && runCatching {
-                                        b.adapter()?.bondedDevices?.any { Bridge.key(it.address) == t.address }
-                                    }.getOrNull() == true
-                                    removing = RemoveTarget(t.fp, t.address, b.store.nameFor(t.fp, t.name), paired)
-                                }) { Text("הסר מהרשימה…") }
                             }
                         }
                     }
