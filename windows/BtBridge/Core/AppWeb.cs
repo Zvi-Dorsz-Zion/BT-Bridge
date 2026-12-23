@@ -286,6 +286,9 @@ public sealed class SiteTabs : IDisposable
         }
     }
 
+    /// <summary>Gmail sends on whoever asks for an attached file to Google's own site for files.</summary>
+    private static bool IsFileOf(string site, string host) => site == "mail.google.com" && host == "mail-attachment.googleusercontent.com";
+
     private static RemoteException Elsewhere(string host) =>
         new("login", $"האתר העביר לכתובת אחרת ({host}). כנראה צריך להתחבר אליו בדפדפן הנפרד שבמחשב");
 
@@ -315,7 +318,7 @@ public sealed class SiteTabs : IDisposable
         {
             // Sent on to another site, such as the login page.
             var from = o["u"]?.GetValue<string>() ?? "";
-            if (from.Length > 0 && Uri.TryCreate(from, UriKind.Absolute, out var u) && u.Host != host) throw Elsewhere(u.Host);
+            if (from.Length > 0 && Uri.TryCreate(from, UriKind.Absolute, out var u) && u.Host != host && !IsFileOf(host, u.Host)) throw Elsewhere(u.Host);
             if (size > MaxAnswer) throw new RemoteException("big", "התשובה של האתר ארוכה מדי");
             var all = new byte[size];
             const int piece = 768 * 1024;
