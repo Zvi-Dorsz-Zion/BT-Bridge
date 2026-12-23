@@ -275,7 +275,7 @@ public sealed class SettingsWindow : DialogBase
         }
         if (SiteMaker.EditorAvailable)
         {
-            var editor = new Button { Content = "אפליקציה קיימת דרך המחשב…", HorizontalAlignment = HorizontalAlignment.Left, Margin = new Thickness(0, 6, 0, 0) };
+            var editor = new Button { Content = "אפליקציה קיימת דרך המחשב (ניסיוני)…", HorizontalAlignment = HorizontalAlignment.Left, Margin = new Thickness(0, 6, 0, 0) };
             editor.ToolTip = "עריכת קובץ APK, כך שהאינטרנט של האפליקציה יגיע מהמחשב. נפתח בדפדפן שלך, ולא שולח כלום.";
             editor.Click += (_, _) =>
             {
