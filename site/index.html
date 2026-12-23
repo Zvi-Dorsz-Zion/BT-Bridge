@@ -23,6 +23,7 @@
     <a href="#tools">כלים</a>
     <a href="#install">התקנה</a>
     <a href="#questions">שאלות</a>
+    <a href="#developers">למפתחים</a>
   </nav>
 </header>
 
@@ -188,8 +189,22 @@
     <details><summary>איזה סינון חל על הגלישה בטלפון?</summary><p>הסינון של המחשב, כי משם יוצאות הבקשות. תעודות נטפרי כבר כלולות באפליקציה. עם סינון אחר, ייתכן שתצטרך להציג את הדפים כתמונה: יש לזה אפשרות בהגדרות.</p></details>
     <details><summary>יש גרסה לאייפון או למק?</summary><p>לא. אפשר רק לשלוח לאייפון קבצים, בקישור שנפתח בדפדפן שלו.</p></details>
     <details><summary>המידע שלי עובר דרך שרת כלשהו?</summary><p>לא. המחשב והטלפון מדברים ישר זה עם זה. אין שרת, אין חשבון ואין איסוף נתונים.</p></details>
-    <details><summary>אני מפתח. אפשר לחבר אפליקציה שלי?</summary><p>כן. יש ספרייה קטנה, אפליקציית דוגמה ו<a href="https://github.com/Zvi-Dorsz-Zion/BT-Bridge/blob/main/%D7%94%D7%95%D7%A8%D7%90%D7%95%D7%AA%20%D7%9C%D7%90%D7%A4%D7%9C%D7%99%D7%A7%D7%A6%D7%99%D7%95%D7%AA%20%D7%93%D7%A8%D7%9A%20%D7%94%D7%92%D7%A9%D7%A8.md">מדריך בעברית</a>.</p></details>
     <details><summary>משהו לא עובד. למי פונים?</summary><p>כותבים ב<a href="https://github.com/Zvi-Dorsz-Zion/BT-Bridge/issues">דף התקלות</a>: מה עשית, מה קרה, ואיזה טלפון וגרסת אנדרואיד. הדף ציבורי, ולכן לא לצרף אליו פרטים אישיים.</p></details>
+  </section>
+
+  <section id="developers">
+    <h2>למפתחים</h2>
+    <p class="lead">כל אפליקציה לאנדרואיד יכולה לעבוד דרך גשר בלוטוס: לפנות לאתרים דרך המחשב, לשלוח אליו קבצים ולהציג בו התראות. המשתמש מאשר אותה פעם אחת.</p>
+    <pre dir="ltr" tabindex="0"><code>BridgeLink link = BridgeLink.get(this);
+try (WebResponse r = link.fetch(new WebRequest("https://api.example.com/items"))) {
+    if (r.ok()) show(r.text());
+}</code></pre>
+    <ul class="links">
+      <li><a href="https://github.com/Zvi-Dorsz-Zion/BT-Bridge/blob/main/%D7%94%D7%95%D7%A8%D7%90%D7%95%D7%AA%20%D7%9C%D7%90%D7%A4%D7%9C%D7%99%D7%A7%D7%A6%D7%99%D7%95%D7%AA%20%D7%93%D7%A8%D7%9A%20%D7%94%D7%92%D7%A9%D7%A8.md">המדריך המלא, בעברית</a></li>
+      <li><a href="https://github.com/Zvi-Dorsz-Zion/BT-Bridge/tree/main/android/link">הספרייה</a>: ג'אווה פשוטה, בלי תלויות, מאנדרואיד 4.4</li>
+      <li><a href="https://github.com/Zvi-Dorsz-Zion/BT-Bridge/tree/main/android/sample">אפליקציית דוגמה</a>, עם כפתור לכל אפשרות</li>
+      <li><a href="https://github.com/Zvi-Dorsz-Zion/BT-Bridge/blob/main/PROTOCOL.md">הפרוטוקול</a> בין המחשב לטלפון</li>
+    </ul>
   </section>
 </main>
 
