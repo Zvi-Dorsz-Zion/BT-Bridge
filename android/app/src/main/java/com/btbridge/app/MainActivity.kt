@@ -21,6 +21,7 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -91,6 +92,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
+import com.btbridge.app.core.BrowserWay
 import com.btbridge.app.core.Session
 import com.btbridge.app.core.Transfer
 import androidx.core.content.ContextCompat
@@ -182,10 +184,6 @@ private fun AppRoot(resumed: Int) {
         }
         is Screen.Remote -> {
             val session = sessions.firstOrNull { it.peerFp == s.fp }
-            // The browser has two ways: drawn by the phone (the fast one), or a picture from the computer.
-            var fast by remember(s.fp, s.target) { mutableStateOf(s.target?.browser == true && b.store.fastBrowser && session != null && FastWeb.offered(session)) }
-            /** The page that goes along from one way to the other. */
-            var carried by remember(s.fp, s.target) { mutableStateOf<String?>(null) }
             val close = {
                 Links.pending.value = null
                 screen = when {
@@ -195,20 +193,12 @@ private fun AppRoot(resumed: Int) {
                 }
                 if (s.fromLink) (ctx as? android.app.Activity)?.moveTaskToBack(true)
             }
-            // The fast one stays while the computer is away: its pages are here.
-            if (session == null && !fast) LaunchedEffect(Unit) { Links.pending.value = null; screen = Screen.Home }
+            val gone = { Links.pending.value = null; screen = Screen.Home }
             // Another computer or another program is a new screen, with nothing left over from the one before.
-            else androidx.compose.runtime.key(s.fp, s.target, fast) {
-                if (fast) FastBrowserScreen(s.fp, session, carried, onPicture = { url, keep ->
-                    if (keep) b.store.fastBrowser = false
-                    carried = url
-                    fast = false
-                }, onClose = close)
-                else RemoteScreen(session!!, s.target, start = carried, onFast = if (s.target?.browser == true && FastWeb.offered(session)) { url ->
-                    b.store.fastBrowser = true
-                    carried = url
-                    fast = true
-                } else null, onClose = close)
+            androidx.compose.runtime.key(s.fp, s.target) {
+                if (s.target?.browser == true) BrowserScreen(s.fp, session, s.target, onGone = gone, onClose = close)
+                else if (session == null) LaunchedEffect(Unit) { gone() }
+                else RemoteScreen(session, s.target, onClose = close)
             }
         }
         is Screen.Apps -> {
@@ -224,6 +214,29 @@ private fun AppRoot(resumed: Int) {
     }
     IdentityPrompt()
     PasswordPrompt()
+}
+
+/** What others made and is part of the app, with their licenses as they ask. */
+@Composable
+private fun LicensesDialog(onDismiss: () -> Unit) {
+    val ctx = LocalContext.current
+    val texts = remember {
+        listOf("rrweb: ציור ההעתק החי בדפדפן" to "live/rrweb-LICENSE.txt", "הגופן Arimo" to "live/fonts/Arimo-OFL.txt", "הגופן Tinos" to "live/fonts/Tinos-OFL.txt")
+            .map { (name, file) -> name to runCatching { ctx.assets.open(file).bufferedReader().use { it.readText() } }.getOrDefault("") }
+    }
+    androidx.compose.material3.AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("רכיבים של אחרים") },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                for ((name, text) in texts) {
+                    Text(name, fontWeight = FontWeight.SemiBold)
+                    Text(text, style = MaterialTheme.typography.bodySmall.copy(textDirection = androidx.compose.ui.text.style.TextDirection.Ltr))
+                }
+            }
+        },
+        confirmButton = { TextButton(onClick = onDismiss) { Text("סגור") } },
+    )
 }
 
 // ---------------------------------------------------------------------- permissions
@@ -911,6 +924,18 @@ private fun SettingsScreen(resumed: Int, onBack: () -> Unit) {
         }
     }
 
+    /** One of a few ways, of which one is chosen. */
+    @Composable
+    fun WayChoice(title: String, detail: String, on: Boolean, choose: () -> Unit) {
+        Row(Modifier.fillMaxWidth().clickable(onClick = choose), verticalAlignment = Alignment.CenterVertically) {
+            androidx.compose.material3.RadioButton(on, null, Modifier.padding(end = 12.dp))
+            Column(Modifier.weight(1f)) {
+                Text(title)
+                Text(detail, style = MaterialTheme.typography.bodySmall)
+            }
+        }
+    }
+
     Scaffold(topBar = {
         TopAppBar(title = { Text("הגדרות") },
             navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "חזור") } })
@@ -966,9 +991,15 @@ private fun SettingsScreen(resumed: Int, onBack: () -> Unit) {
                 else -> "כשפותחים קישור מאפליקציה אחרת אפשר לבחור \"דפדפן דרך המחשב\". כדי שכל הקישורים ייפתחו שם, " +
                     (if (hasDefaultAppsPage) "אפשר להגדיר את גשר בלוטוס כדפדפן ברירת המחדל. זו לא חובה." else "בוחרים בו ואז \"תמיד\". זו לא חובה.")
             }, style = MaterialTheme.typography.bodySmall)
-            if (FastWeb.supported) Toggle("דפדפן במצב מהיר", "הדף מצויר בטלפון עצמו, והאינטרנט מגיע מהמחשב. כבוי: הדף מגיע כתמונה מהדפדפן הנפרד שבמחשב, עם ההתחברויות שלו. " +
-                "אפשר לעבור ביניהם גם בתפריט של הדפדפן.", b.store.fastBrowser) { b.store.fastBrowser = it }
-            else NotHere("דפדפן במצב מהיר", "רכיב הדפדפן בטלפון הזה ישן מדי. אפשר לעדכן את \"Android System WebView\". בינתיים הדף מגיע כתמונה מהמחשב.")
+            Text("איך הדפדפן מציג דפים", Modifier.padding(top = 8.dp), fontWeight = FontWeight.SemiBold)
+            Text("אפשר לעבור מדרך לדרך גם בתפריט של הדפדפן.", style = MaterialTheme.typography.bodySmall)
+            val way = b.store.browserWay
+            WayChoice("העתק חי", "הדף רץ בדפדפן הנפרד שבמחשב, עם ההתחברויות שלו, והטלפון מצייר אותו. בטלפון ישן, או מול מחשב עם גרסה ישנה, מוצגת תמונה.",
+                way == BrowserWay.LIVE) { b.store.browserWay = BrowserWay.LIVE }
+            WayChoice("תמונה", "אותו דפדפן, והדף תמיד מגיע מהמחשב כתמונה.", way == BrowserWay.PICTURE) { b.store.browserWay = BrowserWay.PICTURE }
+            if (FastWeb.supported) WayChoice("מצב מהיר", "דפדפן אחר, בטלפון עצמו, עם האינטרנט של המחשב. וידאו עובד עם קול, אבל אין בו ההתחברויות מהמחשב.",
+                way == BrowserWay.FAST) { b.store.browserWay = BrowserWay.FAST }
+            else NotHere("מצב מהיר", "רכיב הדפדפן בטלפון הזה ישן מדי. אפשר לעדכן את \"Android System WebView\".")
             if (hasDefaultAppsPage && !defaultBrowser) OutlinedButton(onClick = askBrowser) { Text("הגדר כדפדפן ברירת מחדל…") }
 
             HorizontalDivider()
@@ -1024,6 +1055,9 @@ private fun SettingsScreen(resumed: Int, onBack: () -> Unit) {
             HorizontalDivider()
             Text("טביעת האצבע של הטלפון: ${com.btbridge.app.core.Crypto.fingerprintDigits(b.me.fp)}", style = MaterialTheme.typography.bodySmall)
             Text("גרסה ${com.btbridge.app.core.AppInfo.version}", style = MaterialTheme.typography.bodySmall)
+            var licenses by remember { mutableStateOf(false) }
+            TextButton(onClick = { licenses = true }) { Text("רכיבים של אחרים ורישיונות") }
+            if (licenses) LicensesDialog { licenses = false }
         }
     }
     removing?.let { RemoveDeviceDialogs(it) { removing = null } }

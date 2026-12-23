@@ -71,7 +71,7 @@ object FastWeb {
         if (!done.await(15, TimeUnit.SECONDS) || error != null) {
             p.close()
             Log.w("fast browser: proxy not set: $error")
-            throw IOException("רכיב הדפדפן של הטלפון לא קיבל את ההגדרה. אפשר להשתמש בדפדפן בתמונה.")
+            throw IOException("רכיב הדפדפן של הטלפון לא קיבל את ההגדרה. אפשר להשתמש בדפדפן שבמחשב.")
         }
         p.start()
         // For downloads, which the component leaves to us. Answers nobody but this proxy.

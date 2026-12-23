@@ -36,17 +36,21 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.Article
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.material.icons.automirrored.filled.ExitToApp
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Bolt
 import androidx.compose.material.icons.filled.Bookmarks
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Computer
 import androidx.compose.material.icons.filled.Devices
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.FindInPage
 import androidx.compose.material.icons.filled.HighQuality
 import androidx.compose.material.icons.filled.History
+import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Keyboard
 import androidx.compose.material.icons.filled.KeyboardArrowDown
@@ -60,7 +64,6 @@ import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.StarBorder
-import androidx.compose.material.icons.filled.SwapHoriz
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material.icons.filled.ZoomOutMap
 import androidx.compose.material3.AlertDialog
@@ -110,9 +113,11 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.btbridge.app.core.BrowserPages
+import com.btbridge.app.core.BrowserTab
 import com.btbridge.app.core.Choices
 import com.btbridge.app.core.Download
 import com.btbridge.app.core.Found
+import com.btbridge.app.core.Missing
 import com.btbridge.app.core.PageState
 import com.btbridge.app.core.Safety
 import kotlinx.coroutines.delay
@@ -209,17 +214,19 @@ private fun SafetyIcon(safety: Safety) = when (safety) {
 
 enum class BrowserAction {
     BACK, FORWARD, STAR, INFO, RELOAD, STOP, NEW_TAB, BOOKMARKS, HISTORY, RECENT, DOWNLOADS, SHARE, FIND, MOBILE,
-    KEYBOARD, KEYS, QUALITY, ZOOM, HIDE_BAR, SWITCH, EXIT,
+    KEYBOARD, KEYS, QUALITY, ZOOM, HIDE_BAR, EXIT,
+    /** The same page another way: as pictures or as a copy in the same tab, or in the other browser (the phone's own, the computer's). */
+    AS_PICTURE, AS_COPY, FAST, COMPUTER,
 }
 
 /**
  * The ⋮ menu. [web], [pages], [newTab]: what this computer's version can do; the rest isn't offered. [picture]: the page is a
- * picture from the computer, and not drawn by the phone. [other]: the name of the other way of the two, when there is one.
+ * picture from the computer, and not drawn by the phone. [ways]: other ways to see this page now.
  */
 @Composable
 fun BrowserMenu(
     open: Boolean, onDismiss: () -> Unit, url: String, page: PageState, web: Boolean, pages: Boolean, tabs: Boolean, newTab: Boolean,
-    zoomed: Boolean, picture: Boolean = true, other: String? = null, act: (BrowserAction) -> Unit,
+    zoomed: Boolean, picture: Boolean = true, ways: List<BrowserAction> = emptyList(), act: (BrowserAction) -> Unit,
 ) = DropdownMenu(open, onDismiss) {
     fun go(a: BrowserAction) { onDismiss(); act(a) }
     val site = BrowserPages.isWeb(url)
@@ -258,7 +265,13 @@ fun BrowserMenu(
         )
     }
     HorizontalDivider()
-    other?.let { line(Icons.Filled.SwapHoriz, it, BrowserAction.SWITCH) }
+    for (w in ways) when (w) {
+        BrowserAction.AS_PICTURE -> line(Icons.Filled.Image, "הצג את הדף כתמונה", w)
+        BrowserAction.AS_COPY -> line(Icons.AutoMirrored.Filled.Article, "חזרה להעתק חי", w)
+        BrowserAction.FAST -> line(Icons.Filled.Bolt, "פתח במצב מהיר", w)
+        BrowserAction.COMPUTER -> line(Icons.Filled.Computer, "פתח בדפדפן שבמחשב", w)
+        else -> {}
+    }
     if (web && picture) line(Icons.Filled.Keyboard, "מקלדת", BrowserAction.KEYBOARD)
     if (picture) {
         line(Icons.Filled.KeyboardCommandKey, "מקשים…", BrowserAction.KEYS)
@@ -304,6 +317,11 @@ fun BrowserTabs(
                             Text(t.title.ifBlank { BrowserPages.site(t.url).ifBlank { "כרטיסייה ריקה" } }, Modifier.weight(1f).padding(start = 12.dp),
                                 maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodyMedium)
                             IconButton(onClick = { onCloseTab(t) }) { Icon(Icons.Filled.Close, "סגור כרטיסייה", Modifier.size(18.dp)) }
+                        }
+                        // The phone's own browser: another one, without the sign-ins of the computer's.
+                        if (t.fast) Row(Modifier.fillMaxWidth().padding(start = 10.dp, end = 10.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Icon(Icons.Filled.Bolt, null, Modifier.size(16.dp), tint = MaterialTheme.colorScheme.primary)
+                            Text("מצב מהיר", Modifier.padding(start = 4.dp), color = MaterialTheme.colorScheme.primary, maxLines = 1, style = MaterialTheme.typography.labelMedium)
                         }
                         Box(Modifier.fillMaxWidth().height(170.dp).background(MaterialTheme.colorScheme.surface), contentAlignment = Alignment.Center) {
                             val pic = pictures[t.id]
@@ -396,6 +414,28 @@ fun ChoicesDialog(list: Choices, onPick: (Int) -> Unit, onDismiss: () -> Unit) {
         confirmButton = { TextButton(onClick = onDismiss) { Text("ביטול") } },
     )
 }
+
+/** Under the bar: the page has something that a live copy can't show. Two ways to see it ([onFast] is null where that one can't work). */
+@Composable
+fun MissingNote(what: Missing, onFast: (() -> Unit)?, onPicture: () -> Unit, onDismiss: () -> Unit) =
+    Column(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.secondaryContainer).padding(start = 12.dp)) {
+        val color = MaterialTheme.colorScheme.onSecondaryContainer
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(if (what == Missing.VIDEO) "יש בדף וידאו, והוא לא מוצג כאן." else "יש בדף ציור או מפה, והם לא מתעדכנים כאן.",
+                Modifier.weight(1f), color = color, style = MaterialTheme.typography.bodyMedium)
+            IconButton(onClick = onDismiss, Modifier.size(40.dp)) { Icon(Icons.Filled.Close, "סגור", Modifier.size(18.dp), tint = color) }
+        }
+        // One under the other: side by side they don't fit on a narrow phone.
+        if (onFast != null) WayButton("מצב מהיר", if (what == Missing.VIDEO) "עם קול, בלי ההתחברות לאתר" else "מגיב מיד, בלי ההתחברות לאתר", onFast)
+        WayButton("תמונה", if (what == Missing.VIDEO) "עם ההתחברות לאתר, בלי קול" else "עם ההתחברות לאתר", onPicture)
+    }
+
+@Composable
+private fun WayButton(name: String, about: String, onClick: () -> Unit) =
+    Row(Modifier.fillMaxWidth().clickable(onClick = onClick).padding(end = 12.dp, top = 8.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+        Text(name, color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.bodyMedium)
+        Text(about, Modifier.weight(1f).padding(start = 10.dp), color = MaterialTheme.colorScheme.onSecondaryContainer, style = MaterialTheme.typography.bodySmall)
+    }
 
 /** "The file is on the computer": open it here, or keep it on the phone. */
 @Composable

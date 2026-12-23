@@ -3,6 +3,7 @@ package com.btbridge.app
 import android.content.Context
 import android.os.Build
 import android.os.Environment
+import com.btbridge.app.core.BrowserWay
 import com.btbridge.app.core.Crypto
 import com.btbridge.app.core.Identity
 import com.btbridge.app.core.Store
@@ -118,10 +119,21 @@ class AndroidStore(val ctx: Context) : Store {
         get() = prefs.getBoolean("remoteMouseMode", false)
         set(v) { prefs.edit().putBoolean("remoteMouseMode", v).apply() }
 
-    /** The browser's pages are drawn by this phone (FastBrowser.kt), and not sent as a picture, when both are possible. */
-    var fastBrowser: Boolean
-        get() = prefs.getBoolean("fastBrowser", true)
-        set(v) { prefs.edit().putBoolean("fastBrowser", v).apply(); version.value++ }
+    /** How the browser opens, and its new tabs. */
+    var browserWay: BrowserWay
+        get() = BrowserWay.of(prefs.getString("browserWay", null))
+        set(v) { prefs.edit().putString("browserWay", v.id).apply(); version.value++ }
+
+    /** What was chosen on this site for a page that a live copy can't show (a film). Null: ask. Keyed by [com.btbridge.app.core.WebAddress.siteOf]. */
+    fun siteWay(site: String): BrowserWay? = prefs.getString("siteWay:$site", null)?.let { BrowserWay.of(it) }
+    fun setSiteWay(site: String, way: BrowserWay?) {
+        if (site.isNotEmpty()) prefs.edit().apply { if (way == null) remove("siteWay:$site") else putString("siteWay:$site", way.id) }.apply()
+    }
+
+    /** The phone doesn't know who signs the computer's internet (a filter), so the fast way isn't offered by itself. */
+    var fastBroken: Boolean
+        get() = prefs.getBoolean("fastBroken", false)
+        set(v) { prefs.edit().putBoolean("fastBroken", v).apply() }
 
     /** It was explained once what is different there. */
     var fastExplained: Boolean
