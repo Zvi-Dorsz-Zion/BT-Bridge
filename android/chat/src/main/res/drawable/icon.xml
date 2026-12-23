@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- לאנדרואיד 7 ומטה. מאנדרואיד 8: drawable-anydpi-v26 -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="48dp" android:height="48dp" android:viewportWidth="72" android:viewportHeight="72">
+    <path android:fillColor="#FF0B57D0" android:pathData="M18,3h36c8.300,0 15,6.700 15,15v36c0,8.300 -6.700,15 -15,15H18C9.700,69 3,62.300 3,54V18C3,9.700 9.700,3 18,3z" />
+    <group android:translateX="-18" android:translateY="-21">
+        <path android:fillColor="#FFFFFFFF" android:pathData="M34,36h40c4.4,0 8,3.6 8,8v18c0,4.4 -3.6,8 -8,8H52l-12,11V70h-6c-4.4,0 -8,-3.6 -8,-8V44c0,-4.4 3.6,-8 8,-8z" />
+        <path android:fillColor="#FF0B57D0" android:pathData="M34,62c0,-11 9,-17 20,-17s20,6 20,17h-5c0,-7.5 -6.5,-12 -15,-12s-15,4.500 -15,12z" />
+    </group>
+</vector>

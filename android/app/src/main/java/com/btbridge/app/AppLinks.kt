@@ -289,7 +289,7 @@ internal class AppClient(private val ctx: Context, val uid: Int, val pkg: String
                 when (req.str("op")) {
                     "background" -> { AppLinks.setBackground(pkg, req.bool("on") == true); answer(OK()) }
                     "notify" -> { notify(me, req); answer(OK()) }
-                    "open" -> { open(me, req); answer(OK()) }
+                    "open" -> { openChannel(me, req); answer(OK()) }
                     "file" -> { sendFile(me, req.str("name") ?: "קובץ", body, stop); answer(OK()) }
                     "fetch" -> fetch(me, req, body, stop, ::answer)
                     else -> throw RemoteException(BridgeException.UNSUPPORTED, "גשר בלוטוס בטלפון לא מכיר את הבקשה הזו. צריך לעדכן אותו")
@@ -314,7 +314,7 @@ internal class AppClient(private val ctx: Context, val uid: Int, val pkg: String
 
     private fun computer() = AppLinks.computer() ?: throw RemoteException(BridgeException.NO_COMPUTER, "אין מחשב מחובר")
 
-    private fun open(me: LinkedApp, req: JSONObject) {
+    private fun openChannel(me: LinkedApp, req: JSONObject) {
         val ch = req.getInt("ch")
         val svc = req.str("svc") ?: ""
         // Watching a site is a part of what an app that asks sites may do anyway.

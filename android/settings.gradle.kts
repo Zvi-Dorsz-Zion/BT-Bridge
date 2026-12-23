@@ -17,3 +17,5 @@ rootProject.name = "BtBridge"
 include(":app")
 // The library for other apps, and an example of one
 include(":link", ":sample")
+// "גשר צ'אט": Google Chat through the bridge
+include(":chat")

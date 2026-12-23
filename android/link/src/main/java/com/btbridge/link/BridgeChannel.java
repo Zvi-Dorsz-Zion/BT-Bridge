@@ -42,13 +42,16 @@ public final class BridgeChannel {
     public synchronized boolean isOpen() { return open; }
 
     /** False when it isn't open now: the message wasn't sent. */
-    public boolean send(JSONObject message) {
+    public boolean send(JSONObject message) { return send(message.toString()); }
+
+    /** The same, for a message that is already written: one JSON object. */
+    public boolean send(String json) {
         int n;
         synchronized (this) {
             if (!open) return false;
             n = id;
         }
-        return link.send(n, message.toString());
+        return link.send(n, json);
     }
 
     /** Ends it for good. */

@@ -245,6 +245,8 @@ private fun LicensesDialog(onDismiss: () -> Unit) {
         title = { Text("רכיבים של אחרים") },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("ביטיצ'אט מאת DHOC979", fontWeight = FontWeight.SemiBold)
+                Text("\"גשר צ'אט\", והקריאה של גוגל צ'אט במחשב, מבוססים עליו, באישור היוצר. github.com/Xnet2/btchat", style = MaterialTheme.typography.bodySmall)
                 for ((name, text) in texts) {
                     Text(name, fontWeight = FontWeight.SemiBold)
                     Text(text, style = MaterialTheme.typography.bodySmall.copy(textDirection = androidx.compose.ui.text.style.TextDirection.Ltr))
