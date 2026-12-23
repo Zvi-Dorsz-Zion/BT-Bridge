@@ -38,8 +38,15 @@ public interface IMailSource : IDisposable
     bool Alive { get; }
     Task<MailUser> OpenAsync(CancellationToken ct);
 
-    /// <summary>The newest conversations that fit a search, in the words of Gmail's own search box.</summary>
-    Task<MailList> ListAsync(string query, int count, CancellationToken ct);
+    /// <summary>
+    /// The newest conversations of a folder (@inbox, @primary, @promo, @social, @updates, @forums, @starred, @important, @sent, @drafts,
+    /// @all, @spam, @trash or @label:id), or those that fit a search in the words of Gmail's own search box.
+    /// </summary>
+    /// <param name="before">Only what is older than this moment (milliseconds), or 0.</param>
+    Task<MailList> ListAsync(string query, int count, long before, CancellationToken ct);
+
+    /// <summary>The parts of the inbox that this account has beside the first one: @promo and so on.</summary>
+    Task<List<string>> TabsAsync(CancellationToken ct);
 
     Task<JsonArray> ThreadAsync(string thread, IReadOnlyList<string> messages, CancellationToken ct);
 

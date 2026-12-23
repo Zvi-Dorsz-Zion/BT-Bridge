@@ -21,6 +21,7 @@ if (mode == "classictest") return AppTests.RunClassic();
 if (mode == "rtltest") return AppTests.RunClassic(rtl: true);
 if (mode == "nettest") return await NetTests.Run();
 if (mode == "appstest") return await AppsTests.Run(args.Length > 1 ? args[1] : "");
+if (mode == "mailtest") return await MailTests.Run(args.Length > 1 ? args[1] : "");
 if (mode == "webtest") return await NoAppTests.RunWeb();
 if (mode == "obextest") return await NoAppTests.RunObex();
 if (mode == "explorertest") return AppTests.RunExplorer(args[1]);

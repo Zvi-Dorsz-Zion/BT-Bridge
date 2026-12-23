@@ -40,6 +40,11 @@ internal sealed class GmailPage : IDisposable
     /// <summary>A page of the same site and account that has almost nothing in it.</summary>
     public static string Light(int index) => Home(index) + "feed/atom";
 
+    /// <summary>The address of a file as Gmail writes it, made whole and of this account.</summary>
+    public string Whole(string url) => Uri.TryCreate(new Uri(Home(_index)), url, out var u)
+        ? u.Host == Host && !u.AbsolutePath.StartsWith("/mail/u/") ? Home(_index) + u.Query : u.AbsoluteUri
+        : url;
+
     public bool Alive => !_over && _tab is { Alive: true };
 
     public void Dispose()

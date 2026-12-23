@@ -29,6 +29,7 @@ public sealed class MailService : IAppService
         /// <summary>The rows of the inbox as the phone has them, and their order.</summary>
         public Dictionary<string, string> Sent = new();
         public string Top = "", LabelsSent = "";
+        public volatile List<string>? Tabs;
         public readonly Dictionary<string, string> Labels = new();
     }
 
@@ -216,7 +217,7 @@ public sealed class MailService : IAppService
         a.PolledAt = Environment.TickCount64;
         var source = a.Source;
         if (source == null) return;
-        var list = await source.ListAsync("in:inbox", InboxRows, ct);
+        var list = await source.ListAsync("@inbox", InboxRows, 0, ct);
         var changed = new JsonArray();
         var now = new Dictionary<string, string>();
         foreach (var r in list.Rows)
@@ -237,6 +238,11 @@ public sealed class MailService : IAppService
                 ["top"] = new JsonArray(list.Rows.Select(r => (JsonNode?)r["th"]!.ToString()).ToArray()),
             });
         }
+        if (a.Tabs == null)
+        {
+            a.Tabs = await source.TabsAsync(ct);
+            a.LabelsSent = "";
+        }
         SendLabels(a, list);
     }
 
@@ -252,6 +258,7 @@ public sealed class MailService : IAppService
             o = new JsonObject
             {
                 ["acc"] = a.User!.Email, ["un"] = unread,
+                ["tabs"] = a.Tabs is { } tabs ? new JsonArray(tabs.Select(t => (JsonNode?)t).ToArray()) : null,
                 ["items"] = new JsonArray(a.Labels.OrderBy(x => x.Value, StringComparer.CurrentCulture).Select(x => (JsonNode?)new JsonArray(x.Key, x.Value)).ToArray()),
             };
             text = o.ToJsonString();
@@ -343,11 +350,10 @@ public sealed class MailService : IAppService
 
     private async Task<JsonObject> List(Account a, JsonObject m, CancellationToken ct)
     {
-        var q = m["q"]?.ToString() ?? "in:inbox";
+        var q = m["q"]?.ToString() ?? "@inbox";
         int n = Math.Clamp((int)m["n"].Long(), 10, 50);
-        // The next page: what is older than the last one that the phone has. Its second comes again, and the phone knows it.
-        if (m["before"].Long() is > 0 and var before) q = $"({q}) before:{before / 1000 + 1}";
-        var list = await a.Source!.ListAsync(q, n, ct);
+        // The next page: what is older than the last one that the phone has.
+        var list = await a.Source!.ListAsync(q, n, m["before"].Long(), ct);
         SendLabels(a, list);
         return new JsonObject { ["items"] = new JsonArray(list.Rows.Select(r => (JsonNode?)r).ToArray()), ["more"] = list.Rows.Count >= n };
     }

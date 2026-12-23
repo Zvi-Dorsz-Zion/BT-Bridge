@@ -47,6 +47,29 @@ static class AppsTests
         return at;
     }
 
+    /// <summary>A computer and a small phone, joined by one link.</summary>
+    internal static async Task<(Session Pc, Session Phone)> Pair(Bridge bridge)
+    {
+        Session pc = new(Peer("phone"), "", false, bridge), phone = new(Peer("computer"), "", true, new Phone());
+        await Join(pc, phone, wifi: false);
+        return (pc, phone);
+    }
+
+    private static uint _channel = 1000;
+
+    /// <summary>Opens a service from the phone's side. What it sends is added to <paramref name="got"/>.</summary>
+    internal static async Task<AppChannel> OpenOn(Session phone, string svc, List<JsonObject> got, params string[] sites)
+    {
+        uint ch = ++_channel;
+        var c = phone.Apps.Add(ch, "test", "test", new HashSet<string>());
+        c.OnMessage = m => { lock (got) got.Add(m); };
+        c.Start();
+        var list = new JsonArray(sites.Select(s => (JsonNode?)s).ToArray());
+        try { await phone.RequestAsync(new JsonObject { ["op"] = "app-open", ["ch"] = ch, ["svc"] = svc, ["app"] = "test", ["name"] = "בדיקה", ["sites"] = list }); }
+        catch { c.Finish(); throw; }
+        return c;
+    }
+
     public static async Task<int> Run(string browser)
     {
         int fails = 0;

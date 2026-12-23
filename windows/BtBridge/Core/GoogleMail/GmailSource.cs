@@ -25,14 +25,39 @@ public sealed class GmailSource : IMailSource
     /// <summary>The labels that mean something to the user. The rest are Gmail's own notes.</summary>
     private static bool Shown(string l) => l is "^i" or "^u" or "^t" or "^k" or "^s" or "^r" or "^f" or "^io_im" || l.StartsWith("^x_") || l.StartsWith("^sq_ig_i_");
 
-    public async Task<MailList> ListAsync(string query, int count, CancellationToken ct)
+    /// <summary>Gmail's labels for the parts of the inbox. Their names are taken from its own answers.</summary>
+    private volatile HashSet<string> _tabs = new();
+
+    private string Tab(string end) => _tabs.FirstOrDefault(t => t.EndsWith(end)) is { } t ? "in:^i in:" + t : "in:^i in:^sq_ig_i_" + end;
+
+    private string Words(string q) => q switch
     {
+        "@inbox" => "in:^i", "@primary" => Tab("personal"), "@promo" => Tab("promo"), "@social" => Tab("social"), "@updates" => Tab("notification"), "@forums" => Tab("group"),
+        "@starred" => "in:^t", "@important" => "is:important", "@sent" => "in:sent", "@drafts" => "in:^r", "@all" => "in:^all", "@spam" => "in:^s", "@trash" => "in:^k",
+        _ => q.StartsWith("@label:^x_") ? "in:" + q[7..] : q,
+    };
+
+    public async Task<List<string>> TabsAsync(CancellationToken ct)
+    {
+        if (_tabs.Count == 0) await ListAsync("@inbox", 1, 0, ct);
+        var have = new List<string>();
+        foreach (var t in new[] { "@promo", "@social", "@updates", "@forums" })
+            if ((await ListAsync(t, 1, 0, ct)).Rows.Count > 0) have.Add(t);
+        return have;
+    }
+
+    public async Task<MailList> ListAsync(string query, int count, long before, CancellationToken ct)
+    {
+        query = Words(query);
+        // To the second, and one more: another conversation of the same second isn't lost, and what the phone has already it knows.
+        if (before > 0) query = $"({query}) before:{before / 1000 + 1}";
         var a = await _page.Post("bv", new JsonArray(new JsonArray(57, count, null, query)), ct);
         var rows = a.At(2).All().Select(x => Row(x.At(0))).Where(x => x != null).Select(x => x!).ToList();
         var labels = a.At(1).All().Select(x => (Id: x.At(0, 0).Str(), Name: x.At(0, 1).Str())).Where(x => x.Id.StartsWith("^x_") && x.Name.Length > 0).ToList();
         var unread = new Dictionary<string, long>();
         foreach (var c in a.At(6, 0).All())
             if (c.At(0).Str() is { Length: > 0 } id && Shown(id)) unread[id] = c.At(1).Long();
+        if (_tabs.Count == 0 && unread.Count > 0) _tabs = unread.Keys.Where(k => k.StartsWith("^sq_ig_i_")).ToHashSet();
         return new MailList(rows, labels, unread);
     }
 
@@ -69,7 +94,7 @@ public sealed class GmailSource : IMailSource
         return all;
     }
 
-    private static JsonObject Message(JsonNode? m)
+    private JsonObject Message(JsonNode? m)
     {
         var b = m.At(1);
         StringBuilder html = new(), quote = new();
@@ -80,7 +105,7 @@ public sealed class GmailSource : IMailSource
         {
             var d = f.At(0, 3);
             if (d.At(1).Str() is { Length: > 0 } url)
-                files.Add(new JsonObject { ["n"] = d.At(2).Str(), ["ty"] = d.At(3).Str(), ["sz"] = d.At(4).Long(), ["u"] = url });
+                files.Add(new JsonObject { ["n"] = d.At(2).Str(), ["ty"] = d.At(3).Str(), ["sz"] = d.At(4).Long(), ["u"] = _page.Whole(url) });
         }
         var o = new JsonObject
         {
