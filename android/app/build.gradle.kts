@@ -16,8 +16,8 @@ android {
         minSdk = 21
         targetSdk = 34
         // בכל גרסה חדשה להגדיל את versionCode, אחרת הטלפון לא יתקין עדכון
-        versionCode = 20
-        versionName = "0.11.0"
+        versionCode = 21
+        versionName = "0.12.0"
     }
 
     // חתימה קבועה: signing/btbridge.jks + signing/keystore.properties (לגבות! בלי הקובץ אי אפשר להתקין עדכונים)
