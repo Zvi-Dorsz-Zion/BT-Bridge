@@ -186,7 +186,7 @@
                     </Button>
                     <Button Content="תיקייה חדשה" local:Ui.Icon="&#xE8F4;" Click="NewFolder_Click" ToolTip="תיקייה חדשה" />
                     <Button x:Name="SavedBtn" Content="שמורים" local:Ui.Icon="&#xE734;" Click="Saved_Click" ToolTip="שמורים: תיקיות וקבצים ששמרת במכשיר הזה" />
-                    <Button Content="בחר הכל" local:Ui.Icon="&#xE8B3;" Click="SelectAll_Click" ToolTip="בחר הכל. אפשר גם לסמן כמה פריטים בתיבות הסימון שליד השמות, או בגרירה עם העכבר" />
+                    <Button Content="בחר הכל" local:Ui.Icon="&#xE762;" Click="SelectAll_Click" ToolTip="בחר הכל. אפשר גם לסמן כמה פריטים בתיבות הסימון שליד השמות, או בגרירה עם העכבר" />
                     <StackPanel x:Name="SelectionActions" Orientation="Horizontal" Visibility="Collapsed">
                         <Border Width="1" Margin="7,8" Background="{DynamicResource LineStrong}" Opacity="0.6" />
                         <Button Content="הורד" local:Ui.Icon="&#xE896;" Click="Download_Click" Style="{StaticResource Primary}" ToolTip="הורד למחשב, לתיקיית ההורדות" />

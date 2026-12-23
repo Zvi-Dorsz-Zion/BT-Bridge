@@ -32,7 +32,7 @@ public sealed class SiteMakerWindow : Window
         root.Children.Add(_url);
         root.Children.Add(_status);
         var buttons = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 8, 0, 0) };
-        var close = new Button { Content = "סגור", MinWidth = 90, IsCancel = true, Margin = new Thickness(8, 0, 0, 0) };
+        var close = new Button { Content = "סגור", MinWidth = 90, IsCancel = true, Margin = new Thickness(5, 3, 3, 3) };
         close.Click += (_, _) => Close();
         buttons.Children.Add(_go);
         buttons.Children.Add(close);

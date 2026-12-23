@@ -31,7 +31,7 @@ public sealed class NoAppSendWindow : Window
 
     private readonly ListBox _devices = new() { Height = 110, Margin = new Thickness(0, 6, 0, 6) };
     private readonly Button _sendBt = new() { Content = "שלח", MinWidth = 90 };
-    private readonly Button _cancelBt = new() { Content = "בטל", MinWidth = 90, IsEnabled = false, Margin = new Thickness(8, 0, 0, 0) };
+    private readonly Button _cancelBt = new() { Content = "בטל", MinWidth = 90, IsEnabled = false, Margin = new Thickness(5, 3, 3, 3) };
     private readonly ProgressBar _bar = new() { Height = 12, Margin = new Thickness(0, 8, 0, 0), Maximum = 100 };
     private readonly TextBlock _btStatus = new() { TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 6, 0, 0) };
 
@@ -56,7 +56,7 @@ public sealed class NoAppSendWindow : Window
         var pick = new StackPanel { Orientation = Orientation.Horizontal };
         var pickFiles = new Button { Content = "בחר קבצים…" };
         pickFiles.Click += (_, _) => PickFiles();
-        var pickFolder = new Button { Content = "בחר תיקייה…", Margin = new Thickness(8, 0, 0, 0) };
+        var pickFolder = new Button { Content = "בחר תיקייה…", Margin = new Thickness(5, 3, 3, 3) };
         pickFolder.Click += (_, _) => PickFolder();
         pick.Children.Add(pickFiles);
         pick.Children.Add(pickFolder);
@@ -65,7 +65,7 @@ public sealed class NoAppSendWindow : Window
         var how = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 14, 0, 0) };
         var byWeb = new Button { Content = "דרך הוויפי (קישור לדפדפן)", Style = (Style)Application.Current.Resources["Primary"] };
         byWeb.Click += (_, _) => ShowWeb();
-        var byBt = new Button { Content = "דרך הבלוטוס", Margin = new Thickness(8, 0, 0, 0) };
+        var byBt = new Button { Content = "דרך הבלוטוס", Margin = new Thickness(5, 3, 3, 3) };
         byBt.Click += async (_, _) => await ShowBt();
         how.Children.Add(byWeb);
         how.Children.Add(byBt);
