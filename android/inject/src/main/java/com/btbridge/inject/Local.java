@@ -58,10 +58,11 @@ final class Local {
             int line = 0;
             while (head[line] != '\n') line++;
             String what = new String(head, 0, line, "ISO-8859-1").trim();
+            boolean tunnel = what.startsWith("CONNECT ");
 
             for (int tries = 0; b == null; tries++) {
                 BridgeProxy p = way.proxy();
-                if (p == null) { Start.log("no way: " + short_(what)); refuse(s.getOutputStream()); return; }
+                if (p == null) { Start.log("no way: " + short_(what)); refuse(s.getOutputStream(), tunnel); return; }
                 Socket n = new Socket(Proxy.NO_PROXY);
                 try {
                     n.connect(new InetSocketAddress(p.host, p.port), 5000);
@@ -80,11 +81,21 @@ final class Local {
                     if (tries > 0) throw e;
                 }
             }
-            Start.log("through: " + short_(what));
             Socket there = b;
+            InputStream back = new BufferedInputStream(there.getInputStream(), 16 * 1024);
+            if (tunnel) {
+                byte[] answer = head(back);
+                if (answer == null || !new String(answer, 0, Math.min(answer.length, 13), "ISO-8859-1").matches("HTTP/1\\.[01] 200.?")) {
+                    Start.log("not opened: " + short_(what));
+                    refuse(s.getOutputStream(), true);
+                    return;
+                }
+                s.getOutputStream().write(answer);
+            }
+            Start.log("through: " + short_(what));
             pool.execute(() -> {
                 try {
-                    pass(there.getInputStream(), s.getOutputStream());
+                    pass(back, s.getOutputStream());
                     s.shutdownOutput();
                 } catch (IOException e) { close(s); close(there); }
             });
@@ -129,8 +140,12 @@ final class Local {
         return b.toByteArray();
     }
 
-    private static void refuse(OutputStream o) throws IOException {
-        o.write("HTTP/1.1 502 No computer\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".getBytes("ISO-8859-1"));
+    /**
+     * When a proxy says no to an encrypted connection, Android's own network code tries once more without a proxy, straight from the phone.
+     * Only an answer that isn't HTTP at all is final for it (ProtocolException), so that is what it gets.
+     */
+    private static void refuse(OutputStream o, boolean tunnel) throws IOException {
+        o.write((tunnel ? "BTBRIDGE no way\r\n\r\n" : "HTTP/1.1 502 No computer\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").getBytes("ISO-8859-1"));
         o.flush();
     }
 

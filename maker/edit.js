@@ -128,6 +128,25 @@ const Edit = (() => {
     return out;
   }
 
+  /**
+   * Whether the code opens plain connections by itself: java.net.Socket, made with an address or empty. Libraries that ask for the phone's
+   * proxy make it in other ways. Read from the lists at the beginning of a file of code (dex).
+   */
+  function plain(b) {
+    const v = new DataView(b.buffer, b.byteOffset, b.byteLength), n = at => v.getUint32(at, true), h = at => v.getUint16(at, true);
+    const string = i => { let at = n(n(60) + 4 * i); while (b[at++] & 128); let end = at; while (b[end]) end++; return Bytes.text(b.subarray(at, end)); };
+    const type = i => string(n(n(68) + 4 * i));
+    let socket = -1;
+    for (let i = 0; i < n(64) && socket < 0; i++) if (type(i) === 'Ljava/net/Socket;') socket = i;
+    if (socket < 0) return false;
+    for (let i = 0, at = n(92); i < n(88); i++, at += 8) {
+      if (h(at) !== socket || string(n(at + 4)) !== '<init>') continue;
+      const list = n(n(76) + 12 * h(at + 2) + 8), first = list ? type(h(list + 4)) : '';
+      if (first !== 'Ljava/net/Proxy;' && first !== 'Ljava/net/SocketImpl;') return true;
+    }
+    return false;
+  }
+
   const LIBRARIES = { 'libflutter.so': 'פלאטר', 'libunity.so': 'יוניטי', 'libmonodroid.so': 'קסמרין' };
 
   /** What is known about an app before it is changed. [stop]: why it can't be, or ''. [doubts]: why it may not work. */
@@ -138,7 +157,7 @@ const Edit = (() => {
     const sdk = tags.find(n => n.name === 'uses-sdk'), number = (n, name, usual) => { const x = value(n, name); return typeof x === 'number' ? x : usual; };
     const about = { nodes, id: value(root, 'package'), version: value(root, 'versionName'), min: number(sdk, 'minSdkVersion', 1), target: number(sdk, 'targetSdkVersion', number(sdk, 'minSdkVersion', 1)), stop: '', doubts: [] };
     const code = [];
-    for (const f of files) if (/^classes\d*\.dex$/.test(f.name)) code.push(new TextDecoder('latin1').decode(await Apk.content(f)));
+    for (const f of files) if (/^classes\d*\.dex$/.test(f.name)) { const b = await Apk.content(f); code.push(new TextDecoder('latin1').decode(b)); if (!about.plain) about.plain = plain(b); }
     const uses = name => code.some(c => c.includes(name));
     about.dex = code.length;
     about.web = uses('Landroid/webkit/WebView;');
@@ -154,6 +173,8 @@ const Edit = (() => {
     else if (!code.length) about.stop = 'אין בקובץ הזה קוד של אפליקציה';
 
     for (const [file, name] of Object.entries(LIBRARIES)) if (files.some(f => f.name.endsWith('/' + file))) about.doubts.push(`נבנתה ב${name}, שיש לה רשת משלה`);
+    if (about.plain) about.doubts.push('יש בה גם קוד רשת משלה. החלק הזה לא יעבור דרך הגשר, וכשיש לטלפון אינטרנט הוא יוצא ישר ממנו');
+    if (tags.some(n => n.name === 'application' && /(^|\.)Protected[A-Z]\w*$/.test(value(n, 'name')))) about.doubts.push('היא מוגנת מפני שינויים, וכנראה לא תיפתח');
     if (uses('Lorg/chromium/net/CronetEngine;')) about.doubts.push('יש בה רכיב רשת של גוגל, שלא עובר דרך הגשר');
     if (tags.some(n => attr(n, 'sharedUserId'))) about.doubts.push('היא קשורה לאפליקציות אחרות של אותו מפתח');
     return about;
