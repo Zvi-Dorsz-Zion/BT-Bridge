@@ -185,7 +185,11 @@ fun RemoteScreen(s: Session, target: RemoteTarget?, start: String? = null, sides
     var finding by remember { mutableStateOf(false) }
     var tabsOpen by remember { mutableStateOf(false) }
     var info by remember { mutableStateOf(false) }
+    /** The page (address and name) that an icon of the home screen is being made for. */
+    var homeSite by remember { mutableStateOf<Pair<String, String>?>(null) }
     val shown = sides?.phoneShown != true
+    /** Seen like an app (Browsers). */
+    val bare = sides?.bare == true
     /** The separate browser's tabs, as the computer reports them. */
     var tabs by remember { mutableStateOf(emptyList<BrowserTab>()) }
     var mode by remember { mutableStateOf("") }
@@ -279,6 +283,12 @@ fun RemoteScreen(s: Session, target: RemoteTarget?, start: String? = null, sides
             page.back -> client.input("back")
             // Opened by a link of another tab: it closes, and that one is shown again.
             tab?.child == true && tabs.size > 1 -> client.input("tab-close", extra = { put("tab", tab.id) })
+            // Like an app: only what the icon opened closes, and the home screen is seen again. The other tabs stay for later.
+            sides != null && bare && all > 1 -> {
+                sides.bare = false
+                if (tabs.size > 1 && tab != null) client.input("tab-close", extra = { put("tab", tab.id) }) else leave()
+                (ctx as? Activity)?.moveTaskToBack(true)
+            }
             // The last one here, and there are others that the phone draws by itself: only this one closes.
             tabs.size <= 1 && all > tabs.size -> leave()
             // Leaving closes all the tabs: not by one press too many.
@@ -512,8 +522,14 @@ fun RemoteScreen(s: Session, target: RemoteTarget?, start: String? = null, sides
         // Links open in the separate browser: another screen takes the place of this one for them.
         if (l == null || !isBrowser || target?.pc != null || !shown || l.fp != s.peerFp) return@LaunchedEffect
         // The browser that opened for this link stays with it, also when a faster connection came meanwhile.
-        if (sides != null && l !== sides.firstLink && !l.picture && sides.opensFast(l.url)) {
-            if (Links.pending.compareAndSet(l, null)) sides.openFast(l.url)
+        val other = sides != null && l !== sides.firstLink
+        if (other && l.home) { tabsOpen = false; pages = null; menu = ""; info = false; editing = false; keyboard = false }
+        if (sides != null && other && over !== client && sides.pickHome(l)) {
+            Links.pending.compareAndSet(l, null)
+            return@LaunchedEffect
+        }
+        if (sides != null && other && !l.picture && !l.there && sides.opensFast(l.url)) {
+            if (Links.pending.compareAndSet(l, null)) { sides.opening(l, sides.phone); sides.openFast(l.url) }
             return@LaunchedEffect
         }
         if (over === client) {
@@ -525,9 +541,11 @@ fun RemoteScreen(s: Session, target: RemoteTarget?, start: String? = null, sides
         val fresh = tabs.isEmpty() && version == 0
         snapshotFlow { tabs.isNotEmpty() || version > 0 }.first { it }
         if (!Links.pending.compareAndSet(l, null)) return@LaunchedEffect
+        sides?.opening(l, sides.computer, fresh)
         client.input(if (fresh || !s.has("tabs") || tabs.size >= BrowserTab.MOST) "navigate" else "tab-new", extra = { put("url", l.url) })
         // The browser was already open, with copies of the pages: this one tab turns to pictures once it is there.
-        if (l.picture && copy != null) {
+        // Not in this effect: it ends as soon as the link was taken.
+        if (l.picture && copy != null) scope.launch {
             delay(1200)
             client.input("live", extra = { put("on", false) })
         }
@@ -565,6 +583,7 @@ fun RemoteScreen(s: Session, target: RemoteTarget?, start: String? = null, sides
             editing = false
             menu = ""
         }
+        sides.settle(side)
     }
     // Nobody sees the computer's tabs: they go on there, and the link is free for the phone's own browser.
     if (web && s.has("live")) LaunchedEffect(client, shown, asked == null) {
@@ -844,6 +863,9 @@ fun RemoteScreen(s: Session, target: RemoteTarget?, start: String? = null, sides
                 }
             }
             BrowserAction.SHARE -> sharePage(ctx, pageUrl, pageTitle)
+            BrowserAction.HOME_SCREEN ->
+                if (HomeSites.supported(ctx)) homeSite = pageUrl to pageTitle
+                else Toast.makeText(ctx, "מסך הבית בטלפון הזה לא מקבל סמלים מאפליקציות", Toast.LENGTH_LONG).show()
             BrowserAction.FIND -> { found = null; finding = true }
             BrowserAction.MOBILE -> client.input("mobile", extra = { put("on", !page.mobile) })
             BrowserAction.KEYBOARD -> toggleKeyboard()
@@ -877,7 +899,7 @@ fun RemoteScreen(s: Session, target: RemoteTarget?, start: String? = null, sides
         Column(Modifier.fillMaxSize()) {
             // The separate browser's bar takes its own space, so it doesn't hide the top of the page.
             if (isBrowser && finding) FindBar(found, onFind = { q, step -> client.input("find", extra = { put("s", q).put("step", step) }) }, onClose = { closeFind() })
-            else if (isBrowser && bar) BrowserBar(
+            else if (isBrowser && bar && !bare) BrowserBar(
                 pageUrl, page, if (s.has("tabs")) maxOf(sides?.tabs?.size ?: tabs.size, 1) else null, editing, { editing = it },
                 onGo = { if (over === client) openAgain(it) else client.input("navigate", extra = { put("url", it) }) },
                 onInfo = { info = true },
@@ -889,7 +911,7 @@ fun RemoteScreen(s: Session, target: RemoteTarget?, start: String? = null, sides
                             if (copy != null && copyState.possible) add(if (copyState.on) BrowserAction.AS_PICTURE else BrowserAction.AS_COPY)
                             if (sides?.canFast == true && BrowserPages.isWeb(pageUrl)) add(BrowserAction.FAST)
                             if (target?.pc == null && s.has("app")) add(BrowserAction.SIGN_IN)
-                        }, act = { act(it) })
+                        }, home = target?.pc == null, act = { act(it) })
                     keysMenu()
                     qualityMenu()
                 },
@@ -1174,7 +1196,8 @@ fun RemoteScreen(s: Session, target: RemoteTarget?, start: String? = null, sides
                 }
 
                 if (!isBrowser) bars(Modifier.align(Alignment.TopCenter))
-                if (!bar) IconButton(onClick = { bar = true }, Modifier.align(Alignment.TopEnd).background(Color(0x88111827))) {
+                if (bare && !finding) BareTop(page.loading, Modifier.align(Alignment.TopCenter)) { bar = true; sides?.bare = false }
+                else if (!bar) IconButton(onClick = { bar = true }, Modifier.align(Alignment.TopEnd).background(Color(0x88111827))) {
                     Icon(Icons.Filled.ExpandMore, "הצג", tint = Color.White)
                 }
             }
@@ -1201,6 +1224,7 @@ fun RemoteScreen(s: Session, target: RemoteTarget?, start: String? = null, sides
             onNew = { tabsOpen = false; act(BrowserAction.NEW_TAB) }, onDone = { tabsOpen = false },
         )
         if (info) PageInfoDialog(pageUrl, pageTitle, page) { info = false }
+        homeSite?.let { (at, name) -> HomeSiteDialog(s, s.peerFp, at, name, there = true) { homeSite = null } }
         choices?.let { list ->
             ChoicesDialog(list, onPick = { i -> choices = null; client.input("pick", extra = { put("i", i) }) }, onDismiss = { choices = null })
         }

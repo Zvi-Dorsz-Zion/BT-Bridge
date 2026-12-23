@@ -162,6 +162,8 @@ fun FastBrowserScreen(fp: String, s: Session?, sides: Browsers, onClose: () -> U
     var finding by remember { mutableStateOf(false) }
     var tabsOpen by remember { mutableStateOf(false) }
     var info by remember { mutableStateOf(false) }
+    /** The page (address and name) that an icon of the home screen is being made for. */
+    var homeSite by remember { mutableStateOf<Pair<String, String>?>(null) }
     var menu by remember { mutableStateOf(false) }
     var pages by remember { mutableStateOf<Int?>(null) }
     var pulled by remember { mutableFloatStateOf(0f) }
@@ -437,6 +439,8 @@ fun FastBrowserScreen(fp: String, s: Session?, sides: Browsers, onClose: () -> U
             t.child && tabs.size > 1 -> closeTab(t)
             // Back to the tab of the computer's browser from which it was opened.
             t.beside != null && sides.computer.tabs.any { it.id == t.beside } -> { sides.pick(sides.computer.tabs.first { it.id == t.beside }); closeTab(t) }
+            // Like an app: only what the icon opened closes, and the home screen is seen again. The other tabs stay for later.
+            sides.bare && all > 1 -> { sides.bare = false; closeTab(t); (ctx as? Activity)?.moveTaskToBack(true) }
             tabs.size == 1 && all > 1 -> closeTab(t)
             all > 1 && at - lastBack > 2500 -> {
                 lastBack = at
@@ -481,7 +485,8 @@ fun FastBrowserScreen(fp: String, s: Session?, sides: Browsers, onClose: () -> U
             }
             proxy = opened
             // A link from another app takes the place of the first page.
-            val link = Links.pending.value?.takeIf { sides.phoneShown && it.fp == fp && Links.pending.compareAndSet(it, null) }
+            val link = Links.pending.value?.takeIf { sides.phoneShown && it.fp == fp && !it.there && Links.pending.compareAndSet(it, null) }
+            link?.let { sides.opening(it, sides.phone) }
             newTab(link?.url ?: sides.phoneStart ?: WebAddress.HOME, beside = sides.phoneBeside.takeIf { link == null })
         } catch (e: kotlinx.coroutines.CancellationException) { throw e }
         catch (e: Exception) { failed = Heb.of(e) }
@@ -492,8 +497,15 @@ fun FastBrowserScreen(fp: String, s: Session?, sides: Browsers, onClose: () -> U
         val l = link ?: return@LaunchedEffect
         val t = shown
         if (proxy == null || t == null || !seen || l.fp != fp || !Links.pending.compareAndSet(l, null)) return@LaunchedEffect
-        if (now != null && (l.picture || !sides.opensFast(l.url))) sides.openComputer(l.url, l.picture)
-        else if (tabs.size >= BrowserTab.MOST) go(t, l.url) else newTab(l.url)
+        if (l.home) { tabsOpen = false; pages = null; menu = false; info = false }
+        if (sides.pickHome(l)) return@LaunchedEffect
+        if (now != null && (l.picture || l.there || !sides.opensFast(l.url))) {
+            sides.opening(l, sides.computer)
+            sides.openComputer(l.url, l.picture)
+            return@LaunchedEffect
+        }
+        sides.opening(l, sides.phone)
+        if (tabs.size >= BrowserTab.MOST) go(t, l.url) else newTab(l.url)
     }
 
     // What the other half of the browser may ask for.
@@ -515,6 +527,7 @@ fun FastBrowserScreen(fp: String, s: Session?, sides: Browsers, onClose: () -> U
             full?.second?.onCustomViewHidden()
             full = null
         }
+        sides.settle(side)
     }
 
     // Only the tab on the screen works at full speed.
@@ -566,6 +579,9 @@ fun FastBrowserScreen(fp: String, s: Session?, sides: Browsers, onClose: () -> U
             BrowserAction.HISTORY -> pages = PAGES_HISTORY
             BrowserAction.RECENT -> pages = PAGES_RECENT
             BrowserAction.SHARE -> t?.let { sharePage(ctx, it.url, it.title) }
+            BrowserAction.HOME_SCREEN -> t?.let {
+                if (HomeSites.supported(ctx)) homeSite = it.url to it.title else toast("מסך הבית בטלפון הזה לא מקבל סמלים מאפליקציות")
+            }
             BrowserAction.FIND -> finding = true
             BrowserAction.MOBILE -> t?.let {
                 val site = WebAddress.siteOf(it.url)
@@ -595,7 +611,7 @@ fun FastBrowserScreen(fp: String, s: Session?, sides: Browsers, onClose: () -> U
                 if (step == 0) { t.finding = q; t.found = null; if (q.isBlank()) t.view.clearMatches() else t.view.findAllAsync(q) }
                 else if (q.isNotBlank()) t.view.findNext(step > 0)
             }, onClose = { closeFind() })
-            else if (bar) BrowserBar(
+            else if (bar && !sides.bare) BrowserBar(
                 url.ifEmpty { t?.problem?.url ?: "" }, page, if (t != null) sides.tabs.size else null, editing, { editing = it && shown != null },
                 onGo = { typed -> t?.let { val to = WebAddress.of(typed); if (!opensThere(it, to)) go(it, to) } }, onInfo = { info = true },
                 onTabs = { keepPicture(shown); tabsOpen = true }, onMenu = { menu = true },
@@ -641,7 +657,8 @@ fun FastBrowserScreen(fp: String, s: Session?, sides: Browsers, onClose: () -> U
                 if (pulled > 8 * density || refreshing) PullArrow(pulled / (PULL_DP * density), refreshing, Modifier.align(Alignment.TopCenter))
                 // A tap outside the address closes it, and doesn't reach the page.
                 if (editing) Box(Modifier.fillMaxSize().pointerInput(Unit) { detectTapGestures { editing = false } })
-                if (!bar && !finding) IconButton(onClick = { bar = true }, Modifier.align(Alignment.TopEnd).background(Color(0x88111827))) {
+                if (sides.bare && !finding) BareTop(page.loading, Modifier.align(Alignment.TopCenter)) { bar = true; sides.bare = false }
+                else if (!bar && !finding) IconButton(onClick = { bar = true }, Modifier.align(Alignment.TopEnd).background(Color(0x88111827))) {
                     Icon(Icons.Filled.ExpandMore, "הצג", tint = Color.White)
                 }
             }
@@ -665,6 +682,7 @@ fun FastBrowserScreen(fp: String, s: Session?, sides: Browsers, onClose: () -> U
             onNew = { tabsOpen = false; sides.newTab() }, onDone = { tabsOpen = false },
         )
         if (info) shown?.let { PageInfoDialog(it.url, it.title, it.page, way = "לאתר") { info = false } }
+        homeSite?.let { (at, name) -> HomeSiteDialog(on, fp, at, name, there = false) { homeSite = null } }
         login?.let { l ->
             LoginDialog(l.host, onOk = { name, pass -> login = null; l.handler.proceed(name, pass) }, onCancel = { login = null; l.handler.cancel() })
         }

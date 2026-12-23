@@ -8,6 +8,8 @@ android/local.properties
 # Signing key: back it up separately, never in a public repo
 android/signing/
 *.apk
+maker/dist/
+יצירת אפליקציה מאתר.html
 *.exe
 
 # Plans stay on this computer: only code goes to GitHub

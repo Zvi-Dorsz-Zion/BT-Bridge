@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The same as in the bridge's own browser (app/src/main/res/xml), and the same certificates, for the same reasons. -->
+<network-security-config>
+    <base-config cleartextTrafficPermitted="true">
+        <trust-anchors>
+            <certificates src="system" />
+            <certificates src="user" />
+            <certificates src="@raw/netfree_ca" />
+        </trust-anchors>
+    </base-config>
+</network-security-config>

@@ -21,3 +21,5 @@ include(":link", ":sample")
 include(":chat")
 // "גשר מייל": Gmail through the bridge
 include(":mail")
+// The template from which maker/ makes an app of a site
+include(":site")
