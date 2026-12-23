@@ -30,6 +30,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ViewList
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.DesktopWindows
 import androidx.compose.material.icons.filled.ExpandLess
@@ -153,13 +154,13 @@ private const val EVERY_MS = 30L
  * When both sides can, the page isn't a picture: the phone draws a live copy of it (LiveWeb.kt), in the same place.
  * [start]: the browser's first page, if not its usual one. [sides]: the browser's other half, with the tabs that the phone draws by
  * itself (BrowserScreen.kt). While one of those is seen, this one isn't on the screen, and its tabs wait.
- * [onBrowse]: opens this address in the separate browser, in place of this screen.
+ * [onBrowse]: opens this address in the separate browser, in place of this screen. [onList]: shows the program as a list (ProgramScreen.kt).
  * With a [target], only that program (or the separate browser) is shown and controlled, and the computer's
  * screen and mouse are left alone.
  */
 @Composable
 fun RemoteScreen(s: Session, target: RemoteTarget?, start: String? = null, sides: Browsers? = null,
-                 onBrowse: ((String) -> Unit)? = null, onClose: () -> Unit) {
+                 onBrowse: ((String) -> Unit)? = null, onList: (() -> Unit)? = null, onClose: () -> Unit) {
     val b = App.bridge
     val ctx = LocalContext.current
     val haptic = LocalHapticFeedback.current
@@ -783,6 +784,7 @@ fun RemoteScreen(s: Session, target: RemoteTarget?, start: String? = null, sides
                             )
                         }
                     }
+                    if (onList != null) IconButton(onClick = onList) { Icon(Icons.AutoMirrored.Filled.ViewList, "הצג כרשימה", tint = Color.White) }
                     if (onBrowse != null && target?.isWebWindow == true && s.has("pcweb")) IconButton(onClick = {
                         scope.launch {
                             val url = withContext(Dispatchers.IO) {

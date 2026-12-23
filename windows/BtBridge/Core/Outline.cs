@@ -190,7 +190,8 @@ public static class Outline
         if (type == ControlType.Edit || type == ControlType.Document)
         {
             var value = e.GetCachedPropertyValue(ValuePattern.ValueProperty, true) as string;
-            bool fixedText = Get(e, ValuePattern.IsReadOnlyProperty, true);
+            // A text that is too long for the phone can't be written there: what was cut would be lost.
+            bool fixedText = Get(e, ValuePattern.IsReadOnlyProperty, true) || value?.Length > MostValue;
             if (type == ControlType.Edit || value != null && !fixedText)
             {
                 Put("field", name, o =>

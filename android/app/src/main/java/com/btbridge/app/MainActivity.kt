@@ -201,8 +201,11 @@ private fun AppRoot(resumed: Int) {
             androidx.compose.runtime.key(s.fp, s.target) {
                 if (s.target?.browser == true) BrowserScreen(s.fp, session, s.target, onGone = gone, onClose = close)
                 else if (session == null) LaunchedEffect(Unit) { gone() }
-                else RemoteScreen(session, s.target, onClose = close,
-                    onBrowse = { url -> screen = Screen.Remote(s.fp, RemoteTarget("דפדפן נפרד", browser = true, start = url)) })
+                else {
+                    val browse = { url: String -> screen = Screen.Remote(s.fp, RemoteTarget("דפדפן נפרד", browser = true, start = url)) }
+                    if (s.target?.window != null && session.has("outline")) ProgramScreen(session, s.target, onBrowse = browse, onClose = close)
+                    else RemoteScreen(session, s.target, onBrowse = browse, onClose = close)
+                }
             }
         }
         is Screen.Apps -> {
