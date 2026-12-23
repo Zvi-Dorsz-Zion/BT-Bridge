@@ -18,6 +18,7 @@ async function start(first) {
     logger: { log: keep, warn: keep },
     insertStyleRules: [...(window.EXTRA_RULES || []), ':where(input[type=checkbox],input[type=radio]){width:13px;height:13px}',
       '::highlight(btb-find){background-color:#ffeb3b;color:#000}', '::highlight(btb-now){background-color:#ff9800;color:#000}', // as in PageWatch.cs
+      'video::-webkit-media-controls{display:none!important}', // where code can't run the browser always shows them, and here there is nothing to play
       'html::-webkit-scrollbar,body::-webkit-scrollbar{display:none!important}'], // a bar that the site designed: browsers on phones don't show it for the page itself
     plugins: [{ onBuild: () => { }, handler: () => { } }],
   });
