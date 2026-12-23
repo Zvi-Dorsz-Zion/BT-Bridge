@@ -145,7 +145,7 @@
 
         <!-- An icon of the home screen that opens a site ("add to the home screen" in the browser's menu). Never in the app's own task:
              as its beginning, a second tap on the same icon would only bring that task back, whatever is in it by then.
-             Exported for launchers before Android 8.0, which start it by themselves -->
+             Exported for launchers before Android 8.0, which start it by themselves, and for apps that were made of a site (android/site) -->
         <activity
             android:name=".SiteActivity"
             android:exported="true"

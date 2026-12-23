@@ -77,6 +77,8 @@ object Links {
 open class LinkActivity : ComponentActivity() {
     /** The computer that is meant. Empty: any. */
     protected open val computer: String get() = ""
+    /** That one, or the only one there is, is connected without asking. */
+    protected open val byItself get() = false
     protected open fun link(fp: String, url: String) = PendingLink(fp, url)
 
     /** Bumped in onResume, so the list is read again after returning from the system's Bluetooth question. */
@@ -153,9 +155,10 @@ open class LinkActivity : ComponentActivity() {
         }
 
         LaunchedEffect(Unit) {
-            if (tried || computer.isEmpty()) return@LaunchedEffect
+            if (tried || !byItself) return@LaunchedEffect
             tried = true
-            deviceRows(b).first.firstOrNull { it.fp == computer }?.let { d -> openOn(d.key) { d.session ?: b.connectTo(d.device, d.fp) } }
+            val known = deviceRows(b).first
+            (known.firstOrNull { it.fp == computer } ?: known.singleOrNull())?.let { d -> openOn(d.key) { d.session ?: b.connectTo(d.device, d.fp) } }
         }
 
         if (scanning) {
@@ -174,7 +177,7 @@ open class LinkActivity : ComponentActivity() {
         }
 
         Column(Modifier.padding(16.dp)) {
-            Text(if (this@LinkActivity is SiteActivity) "באיזה מחשב לפתוח את האתר?" else "באיזה מחשב לפתוח את הקישור?", fontWeight = FontWeight.SemiBold, style = MaterialTheme.typography.titleMedium)
+            Text(if (byItself) "באיזה מחשב לפתוח את האתר?" else "באיזה מחשב לפתוח את הקישור?", fontWeight = FontWeight.SemiBold, style = MaterialTheme.typography.titleMedium)
             Text(url, Modifier.padding(bottom = 8.dp), maxLines = 2, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall)
             error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
             // The list gives way on a small screen, so "cancel" below it always stays in view.
@@ -189,9 +192,11 @@ open class LinkActivity : ComponentActivity() {
 
 /**
  * What an icon of the home screen opens ([HomeSites]): the same, for one site and with the computer that it was made with.
+ * Also what an app of a site opens (android/site), when it was made for a site with the computer's sign-ins; it knows no computer.
  * When that one isn't connected, it is connected first, and the list of devices is there in case it can't be.
  */
 class SiteActivity : LinkActivity() {
+    override val byItself get() = true
     override val computer: String get() = intent.getStringExtra(HomeSites.COMPUTER) ?: ""
     override fun link(fp: String, url: String) = PendingLink(fp, url, home = true, there = intent.getBooleanExtra(HomeSites.THERE, false))
 }
