@@ -24,6 +24,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -460,12 +461,13 @@ private fun HomeScreen(resumed: Int, onOpen: (Session) -> Unit, onTransfers: () 
                     askAllFiles(ctx, askStorage)
                 }
             }
+            item { Text(if (mine.isEmpty()) "עוד לא התחברת לאף מכשיר" else "המכשירים שלי", Modifier.padding(16.dp, 12.dp, 16.dp, 4.dp), fontWeight = FontWeight.SemiBold) }
+            items(mine, key = { "m" + it.key }) { DeviceRowItem(it) }
+            // Below the devices: a reminder must not push them off a small screen.
             if (showMissing) item {
                 Notice("עוד לא אושר: ${missing.joinToString(", ")}.", "פרטים", secondary = "אל תזכיר",
                     onSecondary = { b.store.dismissedPermissions = missing.toSet() }, onClick = onPermissions)
             }
-            item { Text(if (mine.isEmpty()) "עוד לא התחברת לאף מכשיר" else "המכשירים שלי", Modifier.padding(16.dp, 12.dp, 16.dp, 4.dp), fontWeight = FontWeight.SemiBold) }
-            items(mine, key = { "m" + it.key }) { DeviceRowItem(it) }
             if (others.isNotEmpty()) {
                 val show = showOthers || mine.isEmpty()
                 item {
@@ -553,12 +555,22 @@ private fun missingOptional(ctx: Context): List<String> {
 fun Notice(text: String, action: String, secondary: String? = null, onSecondary: () -> Unit = {}, onClick: () -> Unit) {
     Card(Modifier.fillMaxWidth().padding(16.dp, 6.dp),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.secondaryContainer)) {
-        Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
-            Text(text, Modifier.weight(1f))
-            Spacer(Modifier.width(8.dp))
-            Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                Button(onClick = onClick) { Text(action) }
-                if (secondary != null) TextButton(onClick = onSecondary) { Text(secondary) }
+        BoxWithConstraints(Modifier.padding(12.dp)) {
+            if (maxWidth < 260.dp) Column {
+                // A small screen: the buttons under the text, or it would be a column of single words.
+                Text(text)
+                Row(Modifier.align(Alignment.End), verticalAlignment = Alignment.CenterVertically) {
+                    if (secondary != null) TextButton(onClick = onSecondary) { Text(secondary) }
+                    Button(onClick = onClick) { Text(action) }
+                }
+            }
+            else Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(text, Modifier.weight(1f))
+                Spacer(Modifier.width(8.dp))
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    Button(onClick = onClick) { Text(action) }
+                    if (secondary != null) TextButton(onClick = onSecondary) { Text(secondary) }
+                }
             }
         }
     }
@@ -983,7 +995,7 @@ private fun SettingsScreen(resumed: Int, start: SettingsPage?, onBack: () -> Uni
     @Composable
     fun Toggle(title: String, detail: String, on: Boolean, set: (Boolean) -> Unit) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Column(Modifier.weight(1f)) {
+            Column(Modifier.weight(1f).padding(end = 12.dp)) {
                 Text(title)
                 Text(detail, style = MaterialTheme.typography.bodySmall)
             }

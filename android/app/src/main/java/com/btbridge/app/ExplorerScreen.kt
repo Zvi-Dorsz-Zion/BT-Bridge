@@ -208,7 +208,10 @@ fun ExplorerScreen(s: Session, onBack: () -> Unit, onTransfers: () -> Unit, onRe
         else {
             // Back in the folder that was open before. It may be gone by now: then the list of places, and not an error.
             loading = true
-            val l = runCatching { withContext(Dispatchers.IO) { RemoteFs.list(s, path) } }.getOrNull()
+            val l = try { withContext(Dispatchers.IO) { RemoteFs.list(s, path) } }
+                // The user left in the middle: where they were stays as it is.
+                catch (e: kotlinx.coroutines.CancellationException) { throw e }
+                catch (e: Exception) { null }
             loading = false
             if (l != null) listing = l
             else { history.clear(); load("", remember = false) }
