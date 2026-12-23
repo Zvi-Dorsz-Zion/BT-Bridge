@@ -186,12 +186,31 @@ public sealed class ScreenSource
         if (_monitor < 0 || _monitor >= mons.Count) _monitor = Math.Max(0, mons.ToList().FindIndex(m => m.Primary));
     }
 
-    public void Start()
+    private int _listening;
+
+    /// <summary>
+    /// Takes the viewer's input from now on. Before the viewer hears that the stream is open: what it sends at that moment (an
+    /// address to go to) would otherwise be for a stream that nobody knows yet, and be dropped.
+    /// </summary>
+    public void Listen()
     {
-        Active[(Session, Id)] = this;
+        if (Interlocked.Exchange(ref _listening, 1) != 0) return;
+        if (Owned is RemoteBrowser { OffersLive: true } b) _live = new LiveSender(b, _ackSignal);
         Session.ExpectCancel(Id, Stop);
         Session.OnClosed += OnSessionClosed;
-        if (Owned is RemoteBrowser { OffersLive: true } b) _live = new LiveSender(b, _ackSignal);
+        Active[(Session, Id)] = this;
+    }
+
+    public void Start()
+    {
+        Listen();
+        if (_cts.IsCancellationRequested)
+        {
+            // The viewer left meanwhile, and the loop that cleans up at its end never began.
+            _live?.Dispose();
+            if (_grab is GdiGrabber unused) unused.Dispose();
+            return;
+        }
         ActiveChanged?.Invoke(this, true);
         new Thread(Loop) { IsBackground = true, Name = "screen-source" }.Start();
     }

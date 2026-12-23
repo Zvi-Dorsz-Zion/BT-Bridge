@@ -521,8 +521,9 @@ public sealed class Bridge : IRequestHandler
                     mons.Add(new JsonObject { ["i"] = m.Index, ["name"] = m.Name, ["w"] = m.W, ["h"] = m.H, ["primary"] = m.Primary });
                 var opened = new JsonObject { ["ok"] = true, ["kind"] = "windows", ["monitors"] = mons, ["mode"] = mode };
                 if (src.Owned is RemoteBrowser { OffersLive: true }) opened["live"] = true;
+                src.Listen();
                 try { s.Reply(id, opened); }
-                catch { s.ForgetCancel(id); src.Owned?.Dispose(); throw; }
+                catch { src.Stop(); throw; }
                 src.Start();
                 if (src.Owned is RemoteBrowser rb)
                 {
