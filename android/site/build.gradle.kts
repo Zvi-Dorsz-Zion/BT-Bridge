@@ -33,6 +33,13 @@ android {
         }
     }
 
+    packaging {
+        resources {
+            // Of the libraries, and nobody reads them on the phone
+            excludes += listOf("/kotlin/**", "/META-INF/**")
+        }
+    }
+
     lint {
         checkReleaseBuilds = false
     }
@@ -41,5 +48,10 @@ android {
 dependencies {
     implementation(project(":link"))
     // The proxy of this app alone. The same version as in the bridge itself, for the same reason
-    implementation("androidx.webkit:webkit:1.14.0")
+    implementation("androidx.webkit:webkit:1.14.0") {
+        // The parts of it that are used here don't need this one; if they ever do, the build says so
+        exclude(group = "androidx.core")
+    }
+    // It only asks for an older one. The same as in the rest of the project; nothing of it stays in the app
+    implementation("org.jetbrains.kotlin:kotlin-stdlib:2.0.21")
 }
