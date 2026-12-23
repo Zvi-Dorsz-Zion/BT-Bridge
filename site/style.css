@@ -106,6 +106,7 @@ details { border-bottom: 1px solid var(--line); }
 summary { cursor: pointer; padding: 15px 0; font-weight: 700; }
 details > :not(summary) { max-width: 68ch; margin-bottom: 16px; }
 .old { margin-top: 22px; border-top: 1px solid var(--line); }
+.mark { display: inline-block; padding: 1px 10px; border: 1px solid var(--sun); border-radius: 99px; color: var(--sun); font-size: 14px; font-weight: 400; vertical-align: 2px; }
 .two { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 240px), 1fr)); gap: 16px 32px; }
 .two ul { padding-inline-start: 20px; }
 .app { display: grid; grid-template-columns: 72px minmax(0, 1fr) auto; gap: 8px 22px; align-items: center; padding: 22px 0; border-top: 1px solid var(--line); }
