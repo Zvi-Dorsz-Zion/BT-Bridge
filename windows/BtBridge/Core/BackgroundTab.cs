@@ -12,6 +12,10 @@ public sealed class BackgroundTab : IDisposable
     private readonly BrowserHost _host;
     private BrowserConn _tab = null!;
     private int _over;
+    /// <summary>Our own world in the page, or null when it has to be made (again): it ends with the page.</summary>
+    private int? _world;
+
+    public bool Alive => Volatile.Read(ref _over) == 0 && _host.Alive;
 
     /// <summary>The tab is gone without being asked to: the browser ended, or the page closed itself.</summary>
     public event Action? Ended;
@@ -26,7 +30,9 @@ public sealed class BackgroundTab : IDisposable
             t._tab = await t._host.CreateTab(1280, 900, t.OnTabEvent).ConfigureAwait(false);
             t._host.Listen(t.OnBrowserEvent);
             t._host.Ended += t.OnEnded;
-            await t._tab.Call("Page.navigate", new JsonObject { ["url"] = url }).ConfigureAwait(false);
+            // A site that answers slowly doesn't fail this: whoever opened the tab waits for the page itself.
+            try { await t._tab.Call("Page.navigate", new JsonObject { ["url"] = url }, null, 30).ConfigureAwait(false); }
+            catch (TimeoutException) { }
             return t;
         }
         catch { t.Dispose(); throw; }
@@ -35,7 +41,37 @@ public sealed class BackgroundTab : IDisposable
     /// <summary>Runs a script in the page and returns its result as text. A promise is waited for (up to 15 seconds).</summary>
     public Task<string> Eval(string expr) => _tab.Eval(expr, wait: true);
 
-    public void Navigate(string url) => _tab.Fire("Page.navigate", new JsonObject { ["url"] = url });
+    /// <summary>
+    /// Runs a script that returns a promise of text, and throws when it fails. <paramref name="apart"/>: in a world of our own,
+    /// that the site can't see. The page's own world has the site's variables too.
+    /// </summary>
+    public async Task<string> RunAsync(string script, int seconds = 30, bool apart = true)
+    {
+        if (!Alive) throw new IOException("הדפדפן שבמחשב נסגר");
+        if (!apart) return await _tab.Run(script, null, seconds).ConfigureAwait(false);
+        bool known = _world != null;
+        int world = _world ??= await _tab.IsolatedWorld("btbridge").ConfigureAwait(false);
+        try { return await _tab.Run(script, world, seconds).ConfigureAwait(false); }
+        catch (IOException ex) when (known && ex.Message.Contains("Cannot find context", StringComparison.OrdinalIgnoreCase))
+        {
+            // Another page is open since then. The script didn't run at all.
+            _world = null;
+            world = (_world = await _tab.IsolatedWorld("btbridge").ConfigureAwait(false)).Value;
+            return await _tab.Run(script, world, seconds).ConfigureAwait(false);
+        }
+    }
+
+    /// <summary>A command of the browser's control interface, on this tab.</summary>
+    internal Task<JsonObject> Call(string method, JsonObject? args = null, int seconds = 15) => _tab.Call(method, args, null, seconds);
+
+    /// <summary>The browser's number for the page's frame.</summary>
+    internal string Frame => _tab.Frame;
+
+    public void Navigate(string url)
+    {
+        _world = null;
+        _tab.Fire("Page.navigate", new JsonObject { ["url"] = url });
+    }
 
     private void OnTabEvent(BrowserConn c, string method, JsonObject p)
     {

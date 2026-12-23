@@ -70,7 +70,10 @@ public static class Handshake
         // 0.9: the computer's everyday browser ("window-url", "pc-tabs", and "pc" in screen-open).
         "pcweb",
         // 0.9: a program's window as a list of what is in it ("outline", "outline-do").
-        "outline" };
+        "outline",
+        // 0.10: apps on the phone that work through the bridge ("app-open", "app-fetch", the APP record), and signing in to the
+        // account in a window that is opened from the phone ("account", "account-window").
+        "app" };
 
     /// <summary>PBKDF2 rounds a peer may ask for: fewer would make a captured proof easy to crack, more would freeze us.</summary>
     public const int MinIter = 10_000, MaxIter = 5_000_000;

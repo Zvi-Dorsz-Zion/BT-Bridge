@@ -315,7 +315,11 @@ public sealed class SettingsWindow : DialogBase
         if (!st.AllowControl)
         {
             ScreenSource.StopAll();
-            foreach (var s in App.Core.Sessions) s.Net?.StopAll(tell: true);
+            foreach (var s in App.Core.Sessions)
+            {
+                s.Net?.StopAll(tell: true);
+                s.Apps.StopAll("השליטה במחשב הזה כבויה בהגדרות של גשר בלוטוס במחשב");
+            }
         }
         try { Startup.Enabled = _startup.IsChecked == true; }
         catch (Exception ex) { ShowError("לא הצלחתי לשנות את ההפעלה עם המחשב: " + Heb.Of(ex)); return false; }

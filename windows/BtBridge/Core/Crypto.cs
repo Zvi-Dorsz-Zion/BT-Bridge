@@ -139,7 +139,7 @@ public sealed class RecordCodec
 public static class Rec
 {
     public const byte Req = 1, Res = 2, Data = 3, End = 4, Cancel = 5, Ping = 6, Pong = 7,
-        Evt = 8, Done = 9, Auth = 10, AuthResult = 11, Net = 12;
+        Evt = 8, Done = 9, Auth = 10, AuthResult = 11, Net = 12, App = 13;
 
     public static byte[] Make(byte type, uint id, ReadOnlySpan<byte> body)
     {
@@ -159,7 +159,10 @@ public static class Rec
         TypeInfoResolver = new System.Text.Json.Serialization.Metadata.DefaultJsonTypeInfoResolver(),
     };
 
-    public static byte[] Json(byte type, uint id, JsonObject o) => Make(type, id, Crypto.Utf8(o.ToJsonString(Plain)));
+    public static byte[] Json(byte type, uint id, JsonObject o) => Make(type, id, Text(o));
+
+    /// <summary>The body of a JSON record.</summary>
+    public static byte[] Text(JsonObject o) => Crypto.Utf8(o.ToJsonString(Plain));
 
     public static (byte Type, uint Id, ReadOnlyMemory<byte> Body) Parse(byte[] p)
     {

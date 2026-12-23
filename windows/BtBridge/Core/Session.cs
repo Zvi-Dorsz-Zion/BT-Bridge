@@ -57,6 +57,9 @@ public sealed class Session
     /// <summary>The computer's internet for the phone's own browser screen (PROTOCOL.md section 11). Set before the first link.</summary>
     public NetRelay? Net { get; set; }
 
+    /// <summary>Apps on the phone that work through the bridge (PROTOCOL.md section 12).</summary>
+    public AppHub Apps { get; }
+
     private readonly IRequestHandler _handler;
     private readonly object _gate = new();
     private Link? _bt, _wifi;
@@ -118,6 +121,7 @@ public sealed class Session
         PeerApp = hr.PeerApp;
         PeerCaps = hr.PeerCaps;
         _handler = handler;
+        Apps = new AppHub(this);
         _nextId = initiator ? -1 : 0;
         _watchdog = new Timer(_ => Watchdog(), null, 15_000, 15_000);
     }
@@ -132,6 +136,9 @@ public sealed class Session
     {
         get { lock (_gate) return _bt ?? _wifi ?? throw new IOException("החיבור נסגר"); }
     }
+
+    /// <summary>For short records that must not wait behind data (the acknowledgements of an app's channel).</summary>
+    internal Link ControlLink => Control;
 
     public Link DataLink
     {
@@ -187,6 +194,7 @@ public sealed class Session
             dead = _bt == null && _wifi == null;
         }
         Net?.LinkClosed(link);
+        Apps.LinkClosed();
         foreach (var (id, e) in _sinks)
             if (dead || (e.Sticky && e.Link == link))
                 if (_sinks.TryRemove(id, out var gone)) gone.Sink.OnFail("החיבור נותק");
@@ -216,6 +224,7 @@ public sealed class Session
         foreach (var e in _sinks.Values) e.Sink.OnFail("החיבור נסגר");
         _sinks.Clear();
         Net?.StopAll();
+        Apps.StopAll();
         DropUsb();
         Log.Write($"session {PeerName} closed");
         OnClosed?.Invoke(this);
@@ -427,6 +436,9 @@ public sealed class Session
                 break;
             case Rec.Net:
                 Net?.OnRecord(link, id, body);
+                break;
+            case Rec.App:
+                Apps.OnRecord(id, body);
                 break;
             case Rec.Evt:
                 try

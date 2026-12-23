@@ -41,6 +41,8 @@ public sealed class Bridge : IRequestHandler
     public ITileCodec Codec { get; } = new GdiTileCodec();
     /// <summary>Which addresses the phone's pages may reach through this computer. Tests replace it, to use a site on this computer.</summary>
     public Func<IPAddress, bool> MayReach { get; set; } = NetAddress.MayReach;
+    /// <summary>Requests to sites, for apps on the phone (PROTOCOL.md section 12).</summary>
+    public AppWeb Web { get; }
 
     private readonly Lockout _lockout = new();
     private readonly List<Session> _sessions = new();
@@ -61,6 +63,7 @@ public sealed class Bridge : IRequestHandler
         Me = Identity.LoadOrCreate();
         Files = new FileService(() => Settings.DeviceName, () => Settings.DownloadDir, (s, p) => Received?.Invoke(s, p));
         Wifi = new WifiLinks(this);
+        Web = new AppWeb(Settings, a => MayReach(a));
         UsbPhone.Hint = msg => Notice?.Invoke(msg);
         UsbPhone.BeforeFallback = EnsureFastLinkAsync;
     }
@@ -69,6 +72,9 @@ public sealed class Bridge : IRequestHandler
     {
         lock (_connecting) return _connecting.Contains(address);
     }
+
+    /// <summary>A short message next to the clock.</summary>
+    internal void Tell(string msg) => Notice?.Invoke(msg);
 
     public string DisplayName(Session s) => Settings.NameFor(s.PeerFp, s.PeerName);
 
@@ -580,6 +586,10 @@ public sealed class Bridge : IRequestHandler
                 if (!Settings.AllowControl)
                     throw new RemoteException("denied", "השליטה במחשב הזה כבויה בהגדרות של גשר בלוטוס במחשב");
                 return new JsonObject { ["ok"] = true };
+            case "app-open" or "app-fetch" or "account" or "account-window":
+                if (!Settings.AllowControl)
+                    throw new RemoteException("denied", "השליטה במחשב הזה כבויה בהגדרות של גשר בלוטוס במחשב");
+                return await Apps.HandleAsync(this, s, id, req);
             case "direct":
                 throw new RemoteException("unsupported", "רשת ישירה נפתחת רק בטלפון");
             case "ring":
@@ -633,7 +643,11 @@ public sealed class Bridge : IRequestHandler
                 break;
             case "notif":
             {
-                if (!Settings.ShowPhoneNotifications) break;
+                // "own": sent by an app that works through the bridge, because the user wants its notifications here. "also": the
+                // phone sends all of its notifications, this one among them. Only this side knows whether those are shown, so it
+                // is here that one of the two copies is left out.
+                bool own = ev["own"]?.GetValue<bool>() == true;
+                if (own ? ev["also"]?.GetValue<bool>() == true && Settings.ShowPhoneNotifications : !Settings.ShowPhoneNotifications) break;
                 var note = new PhoneNote(s, ev["key"]?.GetValue<string>() ?? "", ev["app"]?.GetValue<string>() ?? "",
                     ev["title"]?.GetValue<string>() ?? "", ev["text"]?.GetValue<string>() ?? "", ev["reply"]?.GetValue<bool>() == true, DateTime.Now);
                 lock (Notes)

@@ -194,7 +194,8 @@ public sealed class BrowserHost : TabHost
     /// Without the control interface: sites refuse a sign-in in a browser that a program controls. Whoever is viewing is
     /// disconnected first, since only one browser can use the profile. When it is already open, it gets one more window.
     /// </summary>
-    public static async Task OpenWindowAsync(string exe)
+    /// <param name="url">The page to open with (a web address), or the browser's usual one.</param>
+    public static async Task OpenWindowAsync(string exe, string? url = null)
     {
         var profile = ProfileFor(exe);
         await StartGate.WaitAsync().ConfigureAwait(false);
@@ -211,7 +212,7 @@ public sealed class BrowserHost : TabHost
             // Left behind by a power cut: with it gone, the file's return says that the window is open.
             if (!IsHeld(profile)) try { File.Delete(LockFile(profile)); } catch { }
             // Not tied to this program (unlike StartIn): closing this program must not cut the user off in the middle.
-            using var p = Process.Start(new ProcessStartInfo(exe)
+            var start = new ProcessStartInfo(exe)
             {
                 UseShellExecute = false,
                 ArgumentList =
@@ -220,7 +221,9 @@ public sealed class BrowserHost : TabHost
                     // Closing the window must end the browser, or it would keep holding the profile.
                     "--disable-background-mode",
                 },
-            }) ?? throw new IOException("הדפדפן לא נפתח");
+            };
+            if (BrowserPages.IsWeb(url)) start.ArgumentList.Add(new Uri(url!).AbsoluteUri);
+            using var p = Process.Start(start) ?? throw new IOException("הדפדפן לא נפתח");
             for (int i = 0; !IsHeld(profile); i++)
             {
                 if (i == 150) throw new IOException("הדפדפן לא נפתח");
@@ -748,7 +751,7 @@ internal sealed class BrowserConn(string id, CancellationToken stop, Action<Brow
         _ = ReadLoop();
     }
 
-    public async Task<JsonObject> Call(string method, JsonObject? args = null, string? session = null)
+    public async Task<JsonObject> Call(string method, JsonObject? args = null, string? session = null, int seconds = 15)
     {
         var tcs = new TaskCompletionSource<JsonObject>(TaskCreationOptions.RunContinuationsAsynchronously);
         int id;
@@ -756,7 +759,13 @@ internal sealed class BrowserConn(string id, CancellationToken stop, Action<Brow
         var msg = new JsonObject { ["id"] = id, ["method"] = method, ["params"] = args ?? new JsonObject() };
         if (session != null) msg["sessionId"] = session;
         await Send(msg).ConfigureAwait(false);
-        var res = await tcs.Task.WaitAsync(TimeSpan.FromSeconds(15)).ConfigureAwait(false);
+        JsonObject res;
+        try { res = await tcs.Task.WaitAsync(TimeSpan.FromSeconds(seconds)).ConfigureAwait(false); }
+        catch (TimeoutException)
+        {
+            lock (_calls) _calls.Remove(id);
+            throw;
+        }
         if (res["error"] is JsonObject err) throw new IOException("הדפדפן: " + err["message"]?.GetValue<string>());
         return res["result"] as JsonObject ?? new JsonObject();
     }
@@ -787,6 +796,27 @@ internal sealed class BrowserConn(string id, CancellationToken stop, Action<Brow
     {
         var r = await Call("Runtime.evaluate", new JsonObject { ["expression"] = expr, ["returnByValue"] = true, ["awaitPromise"] = wait }).ConfigureAwait(false);
         return r["result"]?["value"]?.ToString() ?? "";
+    }
+
+    /// <summary>
+    /// Runs a script that returns a promise of text, and throws when it fails. <paramref name="world"/>: a separate world in
+    /// the page (<see cref="IsolatedWorld"/>), or null for the page's own.
+    /// </summary>
+    public async Task<string> Run(string expr, int? world, int seconds)
+    {
+        var args = new JsonObject { ["expression"] = expr, ["returnByValue"] = true, ["awaitPromise"] = true };
+        if (world is { } w) args["contextId"] = w;
+        var r = await Call("Runtime.evaluate", args, null, seconds).ConfigureAwait(false);
+        if (r["exceptionDetails"] is JsonObject x)
+            throw new IOException("page script: " + (x["exception"]?["description"]?.ToString() ?? x["text"]?.ToString()));
+        return r["result"]?["value"]?.ToString() ?? "";
+    }
+
+    /// <summary>A world of our own in the page that is open now: it has the site's address and logins, and the site can't see it.</summary>
+    public async Task<int> IsolatedWorld(string name)
+    {
+        var r = await Call("Page.createIsolatedWorld", new JsonObject { ["frameId"] = Frame, ["worldName"] = name }).ConfigureAwait(false);
+        return r["executionContextId"]!.GetValue<int>();
     }
 
     /// <summary>An answer, or news, from the browser.</summary>
