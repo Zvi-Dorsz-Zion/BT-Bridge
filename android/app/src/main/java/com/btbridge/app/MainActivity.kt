@@ -994,6 +994,8 @@ private fun SettingsScreen(resumed: Int, onBack: () -> Unit) {
             Text("איך הדפדפן מציג דפים", Modifier.padding(top = 8.dp), fontWeight = FontWeight.SemiBold)
             Text("אפשר לעבור מדרך לדרך גם בתפריט של הדפדפן.", style = MaterialTheme.typography.bodySmall)
             val way = b.store.browserWay
+            WayChoice("אוטומטי", (if (FastWeb.supported) "בוויפי מצב מהיר, ובבלוטוס העתק חי. " else "בטלפון הזה: העתק חי. ") +
+                "אתרי החשבון של גוגל, ואתרים שהעברת לדפדפן שבמחשב, נפתחים שם.", way == BrowserWay.AUTO) { b.store.browserWay = BrowserWay.AUTO }
             WayChoice("העתק חי", "הדף רץ בדפדפן הנפרד שבמחשב, עם ההתחברויות שלו, והטלפון מצייר אותו. בטלפון ישן, או מול מחשב עם גרסה ישנה, מוצגת תמונה.",
                 way == BrowserWay.LIVE) { b.store.browserWay = BrowserWay.LIVE }
             WayChoice("תמונה", "אותו דפדפן, והדף תמיד מגיע מהמחשב כתמונה.", way == BrowserWay.PICTURE) { b.store.browserWay = BrowserWay.PICTURE }

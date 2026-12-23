@@ -18,7 +18,6 @@ import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import com.btbridge.app.core.BrowserTab
-import com.btbridge.app.core.BrowserWay
 import com.btbridge.app.core.Session
 
 /** What one of the two browsers tells about itself, and what may be asked of it. Its screen fills this in while it is open. */
@@ -34,11 +33,18 @@ class BrowserSide {
     var leaving: () -> Unit = {}
 }
 
+/** Whether a page ([url], null: the first one) opens in the phone's own browser: by the settings, the link and what was chosen for its site. */
+private fun opensFast(s: Session, url: String?): Boolean {
+    val store = App.bridge.store
+    return FastWeb.offered(s) && store.browserWay.opensFast(s.hasWifi, store.fastBroken) && (url == null || !store.prefersComputer(url))
+}
+
 /**
  * The two browsers as one: the computer's (RemoteScreen.kt), as a live copy or as pictures, and the phone's own, the fast one
  * (FastBrowser.kt). One list has the tabs of both, and only the browser whose tab is seen is on the screen.
+ * [firstLink]: the link for which all of it was opened.
  */
-class Browsers(startFast: Boolean) {
+class Browsers(startFast: Boolean, val firstLink: PendingLink? = null) {
     val computer = BrowserSide()
     val phone = BrowserSide()
     var computerOpen by mutableStateOf(!startFast)
@@ -57,6 +63,8 @@ class Browsers(startFast: Boolean) {
     /** What this computer and this phone can do. */
     var canFast by mutableStateOf(startFast)
     var canComputer by mutableStateOf(!startFast)
+    /** Null while the computer isn't connected. */
+    var session: Session? = null
 
     val tabs: List<BrowserTab> get() = BrowserTab.join(computer.tabs, phone.tabs, phoneShown)
     val pictures: Map<String, Bitmap> get() = computer.pictures + phone.pictures
@@ -81,8 +89,9 @@ class Browsers(startFast: Boolean) {
         show(false)
     }
 
-    /** A new tab opens the way that was chosen in the settings, wherever it was asked for. */
-    private fun newIsFast() = App.bridge.store.browserWay == BrowserWay.FAST && canFast || !canComputer
+    /** A new page (null: the first one) opens the way that was chosen in the settings, wherever it was asked for. */
+    fun opensFast(url: String?) = !canComputer || (session?.let { opensFast(it, url) } ?: phoneOpen)
+    private fun newIsFast() = opensFast(null)
     fun canAdd() = (if (newIsFast()) phone else computer).tabs.size < BrowserTab.MOST
     fun newTab() = if (newIsFast()) openFast(null) else openComputer(null)
 
@@ -123,8 +132,11 @@ class Browsers(startFast: Boolean) {
  */
 @Composable
 fun BrowserScreen(fp: String, s: Session?, target: RemoteTarget, onGone: () -> Unit, onClose: () -> Unit) {
-    val b = App.bridge
-    val sides = remember { Browsers(startFast = s != null && b.store.browserWay == BrowserWay.FAST && FastWeb.offered(s)) }
+    val sides = remember {
+        val link = Links.pending.value?.takeIf { it.fp == fp }
+        Browsers(startFast = s != null && opensFast(s, link?.url), firstLink = link)
+    }
+    SideEffect { sides.session = s }
     if (s != null) SideEffect {
         sides.canFast = FastWeb.offered(s)
         sides.canComputer = s.has("browser")

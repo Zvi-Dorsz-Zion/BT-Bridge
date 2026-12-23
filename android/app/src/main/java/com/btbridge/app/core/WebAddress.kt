@@ -38,6 +38,15 @@ object WebAddress {
     /** Where people sign in to a Google account. Google refuses that on purpose in a browser that is part of an app. */
     fun isGoogleSignIn(url: String) = BrowserPages.isWeb(url) && host(url) == "accounts.google.com"
 
+    private val google = setOf("mail", "chat", "drive", "docs", "sheets", "slides", "calendar", "contacts", "photos", "keep", "meet", "tasks",
+        "myaccount", "classroom", "voice", "messages").map { "$it.google.com" }.toSet() + setOf("gmail.com", "www.gmail.com")
+
+    /** Shows nothing without a Google account, so in a browser that is part of an app it only leads to a refusal. */
+    fun isGoogleAccount(url: String) = BrowserPages.isWeb(url) && host(url) in google
+
+    /** One choice for all of it would also catch every search, or a sign-in in the middle of another site. */
+    fun isShared(site: String) = Regex("(accounts\\.)?google(\\.[a-z]{2,3}){1,2}").matches(site)
+
     /** The page that the sign-in goes on to, when its address says so. */
     fun afterSignIn(url: String): String? = url.substringBefore('#').substringAfter('?', "").split('&')
         .firstOrNull { it.startsWith("continue=") }?.let { runCatching { URLDecoder.decode(it.substringAfter('='), "UTF-8") }.getOrNull() }

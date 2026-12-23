@@ -4,6 +4,7 @@ import android.content.Context
 import android.os.Build
 import android.os.Environment
 import com.btbridge.app.core.BrowserWay
+import com.btbridge.app.core.WebAddress
 import com.btbridge.app.core.Crypto
 import com.btbridge.app.core.Identity
 import com.btbridge.app.core.Store
@@ -128,6 +129,17 @@ class AndroidStore(val ctx: Context) : Store {
     fun siteWay(site: String): BrowserWay? = prefs.getString("siteWay:$site", null)?.let { BrowserWay.of(it) }
     fun setSiteWay(site: String, way: BrowserWay?) {
         if (site.isNotEmpty()) prefs.edit().apply { if (way == null) remove("siteWay:$site") else putString("siteWay:$site", way.id) }.apply()
+    }
+
+    /**
+     * Sites that open in the computer's browser, because of its sign-ins, also when others open in the phone's own.
+     * Chosen by going there from the phone's own; [com.btbridge.app.core.WebAddress.siteOf].
+     */
+    fun prefersComputer(url: String) = WebAddress.isGoogleAccount(url) || WebAddress.siteOf(url) in (prefs.getStringSet("computerSites", null) ?: emptySet())
+    fun setComputerSite(site: String, on: Boolean) {
+        if (site.isEmpty() || on && WebAddress.isShared(site)) return
+        val now = prefs.getStringSet("computerSites", null) ?: emptySet()
+        prefs.edit().putStringSet("computerSites", if (on) now + site else now - site).apply()
     }
 
     /** The phone doesn't know who signs the computer's internet (a filter), so the fast way isn't offered by itself. */

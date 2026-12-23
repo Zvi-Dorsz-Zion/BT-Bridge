@@ -4,6 +4,8 @@ import org.json.JSONObject
 
 /** How the pages of the browser get to this phone. */
 enum class BrowserWay(val id: String) {
+    /** The fast one over Wi-Fi, and the live copy over Bluetooth, which brings less of each page. */
+    AUTO("auto"),
     /** The computer's separate browser, and this phone draws a copy of the page. A phone or a computer that can't: pictures. */
     LIVE("live"),
     /** The same browser, always as pictures. */
@@ -11,8 +13,11 @@ enum class BrowserWay(val id: String) {
     /** Another browser, in this phone, with the computer's internet. The sign-ins of the first one aren't in it. */
     FAST("fast");
 
+    /** Whether pages open in the phone's own browser. [broken]: it doesn't know who signs the computer's internet. */
+    fun opensFast(wifi: Boolean, broken: Boolean) = this == FAST || this == AUTO && wifi && !broken
+
     companion object {
-        fun of(id: String?) = entries.firstOrNull { it.id == id } ?: LIVE
+        fun of(id: String?) = entries.firstOrNull { it.id == id } ?: AUTO
     }
 }
 

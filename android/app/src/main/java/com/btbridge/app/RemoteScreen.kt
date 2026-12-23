@@ -492,6 +492,11 @@ fun RemoteScreen(s: Session, target: RemoteTarget?, start: String? = null, sides
     LaunchedEffect(client, link, shown) {
         val l = link
         if (l == null || !isBrowser || !shown || l.fp != s.peerFp) return@LaunchedEffect
+        // The browser that opened for this link stays with it, also when a faster connection came meanwhile.
+        if (sides != null && l !== sides.firstLink && sides.opensFast(l.url)) {
+            if (Links.pending.compareAndSet(l, null)) sides.openFast(l.url)
+            return@LaunchedEffect
+        }
         if (over === client) {
             // Nothing is behind this picture any more: open the browser again, and this starts over with it.
             openAgain(null)
@@ -821,7 +826,11 @@ fun RemoteScreen(s: Session, target: RemoteTarget?, start: String? = null, sides
                 offered += seenPage
                 client.input("live", extra = { put("on", true) })
             }
-            BrowserAction.FAST -> sides?.openFast(pageUrl, seenPage.first)
+            BrowserAction.FAST -> {
+                // Whoever goes there by hand doesn't want this site here by itself any more.
+                b.store.setComputerSite(WebAddress.siteOf(pageUrl), false)
+                sides?.openFast(pageUrl, seenPage.first)
+            }
             BrowserAction.COMPUTER -> {} // it is
             BrowserAction.EXIT -> onClose()
         }

@@ -31,13 +31,16 @@ import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -85,6 +88,7 @@ import com.btbridge.app.core.PageState
 import com.btbridge.app.core.Session
 import com.btbridge.app.core.WebAddress
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -97,8 +101,8 @@ private class Problem(val url: String, val text: String, val certificate: Boolea
 /** A site that asks for a name and a password by itself, before its page. */
 private class SiteLogin(val host: String, val handler: HttpAuthHandler)
 
-/** [beside]: the tab of the computer's browser from which it was opened. */
-private class FastTab(val id: String, val view: PullWebView, val child: Boolean, val beside: String? = null) {
+/** [beside]: the tab of the computer's browser from which it was opened. [opener]: the page whose link opened it. */
+private class FastTab(val id: String, val view: PullWebView, val child: Boolean, val beside: String? = null, val opener: String = "") {
     var url by mutableStateOf("")
     var title by mutableStateOf("")
     var loading by mutableStateOf(false)
@@ -107,6 +111,8 @@ private class FastTab(val id: String, val view: PullWebView, val child: Boolean,
     var problem by mutableStateOf<Problem?>(null)
     var found by mutableStateOf<Found?>(null)
     var finding = ""
+    /** The page asks for a password. */
+    var password by mutableStateOf(false)
     /** Its site is asked for as a phone now. */
     var mobile by mutableStateOf(false)
     /** The last page that was asked for, also when it didn't open. */
@@ -124,6 +130,9 @@ private fun pageAfterSignIn(t: FastTab): String {
     for (i in list.currentIndex - 1 downTo 0) list.getItemAtIndex(i).url.let { if (BrowserPages.isWeb(it) && !WebAddress.isGoogleSignIn(it)) return it }
     return t.url
 }
+
+/** Whether a field for a password is seen in the page. */
+private const val HAS_PASSWORD = "Array.prototype.some.call(document.querySelectorAll('input[type=password]'),function(e){return e.offsetWidth>0&&e.offsetHeight>0})"
 
 /** How far (dp) the finger pulls the page down to refresh it, as in the picture. */
 private const val PULL_DP = 110
@@ -160,6 +169,10 @@ fun FastBrowserScreen(fp: String, s: Session?, sides: Browsers, onClose: () -> U
     var lastBack by remember { mutableLongStateOf(0L) }
     var login by remember { mutableStateOf<SiteLogin?>(null) }
     var explain by remember { mutableStateOf(!b.store.fastExplained) }
+    /** Sites where the user chose to stay here with the password. */
+    val stay = remember { mutableStateListOf<String>() }
+    /** A page opened safely, so the phone does know who signs the computer's internet, whatever is wrong with one site. */
+    var signed by remember { mutableStateOf(false) }
     /** A video over the whole screen, and how the page is told that it ended. */
     var full by remember { mutableStateOf<Pair<View, WebChromeClient.CustomViewCallback>?>(null) }
     /** A page is waiting for files that the user picks. */
@@ -191,6 +204,26 @@ fun FastBrowserScreen(fp: String, s: Session?, sides: Browsers, onClose: () -> U
             if (b.store.browserWay == BrowserWay.FAST) b.store.browserWay = BrowserWay.LIVE
         }
         sides.openComputer(url)
+    }
+
+    /** The same, by the user's own choice: from now on this site opens there by itself. */
+    fun moveToComputer(url: String) {
+        b.store.setComputerSite(WebAddress.siteOf(url), true)
+        toComputer(url.ifEmpty { null })
+    }
+
+    /**
+     * Opens a page of a site that is better in the computer's browser there, and then this tab stays where it is.
+     * Not from a page of the same site: whoever has it open here chose that.
+     */
+    fun opensThere(t: FastTab, url: String): Boolean {
+        if (now?.has("browser") != true || !b.store.prefersComputer(url)) return false
+        val at = t.url.ifEmpty { t.asked }.ifEmpty { t.opener }
+        if (WebAddress.siteOf(at) == WebAddress.siteOf(url)) return false
+        if (WebAddress.isGoogleAccount(url) && (WebAddress.isGoogleAccount(at) || WebAddress.isGoogleSignIn(at))) return false
+        Toast.makeText(ctx, "האתר נפתח בדפדפן שבמחשב, בגלל ההתחברות", Toast.LENGTH_SHORT).show()
+        toComputer(url)
+        return true
     }
 
     fun closeTab(t: FastTab, replace: Boolean = true) {
@@ -226,7 +259,7 @@ fun FastBrowserScreen(fp: String, s: Session?, sides: Browsers, onClose: () -> U
     }
 
     fun newTab(url: String?, from: FastTab? = null, beside: String? = from?.beside): FastTab {
-        val t = FastTab(java.util.UUID.randomUUID().toString(), PullWebView(ctx), from != null, beside)
+        val t = FastTab(java.util.UUID.randomUUID().toString(), PullWebView(ctx), from != null, beside, from?.url ?: "")
         val w = t.view
         FastWeb.prepare(w)
         FastWeb.identify(w, false)
@@ -246,6 +279,17 @@ fun FastBrowserScreen(fp: String, s: Session?, sides: Browsers, onClose: () -> U
                 if (!BrowserPages.isWeb(url)) {
                     if (url.startsWith("about:", true) || url.startsWith("blob:", true) || url.startsWith("data:", true) || url.startsWith("javascript:", true)) return false
                     outside(t, url, tapped)
+                    return true
+                }
+                if (opensThere(t, url)) {
+                    // Not right now: the component is still in the middle of asking.
+                    Handler(Looper.getMainLooper()).post {
+                        if (t !in tabs) return@post
+                        t.loading = false
+                        val before = w.url?.takeIf { it != "about:blank" && w.copyBackForwardList().size > 0 }
+                        // A tab that only led there has nothing to show.
+                        if (before == null) closeTab(t) else t.url = before
+                    }
                     return true
                 }
                 t.problem = null
@@ -271,6 +315,7 @@ fun FastBrowserScreen(fp: String, s: Session?, sides: Browsers, onClose: () -> U
                 t.loading = true
                 t.url = if (url == "about:blank") "" else url
                 t.title = ""
+                t.password = false
                 t.found = null
                 if (t.problem?.url != url) t.problem = null
             }
@@ -282,7 +327,7 @@ fun FastBrowserScreen(fp: String, s: Session?, sides: Browsers, onClose: () -> U
                 t.loading = false
                 t.logins = 0
                 refresh()
-                if (t.problem == null && url.startsWith("https", true) && b.store.fastBroken) b.store.fastBroken = false // the certificate is known now
+                if (t.problem == null && url.startsWith("https", true)) { signed = true; if (b.store.fastBroken) b.store.fastBroken = false } // the certificate is known now
             }
 
             /** Only of the page itself; on every Android version. */
@@ -447,7 +492,8 @@ fun FastBrowserScreen(fp: String, s: Session?, sides: Browsers, onClose: () -> U
         val l = link ?: return@LaunchedEffect
         val t = shown
         if (proxy == null || t == null || !seen || l.fp != fp || !Links.pending.compareAndSet(l, null)) return@LaunchedEffect
-        if (tabs.size >= BrowserTab.MOST) go(t, l.url) else newTab(l.url)
+        if (now != null && !sides.opensFast(l.url)) sides.openComputer(l.url)
+        else if (tabs.size >= BrowserTab.MOST) go(t, l.url) else newTab(l.url)
     }
 
     // What the other half of the browser may ask for.
@@ -476,6 +522,16 @@ fun FastBrowserScreen(fp: String, s: Session?, sides: Browsers, onClose: () -> U
         finding = false
         editing = false
         for (t in tabs) if (t === shown && seen) t.view.onResume() else t.view.onPause()
+    }
+
+    // A sign-in may also open in the page long after it came. Nothing is read from the field, only that it is there.
+    LaunchedEffect(shown, seen, shown?.url, shown?.loading) {
+        val t = shown ?: return@LaunchedEffect
+        if (!seen || t.loading || !BrowserPages.isWeb(t.url)) return@LaunchedEffect
+        repeat(100) {
+            t.view.evaluateJavascript(HAS_PASSWORD) { t.password = it == "true" }
+            delay(3000)
+        }
     }
 
     // What didn't open because the computer was away opens when it is back.
@@ -519,7 +575,7 @@ fun FastBrowserScreen(fp: String, s: Session?, sides: Browsers, onClose: () -> U
             BrowserAction.COMPUTER -> t?.let {
                 // Whoever goes back from here doesn't want this by itself the next time either.
                 b.store.setSiteWay(WebAddress.siteOf(it.url), null)
-                toComputer(it.url.ifEmpty { it.asked }.ifEmpty { null })
+                moveToComputer(it.url.ifEmpty { it.asked })
             }
             BrowserAction.EXIT -> onClose()
             // Only for the computer's browser.
@@ -540,7 +596,7 @@ fun FastBrowserScreen(fp: String, s: Session?, sides: Browsers, onClose: () -> U
             }, onClose = { closeFind() })
             else if (bar) BrowserBar(
                 url.ifEmpty { t?.problem?.url ?: "" }, page, if (t != null) sides.tabs.size else null, editing, { editing = it && shown != null },
-                onGo = { typed -> t?.let { go(it, WebAddress.of(typed)) } }, onInfo = { info = true },
+                onGo = { typed -> t?.let { val to = WebAddress.of(typed); if (!opensThere(it, to)) go(it, to) } }, onInfo = { info = true },
                 onTabs = { keepPicture(shown); tabsOpen = true }, onMenu = { menu = true },
                 menu = {
                     BrowserMenu(menu, { menu = false }, url, page, web = true, pages = now?.has("pages") == true, tabs = true, newTab = t != null && sides.canAdd(),
@@ -553,7 +609,16 @@ fun FastBrowserScreen(fp: String, s: Session?, sides: Browsers, onClose: () -> U
             else if (t != null && WebAddress.isGoogleSignIn(url) && s.has("browser")) Column(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.secondaryContainer).padding(12.dp, 6.dp)) {
                 Text("גוגל לא מאפשרת להיכנס לחשבון במצב המהיר. בדפדפן שבמחשב משתמשים בחשבון שמחובר שם.",
                     color = MaterialTheme.colorScheme.onSecondaryContainer, style = MaterialTheme.typography.bodySmall)
-                TextButton(onClick = { toComputer(pageAfterSignIn(t)) }) { Text("פתח בדפדפן שבמחשב") }
+                TextButton(onClick = { moveToComputer(pageAfterSignIn(t)) }) { Text("פתח בדפדפן שבמחשב") }
+            }
+            else if (t != null && t.password && s.has("browser") && WebAddress.siteOf(url) !in stay) Column(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.secondaryContainer).padding(start = 12.dp)) {
+                val color = MaterialTheme.colorScheme.onSecondaryContainer
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text("יש כאן התחברות. אם כבר התחברת לאתר הזה במחשב, אפשר לפתוח אותו שם. הוא ייפתח שם גם בפעם הבאה.", Modifier.weight(1f),
+                        color = color, style = MaterialTheme.typography.bodySmall)
+                    IconButton(onClick = { stay += WebAddress.siteOf(url) }, Modifier.size(40.dp)) { Icon(Icons.Filled.Close, "להישאר כאן", Modifier.size(18.dp), tint = color) }
+                }
+                TextButton(onClick = { moveToComputer(url) }) { Text("פתח בדפדפן שבמחשב") }
             }
 
             Box(Modifier.fillMaxWidth().weight(1f)) {
@@ -570,8 +635,8 @@ fun FastBrowserScreen(fp: String, s: Session?, sides: Browsers, onClose: () -> U
                 val p = t?.problem
                 if (failed != null) ProblemPage("הדפדפן לא נפתח", failed!!, "סגור", { leave() }, onComputer = { toComputer(sides.phoneStart); leave() }.takeIf { now?.has("browser") == true })
                 else if (p != null) ProblemPage("הדף לא נפתח", p.text, "נסה שוב", { go(t, p.url.ifEmpty { t.asked }) },
-                    // The certificate will be missing on the next site too, so it stays that way.
-                    onComputer = { toComputer(p.url, p.certificate) }.takeIf { now?.has("browser") == true })
+                    // When none opened yet, the certificate will be missing on the next site too, so it stays that way.
+                    onComputer = { toComputer(p.url, p.certificate && !signed) }.takeIf { now?.has("browser") == true })
                 if (pulled > 8 * density || refreshing) PullArrow(pulled / (PULL_DP * density), refreshing, Modifier.align(Alignment.TopCenter))
                 // A tap outside the address closes it, and doesn't reach the page.
                 if (editing) Box(Modifier.fillMaxSize().pointerInput(Unit) { detectTapGestures { editing = false } })
@@ -588,7 +653,8 @@ fun FastBrowserScreen(fp: String, s: Session?, sides: Browsers, onClose: () -> U
                 BrowserPagesScreen(on, start, shown?.url ?: "", shown?.title ?: "", onOpen = { url, another ->
                     pages = null
                     val t = shown
-                    if (t != null && (!another || tabs.size >= BrowserTab.MOST)) go(t, url) else newTab(url)
+                    if (t != null && opensThere(t, url)) {}
+                    else if (t != null && (!another || tabs.size >= BrowserTab.MOST)) go(t, url) else newTab(url)
                 }, onClose = { pages = null })
             }
         }
@@ -614,7 +680,7 @@ fun FastBrowserScreen(fp: String, s: Session?, sides: Browsers, onClose: () -> U
             dismissButton = { if (now?.has("browser") == true) TextButton(onClick = {
                 explain = false
                 b.store.fastExplained = true
-                if (b.store.browserWay == BrowserWay.FAST) b.store.browserWay = BrowserWay.LIVE
+                if (b.store.browserWay != BrowserWay.PICTURE) b.store.browserWay = BrowserWay.LIVE
                 toComputer(shown?.asked?.ifEmpty { null } ?: sides.phoneStart)
             }) { Text("הדפדפן שבמחשב") } },
         )

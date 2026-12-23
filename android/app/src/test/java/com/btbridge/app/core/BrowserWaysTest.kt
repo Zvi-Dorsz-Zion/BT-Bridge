@@ -30,8 +30,21 @@ class BrowserWaysTest {
     fun ways() {
         for (w in BrowserWay.entries) assertEquals(w, BrowserWay.of(w.id))
         // Never chosen, or by a newer version.
-        assertEquals(BrowserWay.LIVE, BrowserWay.of(null))
-        assertEquals(BrowserWay.LIVE, BrowserWay.of("x"))
+        assertEquals(BrowserWay.AUTO, BrowserWay.of(null))
+        assertEquals(BrowserWay.AUTO, BrowserWay.of("x"))
+    }
+
+    @Test
+    fun fastByItself() {
+        assertTrue(BrowserWay.AUTO.opensFast(wifi = true, broken = false))
+        assertFalse(BrowserWay.AUTO.opensFast(wifi = false, broken = false))
+        assertFalse(BrowserWay.AUTO.opensFast(wifi = true, broken = true))
+        assertTrue(BrowserWay.FAST.opensFast(wifi = false, broken = false))
+        assertFalse(BrowserWay.LIVE.opensFast(wifi = true, broken = false))
+        assertTrue(WebAddress.isGoogleAccount("https://mail.google.com/mail/u/0/"))
+        assertFalse(WebAddress.isGoogleAccount("https://www.google.com/search?q=x"))
+        for (s in listOf("google.com", "google.co.il", "accounts.google.com")) assertTrue(s, WebAddress.isShared(s))
+        for (s in listOf("mail.google.com", "mitmachim.top", "google.example.com")) assertFalse(s, WebAddress.isShared(s))
     }
 
     private fun pc(id: String, active: Boolean = false) = BrowserTab(id, id, "https://example.com/$id#part", active)
