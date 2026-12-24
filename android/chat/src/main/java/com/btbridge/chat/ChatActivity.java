@@ -650,12 +650,17 @@ public final class ChatActivity extends Activity implements Store.Listener, Chat
     /** מי קרא את ההודעה הזו, ומי עוד לא (כשידוע מי נמצא בצ'אט). */
     private void whoRead(Msg m) {
         Store st = Store.get(this);
+        if (chat == null || chat.readers == null) {
+            // בלי הנתון הזה אי אפשר לומר שלא קראו
+            Sheet.create(this, "מי קרא").text("אין כאן מידע על מי שקרא. גוגל צ'אט לא מציג אותו בכל צ'אט, והוא מגיע רק אחרי שהצ'אט נטען מהמחשב.").show();
+            return;
+        }
         java.util.Set<String> yes = new java.util.LinkedHashSet<>(), no = new java.util.LinkedHashSet<>();
-        for (int i = 0; chat != null && chat.readers != null && i < chat.readers.length(); i++) {
+        for (int i = 0; i < chat.readers.length(); i++) {
             JSONArray r = chat.readers.optJSONArray(i);
             if (r != null && !r.optString(0).equals(m.s)) (r.optLong(1) >= m.time ? yes : no).add(r.optString(0));
         }
-        if (chat != null) for (String u : chat.users) if (!yes.contains(u) && !u.equals(m.s) && !u.equals(chat.acc())) no.add(u);
+        for (String u : chat.users) if (!yes.contains(u) && !u.equals(m.s) && !u.equals(chat.acc())) no.add(u);
         Sheet s = Sheet.create(this, yes.isEmpty() ? "עוד לא נקראה" : "קראו את ההודעה");
         for (String u : yes) s.view(person(u, st));
         if (!no.isEmpty() && !yes.isEmpty()) {
@@ -664,7 +669,6 @@ public final class ChatActivity extends Activity implements Store.Listener, Chat
             s.view(t);
         }
         for (String u : no) s.view(person(u, st));
-        if (yes.isEmpty() && no.isEmpty()) s.text("גוגל צ'אט לא מציג בצ'אט הזה מי קרא.");
         s.show();
     }
 
