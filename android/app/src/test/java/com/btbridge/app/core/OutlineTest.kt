@@ -26,6 +26,11 @@ class OutlineTest {
         assertTrue(i[1].secret && !i[1].enabled && i[1].on == null && i[1].open == false && i[1].value.isEmpty())
     }
 
+    @Test fun aProgramThatRunsAsAdministrator() {
+        assertTrue(!read("").admin)
+        assertTrue(Outline.of(JSONObject("""{"ok":true,"tag":"a","items":[],"admin":true}"""))!!.admin)
+    }
+
     @Test fun everydayTabs() {
         val t = EverydayTabs.of(JSONObject("""{"ready":true,"items":[{"id":"chrome 2","name":"כרום 2","tabs":[{"tab":7,"title":"a","url":"https://b","active":true}]}]}"""))
         assertTrue(t.ready)

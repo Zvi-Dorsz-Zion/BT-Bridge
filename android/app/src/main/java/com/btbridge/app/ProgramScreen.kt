@@ -22,6 +22,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.ArrowDropDown
 import androidx.compose.material.icons.filled.ArrowDropUp
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Image
 import androidx.compose.material3.AlertDialog
@@ -163,6 +164,7 @@ private fun OutlineScreen(s: Session, target: RemoteTarget, asked: Boolean, onPi
             }
             error?.let { Text(it, Modifier.padding(16.dp, 8.dp), color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
             val now = list ?: return@Column
+            if (now.admin) AdminNote(ADMIN_PROGRAM)
             if (now.items.isEmpty()) Text("התוכנה לא מספרת מה יש בחלון שלה. אפשר לראות אותו כתמונה, בכפתור למעלה.", Modifier.padding(16.dp))
             LazyColumn(Modifier.weight(1f), contentPadding = PaddingValues(vertical = 8.dp)) {
                 items(now.rows, key = { it.key }) { row ->
@@ -180,6 +182,18 @@ private fun OutlineScreen(s: Session, target: RemoteTarget, asked: Boolean, onPi
         FieldDialog(field, onDone = { editing = null; act(tag, field, "set", it) }, onDismiss = { editing = null })
     }
 }
+
+/** Why nothing happens when this program is touched. */
+internal const val ADMIN_PROGRAM = "התוכנה הזו רצה כמנהל, ולכן ווינדוס לא מאפשר לשלוט בה מכאן."
+
+/** A line at the top of a program, or of the computer's screen, that can't be controlled now. */
+@Composable
+internal fun AdminNote(text: String, modifier: Modifier = Modifier, onDismiss: (() -> Unit)? = null) =
+    Row(modifier.fillMaxWidth().background(MaterialTheme.colorScheme.errorContainer).padding(start = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+        val color = MaterialTheme.colorScheme.onErrorContainer
+        Text(text, Modifier.weight(1f).padding(vertical = 8.dp), color = color, style = MaterialTheme.typography.bodySmall, maxLines = 4, overflow = TextOverflow.Ellipsis)
+        if (onDismiss != null) IconButton(onClick = onDismiss) { Icon(Icons.Filled.Close, "סגור", tint = color) }
+    }
 
 /** Buttons, tabs and links that come one after the other. */
 @OptIn(ExperimentalLayoutApi::class)

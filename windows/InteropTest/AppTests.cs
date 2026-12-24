@@ -58,6 +58,10 @@ static class AppTests
             var listed = AppWindows.List().OfType<JsonObject>().Any(o => o["h"]!.GetValue<long>() == hwnd.ToInt64());
             Console.WriteLine($"LIST {(listed ? "has" : "lacks")} the test window (it is off the taskbar, so lacking is fine)");
             Console.WriteLine("GUESS " + AppWindows.GuessMode(hwnd));
+            // Process 4 is Windows itself. When the test itself runs as administrator, that one is still above it.
+            bool levels = !Native.IsHigher(hwnd) && Native.RunsHigher(4);
+            Console.WriteLine($"ADMIN {(levels ? "ok" : "FAILED")}");
+            if (!levels) fails++;
 
             var g = new WindowGrabber(hwnd);
             var mon = g.Monitors()[0];

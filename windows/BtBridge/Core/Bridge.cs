@@ -525,7 +525,7 @@ public sealed class Bridge : IRequestHandler
                     throw new RemoteException("denied", "השליטה במחשב הזה כבויה בהגדרות של גשר בלוטוס במחשב");
                 ScreenSource src;
                 string mode = "screen";
-                bool cancelled = false;
+                bool cancelled = false, admin = false;
                 if (req["browser"]?.GetValue<bool>() == true)
                 {
                     // A separate browser that only the other device sees (PROTOCOL.md section 7).
@@ -564,12 +564,14 @@ public sealed class Bridge : IRequestHandler
                     var input = new WindowInput(grab, m => holder?.Info(new JsonObject { ["mode"] = m }));
                     src = holder = new ScreenSource(s, id, grab, input, Codec, req) { Program = Native.Title(h), Owned = new Closer(input.Close) };
                     mode = AppWindows.GuessMode(h);
+                    admin = Native.IsHigher(h);
                 }
-                else src = new ScreenSource(s, id, Grabber(), Input, Codec, req);
+                else src = new ScreenSource(s, id, Grabber(), Input, Codec, req) { Watch = AppWindows.WatchFront() };
                 var mons = new JsonArray();
                 foreach (var m in src.Monitors())
                     mons.Add(new JsonObject { ["i"] = m.Index, ["name"] = m.Name, ["w"] = m.W, ["h"] = m.H, ["primary"] = m.Primary });
                 var opened = new JsonObject { ["ok"] = true, ["kind"] = "windows", ["monitors"] = mons, ["mode"] = mode };
+                if (admin) opened["admin"] = true;
                 if (src.Owned is RemoteBrowser { OffersLive: true }) opened["live"] = true;
                 src.Listen();
                 try { s.Reply(id, opened); }

@@ -193,6 +193,8 @@ fun RemoteScreen(s: Session, target: RemoteTarget?, start: String? = null, sides
     /** The separate browser's tabs, as the computer reports them. */
     var tabs by remember { mutableStateOf(emptyList<BrowserTab>()) }
     var mode by remember { mutableStateOf("") }
+    /** Why touches do nothing now: the program (or the window in front) runs as administrator on the computer. */
+    var blocked by remember(client) { mutableStateOf<String?>(null) }
     val config = androidx.compose.ui.platform.LocalConfiguration.current
     var bitmap by remember { mutableStateOf<Bitmap?>(null) }
     var version by remember { mutableIntStateOf(0) }
@@ -409,6 +411,10 @@ fun RemoteScreen(s: Session, target: RemoteTarget?, start: String? = null, sides
                     }
                 }
                 ev.optString("mode").takeIf { it.isNotEmpty() }?.let { mode = it }
+                if (ev.has("admin")) blocked = if (!ev.optBoolean("admin")) null else {
+                    val name = ev.optString("title").let { if (it.length > 60) it.take(60) + "…" else it }
+                    "החלון הפעיל במחשב" + (if (name.isEmpty()) "" else " ($name)") + " רץ כמנהל, ולכן ווינדוס לא מאפשר לשלוט בו מכאן."
+                }
                 ev.optJSONArray("tabs")?.let { arr ->
                     val before = tabs.firstOrNull { it.active }?.id
                     val now = (0 until arr.length()).map { i ->
@@ -504,6 +510,7 @@ fun RemoteScreen(s: Session, target: RemoteTarget?, start: String? = null, sides
                 }
             }
             mode = client.mode
+            if (client.admin) blocked = ADMIN_PROGRAM
             // Not what was asked then, if the space changed while it was opening: the next lines compare it with the space now.
             if (web) asked = 0 to 0
             if (client.live == null) noCopy()
@@ -832,6 +839,8 @@ fun RemoteScreen(s: Session, target: RemoteTarget?, start: String? = null, sides
                 }
                 IconButton(onClick = { bar = false }) { Icon(Icons.Filled.ExpandLess, "הסתר", tint = Color.White) }
             }
+            // Without the bar, the button that brings it back stands over the end of this line.
+            blocked?.let { AdminNote(it, if (bar) Modifier else Modifier.padding(end = 48.dp)) { blocked = null } }
         }
     }
 

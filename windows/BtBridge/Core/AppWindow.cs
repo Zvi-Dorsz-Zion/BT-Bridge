@@ -66,7 +66,9 @@ public static class AppWindows
             string app = "";
             try { app = Process.GetProcessById((int)pid).ProcessName; } catch { }
             if (app is "TextInputHost" or "ApplicationFrameHost" && title is "Microsoft Text Input Application") return true;
-            list.Add(new JsonObject { ["h"] = h.ToInt64(), ["title"] = title, ["app"] = app, ["min"] = Native.IsIconic(h) });
+            var o = new JsonObject { ["h"] = h.ToInt64(), ["title"] = title, ["app"] = app, ["min"] = Native.IsIconic(h) };
+            if (Native.RunsHigher(pid)) o["admin"] = true;
+            list.Add(o);
             return true;
         }, IntPtr.Zero);
         return list;
@@ -83,7 +85,32 @@ public static class AppWindows
         {
             Native.ShowWindow(h, Native.SW_SHOWNOACTIVATE);
             Native.SetWindowPos(h, Native.HWND_BOTTOM, 0, 0, 0, 0, Native.SWP_NOMOVE | Native.SWP_NOSIZE | Native.SWP_NOACTIVATE);
+            // It stays on the taskbar, and there would never be a picture of it.
+            if (Native.IsIconic(h) && Native.IsHigher(h))
+                throw new RemoteException("denied", "התוכנה הזו ממוזערת ורצה כמנהל, ולכן ווינדוס לא מאפשר לפתוח אותה מכאן");
         }
+    }
+
+    /// <summary>
+    /// For the whole screen: says when the window in front is one that Windows doesn't let this program control (it runs as administrator),
+    /// and when it no longer is ("admin" in "screen-info", PROTOCOL.md section 7). Null while there is nothing new.
+    /// </summary>
+    public static Func<JsonObject?> WatchFront()
+    {
+        var last = IntPtr.Zero;
+        bool told = false;
+        return () =>
+        {
+            var h = Native.GetForegroundWindow();
+            if (h == last || h == IntPtr.Zero) return null;
+            last = h;
+            bool admin = Native.IsHigher(h);
+            if (admin == told && !admin) return null;
+            told = admin;
+            var o = new JsonObject { ["admin"] = admin };
+            if (admin) o["title"] = Native.Title(h);
+            return o;
+        };
     }
 
     /// <summary>Programs whose window has an address field, by the name of their process.</summary>
@@ -659,6 +686,49 @@ public static class Native
     public static bool IsCloaked(IntPtr h) =>
         DwmGetWindowAttribute(h, 14 /* DWMWA_CLOAKED */, out int c, sizeof(int)) == 0 && c != 0;
 
+    /// <summary>
+    /// The window's program has more rights than this one (it runs as administrator). Windows then drops every click and key that comes
+    /// from here, and says nothing about it.
+    /// </summary>
+    public static bool IsHigher(IntPtr h)
+    {
+        GetWindowThreadProcessId(h, out var pid);
+        return pid != 0 && RunsHigher(pid);
+    }
+
+    /// <summary>The same for a process, by its integrity level: that is what Windows compares.</summary>
+    public static bool RunsHigher(uint pid) => LevelOf(pid) > OwnLevel.Value;
+
+    private static readonly Lazy<int> OwnLevel = new(() => LevelOf((uint)Environment.ProcessId));
+
+    /// <summary>The integrity level. A process that doesn't even let itself be asked is above everything; 0 when it is gone.</summary>
+    private static int LevelOf(uint pid)
+    {
+        const int denied = 5;
+        var p = OpenProcess(0x1000 /* PROCESS_QUERY_LIMITED_INFORMATION */, false, pid);
+        if (p == IntPtr.Zero) return Marshal.GetLastWin32Error() == denied ? int.MaxValue : 0;
+        try
+        {
+            if (!OpenProcessToken(p, 8 /* TOKEN_QUERY */, out var token)) return Marshal.GetLastWin32Error() == denied ? int.MaxValue : 0;
+            var info = Marshal.AllocHGlobal(256);
+            try
+            {
+                if (!GetTokenInformation(token, 25 /* TokenIntegrityLevel */, info, 256, out _)) return 0;
+                var sid = Marshal.ReadIntPtr(info);
+                return Marshal.ReadInt32(GetSidSubAuthority(sid, (uint)(Marshal.ReadByte(GetSidSubAuthorityCount(sid)) - 1)));
+            }
+            finally { Marshal.FreeHGlobal(info); CloseHandle(token); }
+        }
+        finally { CloseHandle(p); }
+    }
+
+    [DllImport("kernel32.dll", SetLastError = true)] private static extern IntPtr OpenProcess(uint access, bool inherit, uint pid);
+    [DllImport("kernel32.dll")] private static extern bool CloseHandle(IntPtr h);
+    [DllImport("advapi32.dll", SetLastError = true)] private static extern bool OpenProcessToken(IntPtr process, uint access, out IntPtr token);
+    [DllImport("advapi32.dll", SetLastError = true)] private static extern bool GetTokenInformation(IntPtr token, int what, IntPtr info, int size, out int needed);
+    [DllImport("advapi32.dll")] private static extern IntPtr GetSidSubAuthority(IntPtr sid, uint i);
+    [DllImport("advapi32.dll")] private static extern IntPtr GetSidSubAuthorityCount(IntPtr sid);
+    [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
     [DllImport("user32.dll")] public static extern bool EnumWindows(EnumProc f, IntPtr l);
     [DllImport("user32.dll")] public static extern bool IsWindow(IntPtr h);
     [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr h);

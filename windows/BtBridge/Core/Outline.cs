@@ -72,6 +72,7 @@ public static class Outline
             ["good"] = shot.Actions >= 1 && shot.Items.Count >= 3,
         };
         if (shot.More) o["more"] = true;
+        if (Native.IsHigher(h)) o["admin"] = true;
         return o;
     }
 
@@ -348,6 +349,7 @@ public static class Outline
         AutomationElement? e = null;
         lock (Shots) if (Shots.TryGetValue(h, out var l) && l.FirstOrDefault(x => x.Tag == tag) is { } shot && i >= 0 && i < shot.Elements.Count) e = shot.Elements[i];
         if (e == null) throw new RemoteException("stale", "החלון במחשב השתנה בינתיים. נסה שוב.");
+        if (Native.IsHigher(h)) throw new RemoteException("denied", "התוכנה הזו רצה כמנהל, ולכן ווינדוס לא מאפשר לשלוט בה מכאן");
         // A program may answer only after the dialog that it opened was closed: it isn't waited for.
         var work = Task.Run(() => Do(h, e, act, text));
         if (await Task.WhenAny(work, Task.Delay(4000)).ConfigureAwait(false) != work) return;

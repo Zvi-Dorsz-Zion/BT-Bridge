@@ -268,6 +268,9 @@ class ScreenClient(private val s: Session) : StreamSink {
     /** "screen", "browser", "uia" (accessibility) or "window" (messages to the window). */
     @Volatile var mode = ""
         private set
+    /** The program runs as administrator on the computer: Windows doesn't let it be controlled from here. */
+    @Volatile var admin = false
+        private set
 
     /**
      * Off (the default): each frame is acknowledged as soon as [onFrame] returned. On: the viewer calls [ack] itself once
@@ -305,6 +308,7 @@ class ScreenClient(private val s: Session) : StreamSink {
             if (!res.optBoolean("live")) dropLive()
             kind = res.str("kind") ?: ""
             mode = res.str("mode") ?: "screen"
+            admin = res.optBoolean("admin")
             val arr = res.optJSONArray("monitors") ?: JSONArray()
             monitors = (0 until arr.length()).map { arr.getJSONObject(it) }
             // The viewer left while the other side was still opening: it started streaming after our cancel went out.

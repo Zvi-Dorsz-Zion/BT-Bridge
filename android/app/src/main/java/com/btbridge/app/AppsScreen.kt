@@ -104,7 +104,12 @@ fun AppsScreen(s: Session, onBack: () -> Unit, onEveryday: () -> Unit, onOpen: (
                     ListItem(
                         headlineContent = { Text(title, maxLines = 2) },
                         supportingContent = {
-                            Text(w.optString("app") + if (w.optBoolean("min")) " · ממוזער (ייפתח מאחורי החלונות האחרים)" else "")
+                            val admin = w.optBoolean("admin")
+                            Text(listOfNotNull(
+                                w.optString("app"),
+                                if (admin) "רץ כמנהל, אי אפשר לשלוט בו מכאן" else null,
+                                if (w.optBoolean("min")) (if (admin) "ממוזער" else "ממוזער (ייפתח מאחורי החלונות האחרים)") else null,
+                            ).joinToString(" · "))
                         },
                         leadingContent = { Icon(Icons.Filled.Window, null) },
                         modifier = Modifier.clickable { onOpen(RemoteTarget(title, window = w.optLong("h"), app = w.optString("app"))) },

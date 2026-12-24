@@ -166,6 +166,9 @@ public sealed class ScreenSource
     public string? Program { get; init; }
     public bool IsFullScreen => Program == null;
 
+    /// <summary>Asked before every picture: news for the viewer, or null when there is nothing new.</summary>
+    public Func<JsonObject?>? Watch { get; init; }
+
     /// <summary>Closed together with the stream (the separate browser, the input thread of a window).</summary>
     public IDisposable? Owned { get; init; }
 
@@ -338,6 +341,7 @@ public sealed class ScreenSource
                     _key = true;
                 }
                 lastLink = link;
+                if (Watch?.Invoke() is { } news) Info(news);
                 var prof = ScreenProfile.For(_profile, link.IsWifi);
                 var mons = _grab.Monitors();
                 var mon = mons[Math.Min(_monitor, mons.Count - 1)];

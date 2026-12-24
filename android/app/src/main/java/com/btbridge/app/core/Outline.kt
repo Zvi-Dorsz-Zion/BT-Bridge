@@ -23,8 +23,8 @@ class OutlineItem(
     }
 }
 
-/** What is in a program's window. [good]: there is enough in it to work with. The requests are blocking. */
-class Outline(val tag: String, val title: String, val items: List<OutlineItem>, val good: Boolean, val more: Boolean) {
+/** What is in a program's window. [good]: there is enough in it to work with. [admin]: Windows doesn't let it be controlled. The requests are blocking. */
+class Outline(val tag: String, val title: String, val items: List<OutlineItem>, val good: Boolean, val more: Boolean, val admin: Boolean) {
     /** One line of the screen: one thing, or small ones that stand together. */
     class Row(val key: String, val items: List<OutlineItem>)
 
@@ -63,7 +63,7 @@ class Outline(val tag: String, val title: String, val items: List<OutlineItem>, 
             if (o.optBoolean("same")) return null
             val a = o.optJSONArray("items")
             return Outline(o.optString("tag"), o.optString("title"),
-                if (a == null) emptyList() else (0 until a.length()).map { OutlineItem.of(it, a.optJSONObject(it) ?: JSONObject()) }, o.optBoolean("good"), o.optBoolean("more"))
+                if (a == null) emptyList() else (0 until a.length()).map { OutlineItem.of(it, a.optJSONObject(it) ?: JSONObject()) }, o.optBoolean("good"), o.optBoolean("more"), o.optBoolean("admin"))
         }
     }
 }
