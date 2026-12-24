@@ -78,6 +78,12 @@ namespace BtBridge.Core.GoogleChat
         /// <summary>The newest message the phone has in each chat.</summary>
         Dictionary<string, long> phoneKnown = new();
 
+        /// <summary>
+        /// What this side knows to do, told to the phone. 2: who has read, files, mentions, presence and status, hiding a chat, a new
+        /// chat, members, marking as unread, and a long upload in parts.
+        /// </summary>
+        const int Version = 2;
+
         public ChatService(AppChannel channel, Bridge bridge)
         {
             if (!channel.Sites.Contains("chat.google.com")) throw new RemoteException("denied", "האפליקציה לא קיבלה אישור לצ'אט של גוגל");
@@ -228,7 +234,7 @@ namespace BtBridge.Core.GoogleChat
                 Log(e.Message);
                 if (a != null) a.Drop();
             }
-            else if (a != null && e is GChatException { Status: 401 or 403 })
+            else if (a != null && e is GChatException { Status: 401 or 403, Filtered: false })
             {
                 a.Ok = false;
                 a.Status = "מרענן את גוגל צ'אט…";
@@ -272,7 +278,7 @@ namespace BtBridge.Core.GoogleChat
                 accs.Add(Json.New("k", a.Key, "i", a.Index, "n", a.Name, "e", a.Email, "av", a.Avatar, "ok", a.Ok));
             }
             var first = Accounts.FirstOrDefault();
-            SendLine(Json.Ser(Json.New("t", "status", "ok", GOk, "msg", GStatus, "self", self, "accounts", accs, "pending", pending,
+            SendLine(Json.Ser(Json.New("t", "status", "v", Version, "ok", GOk, "msg", GStatus, "self", self, "accounts", accs, "pending", pending,
                 "login", !GOk && first is { NeedsLogin: true } ? ChatPage.Url(first.Index) : "")));
         }
 
