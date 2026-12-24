@@ -407,6 +407,29 @@ static class LiveTests
             Check("PC-AWAY-LEFT", title.Length > 1);
             await Open(tab, copy: false);
             Check("PC-AWAY-AGAIN", Wait(() => Page().Contains("שלום") && p.Last("title")?.GetValue<string>() == title));
+
+            // Another tab of the user's, beside this one, in the same view.
+            var made = Browser("Target.createTarget", new JsonObject { ["url"] = at + "/second" })?["targetId"]?.GetValue<string>();
+            int other = 0;
+            for (int i = 0; i < 30 && other == 0; i++, Thread.Sleep(200))
+                other = (await Tabs())[0]!["tabs"]!.AsArray().FirstOrDefault(t => t!["url"]!.GetValue<string>() == at + "/second")?["tab"]?.GetValue<int>() ?? 0;
+            string Shown() => (p.Last("tabs") as JsonArray)?.FirstOrDefault(t => t!["active"]!.GetValue<bool>())?["id"]?.GetValue<string>() ?? "";
+            p.Input("tab-take", o => o["tab"] = other.ToString());
+            Check("PC-TAKE", Wait(() => Shown() == other.ToString() && (p.Last("tabs") as JsonArray)?.Count == 2 && p.Node("second") > 0), p.Last("tabs")?.ToJsonString() ?? "");
+            p.Input("tab-take", o => o["tab"] = tab.ToString());
+            Check("PC-TAKE-BACK", Wait(() => Shown() == tab.ToString() && p.Node("b") > 0) && (p.Last("tabs") as JsonArray)?.Count == 2);
+            p.Input("tab-close", o => o["tab"] = other.ToString());
+            Wait(() => (p.Last("tabs") as JsonArray)?.Count == 1);
+            Thread.Sleep(500);
+            Check("PC-TAKE-STAYS", (await Tabs())[0]!["tabs"]!.AsArray().Any(t => t!["tab"]!.GetValue<int>() == other));
+            p.Input("tab-take", o => o["tab"] = other.ToString());
+            Check("PC-TAKE-AGAIN", Wait(() => Shown() == other.ToString()));
+            p.Input("tab-close", o => o["tab"] = other.ToString());
+            Wait(() => (p.Last("tabs") as JsonArray)?.Count == 1);
+            Browser("Target.closeTarget", new JsonObject { ["targetId"] = made });
+            Thread.Sleep(500);
+            p.Input("tab-take", o => o["tab"] = other.ToString());
+            Check("PC-TAKE-GONE", Wait(() => p.Last("untaken") != null) && Shown() == tab.ToString());
             p.Session.Cancel(p.Id);
             Wait(() => ScreenSource.Count == 0);
 

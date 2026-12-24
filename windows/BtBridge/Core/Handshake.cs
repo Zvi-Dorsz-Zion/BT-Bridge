@@ -69,6 +69,8 @@ public static class Handshake
         "live",
         // 0.9: the computer's everyday browser ("window-url", "pc-tabs", and "pc" in screen-open).
         "pcweb",
+        // 0.16: one more tab of that browser, itself, in a view that is already open ("tab-take").
+        "pctab",
         // 0.9: a program's window as a list of what is in it ("outline", "outline-do").
         "outline",
         // 0.10: apps on the phone that work through the bridge ("app-open", "app-fetch", the APP record), and signing in to the

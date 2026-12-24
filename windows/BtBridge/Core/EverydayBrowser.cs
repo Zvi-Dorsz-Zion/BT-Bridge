@@ -450,6 +450,14 @@ internal sealed class EverydayHost : TabHost
     internal override bool HasTab(string frame) { lock (_gate) return _conns.Values.Any(c => c.Frame == frame); }
     internal override bool IsBorrowed(string id) { lock (_gate) return _borrowed.Contains(id); }
 
+    internal override bool Lend(string id)
+    {
+        if (!int.TryParse(id, out _)) return false;
+        // One that was opened for the phone is never the user's: it closes with the phone.
+        lock (_gate) if (!_conns.ContainsKey(id)) _borrowed.Add(id);
+        return true;
+    }
+
     internal override void CloseTarget(string id)
     {
         bool given = IsBorrowed(id);

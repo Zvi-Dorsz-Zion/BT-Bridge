@@ -54,7 +54,7 @@ public sealed class RemoteBrowser : IScreenGrabber, IInputSink, IDisposable
     /// <summary>The list of tabs changed: [{id, title, url, active}] (sent to the viewer).</summary>
     public event Action<JsonArray>? TabsChanged;
 
-    /// <summary>News for the browser's screen around the page: {"page":…}, {"edit":…}, {"select":…}, {"pull":…}, {"file":…}, {"date":…}, {"find":…}, {"download":…} or {"stopped":true}.</summary>
+    /// <summary>News for the browser's screen around the page: {"page":…}, {"edit":…}, {"select":…}, {"pull":…}, {"file":…}, {"date":…}, {"find":…}, {"download":…}, {"stopped":true} or {"untaken":…}.</summary>
     public event Action<JsonObject>? PageNews;
 
     /// <summary>The browser ended by itself: there is nothing left to view.</summary>
@@ -172,6 +172,32 @@ public sealed class RemoteBrowser : IScreenGrabber, IInputSink, IDisposable
         await ReadPage(c).ConfigureAwait(false);
         Select(c);
         await ReadHistory(c).ConfigureAwait(false);
+    }
+
+    /// <summary>One more tab that the user has open, itself, beside those that are shown already ("tab-take").</summary>
+    private async Task BorrowToo(string id)
+    {
+        bool had;
+        lock (_tabs)
+        {
+            had = _tabs.Any(x => x.Id == id);
+            if (!had && (_tabs.Count >= MaxTabs || !_attaching.Add(id))) return;
+        }
+        if (had)
+        {
+            SelectTab(id);
+            return;
+        }
+        try
+        {
+            if (_host.Lend(id)) await Borrow(id).ConfigureAwait(false);
+        }
+        catch (Exception ex)
+        {
+            Log.Write("browser tab: " + ex.Message);
+            PageNews?.Invoke(new JsonObject { ["untaken"] = ex is RemoteException ? ex.Message : "הכרטיסייה לא נפתחה" });
+        }
+        finally { lock (_tabs) _attaching.Remove(id); }
     }
 
     /// <summary>The page that was in the tab before it was connected to.</summary>
@@ -904,7 +930,7 @@ public sealed class RemoteBrowser : IScreenGrabber, IInputSink, IDisposable
     public void Input(JsonObject ev, MonitorInfo mon, int x, int y, bool restoreCursor)
     {
         // Tabs (PROTOCOL.md section 7). In the background: this runs on the link's reader, and these wait for the browser.
-        if (ev["t"]?.GetValue<string>() is "tab-new" or "tab-select" or "tab-close")
+        if (ev["t"]?.GetValue<string>() is "tab-new" or "tab-select" or "tab-close" or "tab-take")
         {
             var what = ev["t"]!.GetValue<string>();
             var tab = ev["tab"]?.GetValue<string>() ?? "";
@@ -915,6 +941,7 @@ public sealed class RemoteBrowser : IScreenGrabber, IInputSink, IDisposable
                 {
                     if (what == "tab-new") await NewTab(url);
                     else if (what == "tab-select") SelectTab(tab);
+                    else if (what == "tab-take") await BorrowToo(tab);
                     else await CloseTab(tab);
                 }
                 catch (Exception ex) { Log.Write("browser tab: " + ex.Message); }
