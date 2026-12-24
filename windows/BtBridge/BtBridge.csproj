@@ -48,6 +48,11 @@
     <EmbeddedResource Include="..\..\android\signing\sites.key" LogicalName="sites.key" />
   </ItemGroup>
 
+  <!-- What is new in each version (Core\News.cs). The phone app carries the same file. -->
+  <ItemGroup>
+    <EmbeddedResource Include="..\..\android\app\src\main\assets\news.json" LogicalName="news.json" />
+  </ItemGroup>
+
   <!-- What runs inside the page for the live copy of it (Core\LivePage.cs). -->
   <ItemGroup>
     <EmbeddedResource Include="Live\record.js" LogicalName="live.record.js" />

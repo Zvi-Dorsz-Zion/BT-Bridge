@@ -64,6 +64,11 @@ class App : Application() {
                 nm.createNotificationChannel(NotificationChannel(id, name, NotificationManager.IMPORTANCE_DEFAULT))
         }
         bridge = Bridge(this)
+        // Just installed, and not an update: everything is new, and nothing changed.
+        runCatching {
+            val p = packageManager.getPackageInfo(packageName, 0)
+            if (p.firstInstallTime == p.lastUpdateTime) bridge.store.newsSeen = com.btbridge.app.core.AppInfo.version
+        }
         AppLinks.start(this)
     }
 }

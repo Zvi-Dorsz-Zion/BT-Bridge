@@ -250,6 +250,7 @@ private fun AppRoot(resumed: Int) {
         Screen.WifiConnect -> WifiConnectScreen(onBack = { screen = Screen.Home }, onConnected = { screen = device(it) })
         Screen.NoAppSend -> NoAppSendScreen(onBack = { screen = Screen.Home })
     }
+    NewsAfterUpdate(home = screen == Screen.Home)
     IdentityPrompt()
     PasswordPrompt()
 }
@@ -1214,6 +1215,9 @@ private fun SettingsScreen(resumed: Int, start: SettingsPage?, onBack: () -> Uni
                     SettingsPage.ABOUT -> {
                         Text("טביעת האצבע של הטלפון: ${com.btbridge.app.core.Crypto.fingerprintDigits(b.me.fp)}", style = MaterialTheme.typography.bodySmall)
                         Text("גרסה ${com.btbridge.app.core.AppInfo.version}", style = MaterialTheme.typography.bodySmall)
+                        var news by remember { mutableStateOf(false) }
+                        TextButton(onClick = { news = true }) { Text("מה חדש") }
+                        if (news) NewsDialog(b.news) { news = false }
                         var licenses by remember { mutableStateOf(false) }
                         TextButton(onClick = { licenses = true }) { Text("רכיבים של אחרים ורישיונות") }
                         if (licenses) LicensesDialog { licenses = false }

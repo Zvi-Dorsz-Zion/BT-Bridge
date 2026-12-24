@@ -31,6 +31,7 @@ public sealed class Bridge : IRequestHandler
     public Identity Me { get; }
     /// <summary>The list of sites that everyone shares.</summary>
     public SharedSites Shared { get; }
+    public News News { get; }
     public FileService Files { get; }
     public WifiLinks Wifi { get; }
     public string ListenStatus { get; private set; } = "מתחיל…";
@@ -81,6 +82,8 @@ public sealed class Bridge : IRequestHandler
             foreach (var s in Sessions)
                 try { s.SendEvent(new JsonObject { ["ev"] = "sites" }); } catch { }
         };
+        News = new News(Settings);
+        News.Found += _ => { foreach (var s in Sessions) TellNews(s); };
         Files = new FileService(() => Settings.DeviceName, () => Settings.DownloadDir, (s, p) => Received?.Invoke(s, p),
             (s, p, size) => Receiving?.Invoke(s, p, size));
         Wifi = new WifiLinks(this);
@@ -521,7 +524,28 @@ public sealed class Bridge : IRequestHandler
         Wifi.Announce(s);
         SessionsChanged?.Invoke();
         if (tell) Notice?.Invoke(NoticeKind.Connection, link.IsWifi ? $"{s.PeerName} התחבר בוויפי" : $"{s.PeerName} התחבר");
+        _ = Task.Run(() => TellNews(s));
         return s;
+    }
+
+    /// <summary>Which news were seen here, and that a newer version is out (PROTOCOL.md section 5, "news").</summary>
+    private void TellNews(Session s)
+    {
+        if (!s.Has("news")) return;
+        try
+        {
+            if (Settings.NewsSeen.Length > 0) s.SendEvent(new JsonObject { ["ev"] = "news-seen", ["version"] = Settings.NewsSeen });
+            if (News.Due is { } r)
+                s.SendEvent(new JsonObject { ["ev"] = "news", ["version"] = r.Version, ["key"] = News.Key(r), ["notes"] = new JsonArray(r.Notes.Select(n => (JsonNode?)n).ToArray()) });
+        }
+        catch (Exception ex) { Log.Write("news: " + ex.Message); }
+    }
+
+    /// <summary>"What's new" is shown here now: the phones don't show it too.</summary>
+    public void SawNews()
+    {
+        News.Seen(AppInfo.Version);
+        foreach (var s in Sessions) _ = Task.Run(() => TellNews(s));
     }
 
     // ---------------------------------------------------------------- IRequestHandler
@@ -705,6 +729,13 @@ public sealed class Bridge : IRequestHandler
                 // Closed on purpose there. After "user" it isn't connected again by itself.
                 if (ev["why"]?.GetValue<string>() == "user") _held[s.PeerFp] = true;
                 s.Close();
+                break;
+            case "news-seen":
+                News.Seen(ev["version"]?.GetValue<string>() ?? "");
+                break;
+            case "news-answer":
+                if (ev["a"]?.GetValue<string>() == "skip") News.Skip(ev["version"]?.GetValue<string>() ?? "");
+                else News.Later();
                 break;
             case "clip":
                 if (Settings.ShareClipboard && ev["text"]?.GetValue<string>() is { Length: > 0 and <= MaxClip } text)

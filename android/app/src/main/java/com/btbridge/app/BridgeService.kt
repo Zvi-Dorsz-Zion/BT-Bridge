@@ -110,6 +110,12 @@ class BridgeService : Service() {
             }
         }
         scope.launch {
+            b.newVersions.collect { v ->
+                runCatching { nm.notify(NewsReceiver.NOTIFICATION, newVersion(v)) }
+                b.store.newsTold = v.key
+            }
+        }
+        scope.launch {
             // Only the last one that was asked for: this one takes the place of the one before.
             b.toOpen.collect { o ->
                 runCatching { nm.notify(OPEN_ID, event(App.CHANNEL_ASK, "${o.from} מבקש לפתוח כאן את ${o.file.name}. הקש כדי לפתוח.", openFile(o.file, OPEN_ID))) }
@@ -135,6 +141,23 @@ class BridgeService : Service() {
 
     private fun openApp(): PendingIntent = PendingIntent.getActivity(
         this, 0, Intent(this, MainActivity::class.java), PI_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+
+    /** "A newer version is out". The phone is updated from the computer, so this only tells. */
+    private fun newVersion(v: Bridge.NewVersion): Notification {
+        val short = "יצאה גרסה ${v.version}. מעדכנים קודם את המחשב, ומשם את הטלפון."
+        fun answer(what: String, code: Int) = PendingIntent.getBroadcast(this, code,
+            Intent(this, NewsReceiver::class.java).setAction(what).putExtra("version", v.version), PI_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+        return notificationBuilder(this, App.CHANNEL_UPDATES)
+            .setSmallIcon(android.R.drawable.stat_sys_data_bluetooth)
+            .setContentTitle("גשר בלוטוס")
+            .setContentText(short)
+            .setStyle(Notification.BigTextStyle().bigText((listOf(short) + v.notes.map { "• $it" }).joinToString("\n")))
+            .setContentIntent(openApp())
+            .addAction(notificationAction("הזכר אחר כך", answer(NewsReceiver.LATER, 20)))
+            .addAction(notificationAction("דלג על הגרסה הזו", answer(NewsReceiver.SKIP, 21)))
+            .setAutoCancel(true)
+            .build()
+    }
 
     private fun event(channel: String, msg: String, intent: PendingIntent): Notification =
         notificationBuilder(this, channel)

@@ -106,7 +106,9 @@ object Handshake {
         // 0.15: a connection that is closed on purpose says so first ("bye").
         "bye",
         // 0.15: opens a file here, because the other device asked ("open").
-        "open")
+        "open",
+        // 0.16: news of a newer version, and that "what's new" was already seen here ("news", "news-seen", "news-answer").
+        "news")
 
     /** PBKDF2 rounds a peer may ask for: fewer would make a captured proof easy to crack, more would freeze us. */
     const val MIN_ITER = 10_000

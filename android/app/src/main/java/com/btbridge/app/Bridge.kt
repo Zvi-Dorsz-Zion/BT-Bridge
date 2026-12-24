@@ -139,6 +139,37 @@ class Bridge(private val ctx: Context) : RequestHandler {
     class Notice(val channel: String, val text: String)
     val notices = MutableSharedFlow<Notice>(extraBufferCapacity = 8)
     private fun say(channel: String, text: String) { notices.tryEmit(Notice(channel, text)) }
+    /** A newer version is out, says a computer. [key] is another one for each time that the user should be told. */
+    class NewVersion(val version: String, val key: String, val notes: List<String>)
+    val newVersions = MutableSharedFlow<NewVersion>(extraBufferCapacity = 4)
+
+    /** What is new in this version and in those before it, the newest first. */
+    val news: List<com.btbridge.app.core.Release> by lazy {
+        com.btbridge.app.core.News.parse(runCatching { ctx.assets.open("news.json").bufferedReader().use { it.readText() } }.getOrDefault(""))
+    }
+
+    fun unseenNews() = com.btbridge.app.core.News.unseen(news, store.newsSeen, com.btbridge.app.core.AppInfo.version)
+
+    /** "What's new" is shown here now: the computers don't show it too. */
+    fun sawNews() {
+        store.newsSeen = com.btbridge.app.core.AppInfo.version
+        bg.execute { sessions.value.forEach { tellNewsSeen(it) } }
+    }
+
+    private fun tellNewsSeen(s: Session) {
+        val seen = store.newsSeen
+        if (s.has("news") && seen.isNotEmpty())
+            runCatching { s.sendEvent(JSONObject().put("ev", "news-seen").put("version", seen)) }.onFailure { Log.w("news: ${it.message}") }
+    }
+
+    /** [answer] is "later" or "skip". Blocking. */
+    fun answerNews(version: String, answer: String) {
+        val to = sessions.value.filter { it.has("news") }
+        for (s in to) runCatching { s.sendEvent(JSONObject().put("ev", "news-answer").put("version", version).put("a", answer)) }.onFailure { Log.w("news: ${it.message}") }
+        // No computer to remember it: it is shown again when one is connected.
+        if (to.isEmpty() && answer == NewsReceiver.LATER) store.newsTold = ""
+    }
+
     /** How many are waiting right now for a faster link ([ensureFastLink]); it can take half a minute. */
     val findingFastLink = MutableStateFlow(0)
 
@@ -717,6 +748,7 @@ class Bridge(private val ctx: Context) : RequestHandler {
             resumeInterrupted(s.peerFp)
         }
         bg.execute { syncSites(s) }
+        bg.execute { tellNewsSeen(s) }
         return s
     }
 
@@ -798,6 +830,12 @@ class Bridge(private val ctx: Context) : RequestHandler {
             "bye" -> {
                 if (ev.str("why") == "user") held += s.peerFp
                 s.close()
+            }
+            "news-seen" -> store.newsSeen = ev.str("version") ?: ""
+            "news" -> {
+                val notes = ev.optJSONArray("notes")
+                val n = NewVersion(ev.str("version") ?: "", ev.str("key") ?: "", if (notes == null) emptyList() else (0 until notes.length()).map { notes.optString(it) })
+                if (n.version.isNotEmpty() && n.key != store.newsTold) newVersions.tryEmit(n)
             }
             // The shared list there is another one now.
             "sites" -> bg.execute { syncSites(s) }
