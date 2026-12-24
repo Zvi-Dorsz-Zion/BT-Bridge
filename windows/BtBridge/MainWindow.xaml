@@ -307,7 +307,7 @@
                                     <TextBlock x:Name="Way" Grid.RowSpan="2" Text="&#xE896;" FontFamily="{StaticResource Icons}" FontSize="16" VerticalAlignment="Center" Foreground="{DynamicResource Muted}" />
                                     <DockPanel Grid.Column="1">
                                         <TextBlock DockPanel.Dock="Right" FontSize="12" Foreground="{DynamicResource Muted}" VerticalAlignment="Center" Margin="10,0,0,0">
-                                            <Run Text="{Binding Speed, Mode=OneWay}" /><Run Text="  " /><Run Text="{Binding SizeText, Mode=OneWay}" /><Run Text="  " /><Run Text="{Binding LinkKind, Mode=OneWay}" />
+                                            <Run Text="{Binding Speed, Mode=OneWay}" /><Run Text="  " /><Run Text="{Binding SizeText, Mode=OneWay}" /><Run Text="  " /><Run Text="{Binding LinkKind, Mode=OneWay}" /><Run Text="  " /><Run Text="{Binding WhenText, Mode=OneWay}" />
                                         </TextBlock>
                                         <TextBlock Text="{Binding Name}" TextTrimming="CharacterEllipsis" ToolTip="{Binding LocalPath}" />
                                     </DockPanel>

@@ -71,7 +71,8 @@ public partial class MainWindow : Window
         TransferList.ItemsSource = _transfers;
         Look.Dress(this);
         MaxHeight = double.PositiveInfinity;
-        _transfers.CollectionChanged += (_, _) => ShowTransfers();
+        LoadTransfers();
+        _transfers.CollectionChanged += Transfers_Changed;
         ShowTransfers();
         MenuMaker.Visibility = SiteMaker.Available ? Visibility.Visible : Visibility.Collapsed;
         MenuEditor.Visibility = SiteMaker.EditorAvailable ? Visibility.Visible : Visibility.Collapsed;
@@ -162,6 +163,103 @@ public partial class MainWindow : Window
         if (s.Down) Log.Write("disconnected in the middle: " + ex.Message);
         else Err(ex, prefix);
     }
+
+    private void Transfers_Changed(object? sender, System.Collections.Specialized.NotifyCollectionChangedEventArgs e)
+    {
+        foreach (var t in e.NewItems?.OfType<Transfer>() ?? Enumerable.Empty<Transfer>()) Watch(t);
+        ShowTransfers();
+        SaveTransfers();
+    }
+
+    /// <summary>A transfer that starts, stops or ends is written to the file. Its progress isn't.</summary>
+    private void Watch(Transfer t) => t.PropertyChanged += (_, e) =>
+    {
+        if (e.PropertyName is nameof(Transfer.Active) or nameof(Transfer.Interrupted)) _ = Dispatcher.BeginInvoke(SaveTransfers);
+    };
+
+    private DispatcherTimer? _saveSoon;
+
+    /// <summary>Writes the list a second from now, once for all that happens meanwhile.</summary>
+    private void SaveTransfers()
+    {
+        if (_saveSoon == null)
+        {
+            _saveSoon = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1) };
+            _saveSoon.Tick += (_, _) =>
+            {
+                _saveSoon.Stop();
+                var list = TransferLog.Snapshot(_transfers);
+                _ = Task.Run(() => TransferLog.Save(list));
+            };
+        }
+        if (!_saveSoon.IsEnabled) _saveSoon.Start();
+    }
+
+    /// <summary>Before the program closes.</summary>
+    public void SaveTransfersNow()
+    {
+        _saveSoon?.Stop();
+        TransferLog.Save(TransferLog.Snapshot(_transfers));
+    }
+
+    /// <summary>The list from the last time. What was in the middle goes on when its device connects, if its file can still be reached.</summary>
+    private void LoadTransfers()
+    {
+        foreach (var r in TransferLog.Load())
+        {
+            var t = Transfer.Restore(r);
+            if (!r.Completed && r is { Job: { } job, LocalPath: { } local } && CanGoOn(t, job, local)) t.Work = WorkFor(t, job, local);
+            if (r.Unfinished)
+            {
+                t.Interrupted = t.Work != null;
+                t.Status = t.Work != null ? "נקטע. ימשיך כשהמכשיר יתחבר שוב." : "נקטע כשהתוכנה נסגרה";
+            }
+            Watch(t);
+            _transfers.Add(t);
+        }
+    }
+
+    private static bool CanGoOn(Transfer t, TransferJob job, string local)
+    {
+        // Only to look at it, or for the clipboard: whoever waited for it is gone.
+        if (!t.Upload) return !local.StartsWith(TempFiles.Root, StringComparison.OrdinalIgnoreCase);
+        try
+        {
+            var f = new FileInfo(local);
+            if (!f.Exists) return false;
+            // Another version of the file: what the other side has of it is no use.
+            if (f.Length != job.Size || FileMs(f) != job.Mtime) t.Attempts = 0;
+            return true;
+        }
+        catch (Exception ex) { Log.Write("transfer source: " + ex.Message); return false; }
+    }
+
+    private static long FileMs(FileInfo f) => new DateTimeOffset(f.LastWriteTimeUtc).ToUnixTimeMilliseconds();
+
+    private static TransferJob UploadJob(string local, string remote, bool inbox = false)
+    {
+        var f = new FileInfo(local);
+        return new TransferJob(remote, f.Exists ? f.Length : -1, f.Exists ? FileMs(f) : 0, inbox);
+    }
+
+    /// <summary>The work of a transfer, from what is kept about it.</summary>
+    private static Func<Session, CancellationToken, Task> WorkFor(Transfer t, TransferJob job, string local) => t.Upload
+        ? (ss, ct) => RemoteFs.UploadAsync(ss, local, job.Remote, t, ct, inbox: job.Inbox)
+        : async (ss, ct) =>
+        {
+            // When it was already opened for viewing (same size and date), the local copy is used instead of the network.
+            var i = new RemoteItem(t.Name, job.Remote, false, job.Size, job.Mtime);
+            if (ViewCache.Find(ss.PeerFp, i) is { } cached && !string.Equals(cached, local, StringComparison.OrdinalIgnoreCase))
+            {
+                t.LinkKind = "מהעותק שכבר נפתח";
+                t.Total = i.Size;
+                Directory.CreateDirectory(Path.GetDirectoryName(local)!);
+                await Task.Run(() => File.Copy(cached, local, true), ct);
+                t.SetDone(i.Size);
+                return;
+            }
+            await RemoteFs.DownloadAsync(ss, i.Path, local, t, ct, i.Size, i.Mtime);
+        };
 
     private void ShowTransfers()
     {
@@ -605,12 +703,9 @@ public partial class MainWindow : Window
         catch (Exception ex) { Log.Write("send to device, fast link: " + ex.Message); }
         await Task.WhenAll(files.Select(f =>
         {
-            Transfer t = null!;
-            t = new Transfer
-            {
-                Name = f.Rel, Upload = true, LocalPath = f.Local, PeerFp = s.PeerFp,
-                Work = (ss, ct) => RemoteFs.UploadAsync(ss, f.Local, f.Rel, t, ct, inbox: true),
-            };
+            var job = UploadJob(f.Local, f.Rel, inbox: true);
+            var t = new Transfer { Name = f.Rel, Upload = true, LocalPath = f.Local, PeerFp = s.PeerFp, Job = job };
+            t.Work = WorkFor(t, job, f.Local);
             return Queue(t);
         }));
     }
@@ -1202,6 +1297,7 @@ public partial class MainWindow : Window
                     return false;
                 }
                 t.Status = "מעביר…";
+                SaveTransfers();
                 await t.Work!(s, t.Cts.Token);
                 t.Tick();
                 t.Completed = true;
@@ -1245,41 +1341,20 @@ public partial class MainWindow : Window
         }
     }
 
-    /// <summary>
-    /// Brings one remote file to <paramref name="local"/>. When it was already opened for viewing (same size and date),
-    /// the local copy is used instead of the network.
-    /// </summary>
+    /// <summary>Brings one remote file to <paramref name="local"/>.</summary>
     private Task<bool> QueueDownload(Session s, RemoteItem i, string local)
     {
-        Transfer t = null!;
-        t = new Transfer
-        {
-            Name = i.Name, LocalPath = local, PeerFp = s.PeerFp,
-            Work = async (ss, ct) =>
-            {
-                if (ViewCache.Find(ss.PeerFp, i) is { } cached && !string.Equals(cached, local, StringComparison.OrdinalIgnoreCase))
-                {
-                    t.LinkKind = "מהעותק שכבר נפתח";
-                    t.Total = i.Size;
-                    Directory.CreateDirectory(Path.GetDirectoryName(local)!);
-                    await Task.Run(() => File.Copy(cached, local, true), ct);
-                    t.SetDone(i.Size);
-                    return;
-                }
-                await RemoteFs.DownloadAsync(ss, i.Path, local, t, ct, i.Size, i.Mtime);
-            },
-        };
+        var job = new TransferJob(i.Path, i.Size, i.Mtime);
+        var t = new Transfer { Name = i.Name, LocalPath = local, PeerFp = s.PeerFp, Job = job };
+        t.Work = WorkFor(t, job, local);
         return Queue(t);
     }
 
     private Task<bool> QueueUpload(Session s, string local, string remote)
     {
-        Transfer t = null!;
-        t = new Transfer
-        {
-            Name = Path.GetFileName(local), Upload = true, LocalPath = local, PeerFp = s.PeerFp,
-            Work = (ss, ct) => RemoteFs.UploadAsync(ss, local, remote, t, ct),
-        };
+        var job = UploadJob(local, remote);
+        var t = new Transfer { Name = Path.GetFileName(local), Upload = true, LocalPath = local, PeerFp = s.PeerFp, Job = job };
+        t.Work = WorkFor(t, job, local);
         return Queue(t);
     }
 
@@ -1309,16 +1384,19 @@ public partial class MainWindow : Window
     /// <summary>
     /// A free name for a new download, like <see cref="FileService.UniquePath"/>, that also skips names already given
     /// to queued downloads: two files with the same name (search results from different folders) don't overwrite each other.
+    /// An interrupted download keeps its name too, since it goes on into the same file.
     /// </summary>
-    private static string ReservePath(string path)
+    private string ReservePath(string path)
     {
+        var kept = _transfers.Where(t => t is { Upload: false, Completed: false, LocalPath: not null } && (t.Active || t.CanResume))
+            .Select(t => t.LocalPath!).ToHashSet(StringComparer.OrdinalIgnoreCase);
         lock (Reserved)
         {
             var dir = Path.GetDirectoryName(path)!;
             var name = Path.GetFileNameWithoutExtension(path);
             var ext = Path.GetExtension(path);
             var p = path;
-            for (int i = 1; Reserved.Contains(p) || File.Exists(p) || Directory.Exists(p); i++)
+            for (int i = 1; Reserved.Contains(p) || kept.Contains(p) || File.Exists(p) || Directory.Exists(p); i++)
                 p = Path.Combine(dir, $"{name} ({i}){ext}");
             Reserved.Add(p);
             return p;
@@ -1470,7 +1548,12 @@ public partial class MainWindow : Window
 
     private void ClearTransfers_Click(object sender, RoutedEventArgs e)
     {
-        foreach (var t in _transfers.Where(t => !t.Active).ToList()) _transfers.Remove(t);
+        foreach (var t in _transfers.Where(t => !t.Active).ToList())
+        {
+            // A download that will not go on: what arrived of it isn't needed any more.
+            if (!t.Upload && t.CanResume && t.LocalPath is { } p) try { File.Delete(p + ".btpart"); } catch { }
+            _transfers.Remove(t);
+        }
     }
 
     private void OpenDownloads_Click(object sender, RoutedEventArgs e)

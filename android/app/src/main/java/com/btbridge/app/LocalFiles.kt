@@ -133,5 +133,6 @@ object LocalFiles {
         catch (e: ActivityNotFoundException) { Toast.makeText(ctx, "אין אפליקציה שפותחת את הקובץ הזה", Toast.LENGTH_SHORT).show() }
     }
 
-    fun unique(f: File): File = com.btbridge.app.core.FileService.uniqueFile(f)
+    /** A free name for a new download. An interrupted download keeps its name, since it goes on into the same file. */
+    fun unique(f: File): File = com.btbridge.app.core.FileService.uniqueFile(f) { it.exists() || App.bridge.isDownloading(it) }
 }

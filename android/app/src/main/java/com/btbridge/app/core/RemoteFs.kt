@@ -37,6 +37,10 @@ class Transfer(val name: String, val upload: Boolean, val peerFp: String = "", v
 
     /** Runs once, when the transfer finally finished (true = succeeded). */
     @Volatile var after: ((Boolean) -> Unit)? = null
+    /** For running it again after the app was closed; null when that isn't possible. */
+    @Volatile var job: TransferJob? = null
+    /** When it was added. */
+    @Volatile var at = System.currentTimeMillis()
     /** It finished successfully (set by whoever runs it). */
     @Volatile var succeeded = false
 

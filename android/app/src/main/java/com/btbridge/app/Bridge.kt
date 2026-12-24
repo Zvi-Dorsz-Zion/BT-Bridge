@@ -38,11 +38,15 @@ import com.btbridge.app.core.Log
 import com.btbridge.app.core.PasswordAnswer
 import com.btbridge.app.core.RequestHandler
 import com.btbridge.app.core.RemoteException
+import com.btbridge.app.core.RemoteFs
+import com.btbridge.app.core.RemoteItem
 import com.btbridge.app.core.Root
 import com.btbridge.app.core.ScreenSource
 import com.btbridge.app.core.str
 import com.btbridge.app.core.Session
+import com.btbridge.app.core.SavedTransfer
 import com.btbridge.app.core.Transfer
+import com.btbridge.app.core.TransferLog
 import com.btbridge.app.core.Usb
 import com.btbridge.app.core.UsbStage
 import com.btbridge.app.core.WifiConnect
@@ -147,6 +151,7 @@ class Bridge(private val ctx: Context) : RequestHandler {
     fun start() {
         if (started) return
         started = true
+        loadTransfers()
         wifi.start()
         Thread(::listenLoop, "bt-listen").apply { isDaemon = true }.start()
         val timer = Executors.newSingleThreadScheduledExecutor()
@@ -295,6 +300,7 @@ class Bridge(private val ctx: Context) : RequestHandler {
             succeeded = true
         }
         transfers.update { listOf(t) + it }
+        saveTransfers()
         received.tryEmit(Received(f, displayName(s), update))
     }
 
@@ -754,6 +760,7 @@ class Bridge(private val ctx: Context) : RequestHandler {
     fun queue(t: Transfer, after: ((Boolean) -> Unit)? = null) {
         if (after != null) t.after = after
         transfers.update { l -> if (l.none { it === t }) listOf(t) + l else l }
+        saveTransfers()
         transferExec.execute { runTransfer(t) }
     }
 
@@ -768,6 +775,7 @@ class Bridge(private val ctx: Context) : RequestHandler {
                 t.status = "ממתין לחיבור. ימשיך כשהמכשיר יתחבר שוב."
             } else {
                 t.status = "מעביר…"
+                saveTransfers()
                 try {
                     t.work!!(s, t)
                     t.status = "הושלם ✓"
@@ -799,6 +807,7 @@ class Bridge(private val ctx: Context) : RequestHandler {
         }
         t.active = false
         tick.value++
+        saveTransfers()
         if (!t.interrupted) runCatching { t.after?.invoke(ok) }
     }
 
@@ -813,7 +822,95 @@ class Bridge(private val ctx: Context) : RequestHandler {
         transfers.value.filter { it.interrupted && !it.active && it.peerFp == fp }.reversed().forEach { resume(it) }
     }
 
-    fun clearFinished() { transfers.update { l -> l.filter { it.active || it.interrupted } } }
+    fun clearFinished() {
+        transfers.update { l -> l.filter { it.active || it.interrupted } }
+        saveTransfers()
+    }
+
+    /** One that is waiting to go on, and the user doesn't want any more. What arrived of it goes too. */
+    fun remove(t: Transfer) {
+        transfers.update { l -> l.filterNot { it === t } }
+        val waited = t.interrupted
+        t.cancel.cancel()
+        t.interrupted = false
+        saveTransfers()
+        bg.execute {
+            t.job?.let { if (!t.upload) File(it.local + ".btpart").delete() }
+            // Whoever still waited for it hears that it is over. After an error they already did.
+            if (waited) runCatching { t.after?.invoke(false) }
+        }
+    }
+
+    /** A download that didn't finish yet, or was interrupted, goes to [f]. */
+    fun isDownloading(f: File): Boolean = transfers.value.any { !it.upload && (it.active || it.canResume) && it.job?.local == f.path }
+
+    // ------------------------------------------------------------------ the list is kept when the app closes
+
+    private val transfersFile = File(ctx.filesDir, "transfers.json")
+    private val savePending = java.util.concurrent.atomic.AtomicBoolean()
+
+    /** Writes the list a second from now, once for all that happens meanwhile. */
+    fun saveTransfers() {
+        if (!started || !savePending.compareAndSet(false, true)) return
+        bg.execute {
+            Thread.sleep(1000)
+            savePending.set(false)
+            runCatching {
+                synchronized(transfersFile) {
+                    // To another file first: an app that is killed in the middle must not leave half a list.
+                    val tmp = File(transfersFile.path + ".tmp")
+                    tmp.writeText(TransferLog.write(transfers.value))
+                    if (!tmp.renameTo(transfersFile)) throw IOException("rename")
+                }
+            }.onFailure { Log.w("transfers not saved: ${it.message}") }
+        }
+    }
+
+    /** The list from the last time. What was in the middle goes on when its device connects, if its file can still be reached. */
+    private fun loadTransfers() {
+        if (!transfersFile.isFile) return
+        runCatching {
+            val old = TransferLog.read(transfersFile.readText()).map(::restored)
+            transfers.update { it + old }
+        }.onFailure { Log.w("transfers not loaded: ${it.message}") }
+    }
+
+    private fun restored(r: SavedTransfer): Transfer {
+        val j = r.job
+        val t = when {
+            r.succeeded || j == null -> null
+            // Only to look at it: whoever waited for it is gone.
+            !r.upload -> if (j.local.startsWith(ctx.cacheDir.path)) null
+                else fetch(r.peerFp, RemoteItem(r.name, j.remote, false, j.size, j.mtime), File(j.local))
+            !File(j.local).isFile -> null
+            else -> Transfer(r.name, upload = true, r.peerFp) { ss, tr ->
+                RemoteFs.upload(ss, { File(j.local).inputStream() }, j.size, j.mtime, j.remote, tr, j.inbox)
+            }.apply {
+                job = j
+                // The copy that was made for sending goes with it (ShareActivity).
+                val dir = File(j.local).parentFile
+                if (j.local.startsWith(File(ctx.cacheDir, "שיתוף").path)) after = { ok -> if (ok || cancel.isCancelled) dir?.deleteRecursively() }
+            }
+        } ?: Transfer(r.name, r.upload, r.peerFp)
+        t.job?.move = j?.move == true
+        t.active = false
+        t.at = r.at
+        t.total = r.total
+        t.setDone(r.done)
+        t.attempts = if (r.started) 1 else 0
+        t.succeeded = r.succeeded
+        t.resultPath = r.resultPath
+        t.status = r.status
+        if (r.unfinished) {
+            t.interrupted = t.work != null
+            t.status = if (t.interrupted) "נקטע. ימשיך כשהמכשיר יתחבר שוב." else "נקטע כשהאפליקציה נסגרה"
+        }
+        // What was to happen after it is gone with the app. The file staying on the computer is the safe side.
+        if (t.work != null && j?.move == true) t.after = { ok ->
+            if (ok) { t.status = "הושלם ✓ · לא נמחק מהמחשב, כי האפליקציה נסגרה באמצע"; tick.value++; saveTransfers() }
+        }
+        return t
+    }
 
     /**
      * Files that arrived here and were later deleted leave the list by themselves. Only finished, successful
@@ -821,10 +918,15 @@ class Bridge(private val ctx: Context) : RequestHandler {
      */
     fun dropGoneDownloads() {
         fun gone(t: Transfer) = t.succeeded && !t.upload && !t.active && !t.interrupted &&
-            t.resultPath?.let { !File(it).exists() } == true
+            t.resultPath?.let { !File(it).exists() && storageIsHere(it) } == true
         if (transfers.value.none(::gone)) return
         transfers.update { l -> l.filterNot(::gone) }
+        saveTransfers()
     }
+
+    /** False for a file on a memory card that was taken out: it is still there, and only can't be seen now. */
+    private fun storageIsHere(path: String): Boolean = path.startsWith(ctx.cacheDir.path) || path.startsWith(ctx.filesDir.path) ||
+        Environment.getExternalStorageState(File(path)) == Environment.MEDIA_MOUNTED
 
     /**
      * "Remove device": closes its connection, forgets the trust, and deletes its nickname, saved places and sort choices.

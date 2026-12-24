@@ -104,6 +104,7 @@ import com.btbridge.app.core.RemoteItem
 import com.btbridge.app.core.RemoteListing
 import com.btbridge.app.core.Session
 import com.btbridge.app.core.Transfer
+import com.btbridge.app.core.TransferJob
 import com.btbridge.app.core.ViewCache
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -729,7 +730,7 @@ private fun uploadAll(s: Session, remoteDir: String, files: List<PickedFile>, af
  * Brings one remote file to [local]. When the file was already opened for viewing (same size and date),
  * the local copy is used instead of the network.
  */
-private fun fetch(peerFp: String, i: RemoteItem, local: File): Transfer =
+internal fun fetch(peerFp: String, i: RemoteItem, local: File): Transfer =
     Transfer(i.name, upload = false, peerFp) { ss, t ->
         val cached = ViewCache.find(ss.peerFp, i)
         if (cached != null && cached.path != local.path) {
@@ -756,7 +757,7 @@ private fun fetch(peerFp: String, i: RemoteItem, local: File): Transfer =
         }
         // So it shows up right away in "Downloads", the gallery and file managers (viewing copies are skipped).
         App.bridge.mediaScan(listOf(local))
-    }
+    }.apply { job = TransferJob(i.path, local.path, i.size, i.mtime) }
 
 /** Brings a file only to look at it (or takes the copy already here), and opens it. Also used by the browser's downloads. */
 internal fun openRemote(s: Session, i: RemoteItem) {
@@ -786,6 +787,7 @@ private fun deleteSource(t: Transfer, paths: List<String>) {
     }
     t.status = "הושלם ✓ · $note"
     b.tick.value++
+    b.saveTransfers()
 }
 
 /** The whole file is on the phone. */
@@ -845,6 +847,7 @@ internal fun download(scope: CoroutineScope, s: Session, items: List<RemoteItem>
                     whole?.allListed(s)
                 } else {
                     val t = fetch(s.peerFp, i, local)
+                    t.job?.move = moved != null
                     b.queue(t, moved?.let { done -> { ok: Boolean -> if (ok && arrivedWhole(t)) { deleteSource(t, listOf(i.path)); done(true) } } })
                 }
             }
@@ -862,6 +865,7 @@ private fun downloadFolder(s: Session, dir: RemoteItem, local: File, whole: Fold
         else {
             whole?.expect(i)
             val t = fetch(s.peerFp, i, File(local, i.name))
+            t.job?.move = whole != null
             b.queue(t, whole?.let { w -> { ok: Boolean -> if (ok) w.arrived(t, i) } })
         }
     }

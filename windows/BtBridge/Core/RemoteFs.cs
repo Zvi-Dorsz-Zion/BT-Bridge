@@ -313,7 +313,12 @@ public sealed class Transfer : INotifyPropertyChanged
 
     /// <summary>The device this transfer is with, and the work itself: a retry runs it again on that device's current connection.</summary>
     public string PeerFp { get; init; } = "";
-    public Func<Session, CancellationToken, Task>? Work { get; init; }
+    public Func<Session, CancellationToken, Task>? Work { get; set; }
+    /// <summary>For running it again after the program was closed; null when that isn't possible.</summary>
+    public TransferJob? Job { get; init; }
+    public DateTime At { get; init; } = DateTime.Now;
+    /// <summary>When it was added, for a line that isn't moving: the time today, or the date.</summary>
+    public string WhenText => _active ? "" : At.Date == DateTime.Today ? At.ToString("HH:mm") : At.ToString("dd/MM/yyyy");
 
     /// <summary>The connection dropped in the middle: it continues by itself when the device connects again.</summary>
     public bool Interrupted { get => _interrupted; set { _interrupted = value; OnChanged(); OnChanged(nameof(CanResume)); } }
@@ -353,17 +358,33 @@ public sealed class Transfer : INotifyPropertyChanged
         return t;
     }
 
+    /// <summary>A line that was kept from the last time the program was open. Nothing runs yet.</summary>
+    public static Transfer Restore(SavedTransfer r)
+    {
+        var t = new Transfer
+        {
+            Name = r.Name, Upload = r.Upload, PeerFp = r.PeerFp, Job = r.Job, At = r.At,
+            _localPath = r.LocalPath, _status = r.Status, _active = false, Completed = r.Completed, Attempts = r.Started ? 1 : 0,
+        };
+        t._total = r.Total;
+        t.SetDone(r.Done);
+        return t;
+    }
+
     /// <summary>Finished successfully (its file is here, or on the other side for an upload).</summary>
     public bool Completed { get; set; }
 
-    /// <summary>A file that came here and was deleted since: nothing left to open, so it leaves the list.</summary>
-    public bool Gone => Completed && !Upload && !_active && _localPath != null && !File.Exists(_localPath);
+    /// <summary>
+    /// A file that came here and was deleted since: nothing left to open, so it leaves the list. Not when its whole drive is
+    /// away (a USB drive that was taken out): the file is still on it.
+    /// </summary>
+    public bool Gone => Completed && !Upload && !_active && _localPath is { } p && !File.Exists(p) && Directory.Exists(Path.GetPathRoot(p));
 
     public double Percent => Total > 0 ? Math.Min(100, Done * 100.0 / Total) : 0;
     public string Status { get => _status; set { _status = value; OnChanged(); OnChanged(nameof(CanResume)); } }
     public string Speed => _speed;
     public string LinkKind { get => _linkKind; set { _linkKind = value; OnChanged(); } }
-    public bool Active { get => _active; set { _active = value; OnChanged(); OnChanged(nameof(CanResume)); } }
+    public bool Active { get => _active; set { _active = value; OnChanged(); OnChanged(nameof(CanResume)); OnChanged(nameof(WhenText)); } }
 
     /// <summary>Called by the UI timer to refresh progress and speed.</summary>
     public void Tick()

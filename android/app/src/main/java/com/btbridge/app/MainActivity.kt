@@ -41,6 +41,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Bluetooth
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.automirrored.filled.BluetoothSearching
 import androidx.compose.material.icons.filled.Apps
 import androidx.compose.material.icons.filled.Devices
@@ -893,7 +894,10 @@ fun TransferRow(t: Transfer) {
             Spacer(Modifier.width(8.dp))
             Text(t.name, Modifier.weight(1f), maxLines = 1, fontWeight = FontWeight.SemiBold)
             if (t.active) TextButton(onClick = { t.cancel.cancel() }) { Text("בטל") }
-            else if (t.canResume) TextButton(onClick = { App.bridge.resume(t) }) { Text("המשך") }
+            else if (t.canResume) {
+                TextButton(onClick = { App.bridge.resume(t) }) { Text("המשך") }
+                IconButton(onClick = { App.bridge.remove(t) }, Modifier.size(36.dp)) { Icon(Icons.Filled.Close, "הסר מהרשימה") }
+            }
             else if (!t.upload && t.resultPath != null && !t.status.startsWith("שגיאה") && t.status != "בוטל") {
                 TextButton(onClick = { LocalFiles.open(ctx, java.io.File(t.resultPath!!)) }) { Text("פתח") }
             }
@@ -905,7 +909,8 @@ fun TransferRow(t: Transfer) {
         Text(
             "${Transfer.formatSize(t.done.get())} / ${Transfer.formatSize(t.total)}" +
                 (if (t.active && t.speed > 0) " · ${Transfer.formatSize(t.speed)}/ש'" else "") +
-                (if (t.linkKind.isNotEmpty()) " · ${t.linkKind}" else "") + " · " + (if (waiting) "מחפש חיבור מהיר…" else t.status),
+                (if (t.linkKind.isNotEmpty()) " · ${t.linkKind}" else "") + " · " + (if (waiting) "מחפש חיבור מהיר…" else t.status) +
+                (if (t.active) "" else " · " + whenAdded(t.at)),
             style = MaterialTheme.typography.bodySmall,
         )
         // Where a downloaded file landed, so it can be found in the phone's file manager too.
@@ -915,6 +920,10 @@ fun TransferRow(t: Transfer) {
                 color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 2)
     }
 }
+
+/** The time for today, and the date for the days before. */
+private fun whenAdded(at: Long): String =
+    java.text.SimpleDateFormat(if (android.text.format.DateUtils.isToday(at)) "HH:mm" else "dd/MM/yyyy", java.util.Locale.US).format(java.util.Date(at))
 
 /** "/storage/emulated/0/Download/גשר בלוטוס/a.jpg" → "זיכרון פנימי ← הורדות ← גשר בלוטוס ← a.jpg". */
 fun friendlyPath(p: String): String {

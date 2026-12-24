@@ -158,6 +158,7 @@ class ShareActivity : ComponentActivity() {
                         val tr = Transfer(c.name, upload = true, s.peerFp) { ss, tr ->
                             RemoteFs.upload(ss, { c.file.inputStream() }, size, c.mtime, c.name, tr, inbox = true)
                         }
+                        tr.job = com.btbridge.app.core.TransferJob(c.name, c.file.path, size, c.mtime, inbox = true)
                         // The copy stays for "continue" after an error; it goes once sent or cancelled.
                         b.queue(tr) { done -> if (done || tr.cancel.isCancelled) runCatching { c.dir.deleteRecursively() } }
                         tr

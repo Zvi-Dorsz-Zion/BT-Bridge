@@ -144,6 +144,7 @@ public partial class App : Application
         _tray?.Dispose();
         try { Task.WaitAll(Core.Sessions.Select(s => Task.Run(() => s.Leave("exit"))).ToArray(), 3000); }
         catch (Exception ex) { Log.Write("exit: " + ex.Message); }
+        _main?.SaveTransfersNow();
         // The separate browser writes its logins as it closes: give it the time before this program ends.
         _main?.Hide();
         BrowserHost.CloseAll(TimeSpan.FromSeconds(12));

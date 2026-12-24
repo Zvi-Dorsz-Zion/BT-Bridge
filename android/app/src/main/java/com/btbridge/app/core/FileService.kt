@@ -360,15 +360,16 @@ class FileService(
     companion object {
         private const val PAGE = 1000
 
-        fun uniqueFile(f: File): File {
-            if (!f.exists()) return f
+        /** A name like [f] that isn't [taken]. */
+        fun uniqueFile(f: File, taken: (File) -> Boolean = { it.exists() }): File {
+            if (!taken(f)) return f
             val dot = f.name.lastIndexOf('.')
             val base = if (dot > 0) f.name.substring(0, dot) else f.name
             val ext = if (dot > 0) f.name.substring(dot) else ""
             var i = 1
             while (true) {
                 val c = File(f.parentFile, "$base ($i)$ext")
-                if (!c.exists()) return c
+                if (!taken(c)) return c
                 i++
             }
         }
