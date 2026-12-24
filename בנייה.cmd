@@ -6,6 +6,9 @@ rem לפני כל גרסה חדשה: להגדיל את versionCode ו-versionNam
 rem קודם Android: תוכנת Windows נושאת בתוכה את ה-APK, כדי לעדכן את הטלפון בלי אינטרנט, ואת הדף שיוצר אפליקציה מאתר (maker).
 set "ROOT=%~dp0"
 set "DST=C:\src\btbridge-build"
+rem כשלצד תיקיית הקוד יש "גרסאות ישנות", הגרסה המוכנה מועתקת בסוף גם לתיקייה שמעליה. אחרת הכול נשאר כאן.
+set "OUT=%ROOT%"
+if exist "%ROOT%..\גרסאות ישנות\" for %%i in ("%ROOT%..") do set "OUT=%%~fi\"
 
 echo === Android ===
 robocopy "%ROOT%android\app" "%DST%\app" /MIR /XD build /NFL /NDL /NJH /NJS >nul
@@ -36,11 +39,16 @@ if errorlevel 1 (echo בניית Windows נכשלה & exit /b 1)
 copy /Y "%ROOT%windows\publish\BtBridge.exe" "%ROOT%BtBridge.exe" >nul
 if errorlevel 1 (echo BtBridge.exe פתוח עכשיו ולכן לא הוחלף. סגור אותו: ליד השעון - יציאה, ואז הרץ שוב. הגרסה החדשה נמצאת ב-windows\publish & exit /b 1)
 
+rem ה-EXE ראשון: אם הוא פתוח ולא הוחלף, גם שאר הקבצים נשארים מהגרסה הקודמת.
+if not "%OUT%"=="%ROOT%" copy /Y "%ROOT%BtBridge.exe" "%OUT%BtBridge.exe" >nul
+if errorlevel 1 (echo BtBridge.exe פתוח עכשיו, ולכן התיקייה הראשית לא עודכנה. סגור אותו: ליד השעון - יציאה, ואז הרץ שוב. הגרסה החדשה נמצאת בתיקיית הקוד & exit /b 1)
+if not "%OUT%"=="%ROOT%" for %%f in (BtBridge.apk BtBridge-Chat.apk BtBridge-Mail.apk "יצירת אפליקציה מאתר.html" "אפליקציה דרך המחשב.html") do copy /Y "%ROOT%%%~f" "%OUT%%%~f" >nul
+
 echo.
 echo מוכן:
-echo   %ROOT%BtBridge.exe
-echo   %ROOT%BtBridge.apk
-echo   %ROOT%BtBridge-Chat.apk
-echo   %ROOT%BtBridge-Mail.apk
-echo   %ROOT%יצירת אפליקציה מאתר.html
-echo   %ROOT%אפליקציה דרך המחשב.html
+echo   %OUT%BtBridge.exe
+echo   %OUT%BtBridge.apk
+echo   %OUT%BtBridge-Chat.apk
+echo   %OUT%BtBridge-Mail.apk
+echo   %OUT%יצירת אפליקציה מאתר.html
+echo   %OUT%אפליקציה דרך המחשב.html
