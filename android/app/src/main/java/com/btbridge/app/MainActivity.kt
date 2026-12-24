@@ -851,7 +851,7 @@ private fun TransfersScreen(onBack: () -> Unit) {
     Scaffold(topBar = {
         TopAppBar(title = { Text("העברות") },
             navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "חזור") } },
-            actions = { TextButton(onClick = { b.clearFinished() }) { Text("נקה שהסתיימו") } })
+            actions = { TextButton(onClick = { b.clearFinished() }) { Text("נקה") } })
     }) { pad ->
         if (list.isEmpty()) Text("אין העברות.", Modifier.padding(pad).padding(16.dp))
         LazyColumn(Modifier.padding(pad)) {
