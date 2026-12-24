@@ -36,7 +36,24 @@ final class Notifier {
             n.enableVibration(x[0].contains("v_"));
             nm(c).createNotificationChannel(n);
         }
+        nm(c).createNotificationChannel(new NotificationChannel(FAILED, "הודעות שלא נשלחו", NotificationManager.IMPORTANCE_DEFAULT));
     }
+
+    private static final String FAILED = "failed";
+
+    /** הודעה שחיכתה, ולא נשלחה. לחיצה פותחת את הדואר היוצא. */
+    static void failed(Context c, JSONObject mail, String err) {
+        String s = mail.optString("s"), text = (Prefs.preview(c) ? (s.isEmpty() ? "(ללא נושא)" : s) + "\n" : "") + err;
+        Notification.Builder b = Build.VERSION.SDK_INT >= 26 ? new Notification.Builder(c, FAILED) : new Notification.Builder(c);
+        Intent open = new Intent(c, MainActivity.class).setFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP).putExtra("acc", mail.optString("acc")).putExtra("box", Folder.OUTBOX);
+        b.setSmallIcon(R.drawable.ic_email).setContentTitle("ההודעה לא נשלחה").setContentText(text).setStyle(new Notification.BigTextStyle().bigText(text)).setAutoCancel(true)
+                .setContentIntent(PendingIntent.getActivity(c, FAILED.hashCode(), open, flags()));
+        if (Build.VERSION.SDK_INT >= 21) b.setColor(0xFF0B57D0).setCategory(Notification.CATEGORY_ERROR).setVisibility(Notification.VISIBILITY_PRIVATE);
+        nm(c).notify(FAILED, 2, b.build());
+    }
+
+    /** הדואר היוצא נפתח: רואים בו מה לא נשלח. */
+    static void seen(Context c) { nm(c).cancel(FAILED, 2); }
 
     /** שורות שהגיעו עכשיו מהמחשב: מתריע על מה שחדש ולא נקרא, ומסיר התראות של מה שכבר נקרא. */
     static void news(Context c, Store.Account a, List<JSONObject> rows) {

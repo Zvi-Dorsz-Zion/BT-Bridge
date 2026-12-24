@@ -49,9 +49,11 @@ public final class ActionReceiver extends BroadcastReceiver {
         for (int i = 0; i < m.length(); i++) if (!m.optJSONObject(i).optString("f").equalsIgnoreCase(a.key) && !Store.hasLabel(m.optJSONObject(i), "^r")) last = m.optJSONObject(i);
         if (last == null) return;
         String s = row.optString("s");
+        boolean ready = MailLink.ready(a.key), held = !ready && !Prefs.autoSend(c);
+        if (!ready) MailLink.toast(c, held ? "אין חיבור למחשב. התשובה מחכה ב\"דואר יוצא\", ולא תישלח לבד" : "התשובה " + MailLink.when());
         try {
             JSONObject full = st.message(last.optString("id"));
-            st.outAdd(new JSONObject().put("t", "send").put("key", UUID.randomUUID().toString()).put("acc", a.key).put("kind", "reply").put("state", "wait").put("at", System.currentTimeMillis())
+            st.outAdd(new JSONObject().put("t", "send").put("key", UUID.randomUUID().toString()).put("acc", a.key).put("kind", "reply").put("state", held ? "held" : "wait").put("at", System.currentTimeMillis())
                     .put("to", new JSONArray().put(new JSONArray().put(last.optString("f")).put(last.optString("n")))).put("s", s.matches("(?i)re:.*") ? s : "Re: " + s)
                     .put("h", "<div dir=\"auto\">" + Ui.html(text).replace("\n", "<br>") + "</div>").put("th", row.optString("th")).put("re", last.optString("id"))
                     .put("smtp", full == null ? "" : full.optString("smtp")));

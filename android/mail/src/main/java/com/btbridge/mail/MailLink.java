@@ -27,9 +27,12 @@ import java.io.FileOutputStream;
 import java.io.IOException;
 import java.lang.ref.WeakReference;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -60,6 +63,12 @@ final class MailLink implements BridgeChannel.Listener, BridgeLink.Listener, Bri
     private int next;
 
     private volatile boolean ok;
+    /** החשבונות שמחוברים עכשיו במחשב. השני עשוי להיטען אחרי הראשון. */
+    private volatile Set<String> okAccounts = Collections.emptySet();
+    /** כמה פעמים ברצף המחשב לא הצליח לשלוח בגלל תקלה שתעבור: כל פעם מנסים קצת אחר כך. */
+    private volatile int waits;
+    /** כמה ניסיונות לתקלה שאולי תעבור, וכמה כשאין אינטרנט במחשב (בערך לילה שלם). */
+    private static final int TRIES = 5, TRIES_OFFLINE = 200;
     private volatile String msg = "", loginUrl = "";
     volatile JSONArray pending = new JSONArray();
 
@@ -78,6 +87,15 @@ final class MailLink implements BridgeChannel.Listener, BridgeLink.Listener, Bri
     // ---------------------------------------------------------------- מצב
 
     static boolean ready() { return self.channel.isOpen() && self.ok; }
+    /** החשבון הזה מחובר במחשב, ואפשר לשלוח ממנו עכשיו. */
+    static boolean ready(String acc) { MailLink s = self; return s != null && s.channel.isOpen() && s.ok && s.okAccounts.contains(acc); }
+
+    /** מתי תישלח הודעה שמחכה, במשפט אחד. */
+    static String when() {
+        BridgeState s = bridge();
+        if (self.channel.isOpen()) return "תישלח כשהמחשב יתחבר לג'ימייל";
+        return s.code >= BridgeState.NO_COMPUTER && !s.background ? "תישלח כשהמחשב יתחבר והאפליקציה פתוחה" : "תישלח כשהמחשב יתחבר";
+    }
     static BridgeState bridge() { return self.link.state(); }
 
     /** מה מפריע עכשיו, במשפט אחד, או null כשהכול עובד. */
@@ -137,6 +155,8 @@ final class MailLink implements BridgeChannel.Listener, BridgeLink.Listener, Bri
     @Override
     public void onOpen(BridgeChannel c) {
         ok = false;
+        okAccounts = Collections.emptySet();
+        waits = 0;
         msg = loginUrl = "";
         c.send("{\"t\":\"sync\"}");
         linkChanged();
@@ -145,6 +165,9 @@ final class MailLink implements BridgeChannel.Listener, BridgeLink.Listener, Bri
     @Override
     public void onClosed(BridgeChannel c, String why) {
         ok = false;
+        okAccounts = Collections.emptySet();
+        main.removeCallbacks(again);
+        Store.get(app).outHold();
         List<Reply> all;
         synchronized (waiting) { all = new ArrayList<>(waiting.values()); waiting.clear(); }
         main.post(() -> { for (Reply r : all) r.got(null, "החיבור למחשב נותק"); });
@@ -159,19 +182,22 @@ final class MailLink implements BridgeChannel.Listener, BridgeLink.Listener, Bri
             case "answer": {
                 Reply r;
                 synchronized (waiting) { r = waiting.remove(o.optInt("id")); }
+                if (r instanceof Waiter) ((Waiter) r).code = o.optString("code");
                 if (r != null) main.post(() -> { if (o.optBoolean("ok")) r.got(o, null); else r.got(null, o.optString("err", "שגיאה")); });
                 break;
             }
             case "status": {
-                boolean was = ok;
+                JSONArray a = o.optJSONArray("accounts");
+                Set<String> now = new HashSet<>();
+                for (int i = 0; a != null && i < a.length(); i++) if (a.optJSONObject(i) != null && a.optJSONObject(i).optBoolean("ok")) now.add(a.optJSONObject(i).optString("k"));
+                okAccounts = now;
                 ok = o.optBoolean("ok");
                 msg = o.optString("msg");
                 loginUrl = o.optString("login");
                 pending = o.optJSONArray("pending") == null ? new JSONArray() : o.optJSONArray("pending");
-                JSONArray a = o.optJSONArray("accounts");
                 if (a != null && a.length() > 0) st.setAccounts(a, pending.length() == 0);
                 linkChanged();
-                if (ok && !was) flush();
+                if (ok) flush();
                 break;
             }
             case "rows": {
@@ -219,14 +245,23 @@ final class MailLink implements BridgeChannel.Listener, BridgeLink.Listener, Bri
         if (r != null) r.got(null, err);
     }
 
+    /** מי שמחכה לתשובה, וצריך לדעת גם איזו תקלה זו. */
+    private abstract static class Waiter implements Reply { volatile String code = ""; }
+
+    private static final class Failed extends IOException {
+        final String code;
+        Failed(String code, String why) { super(why); this.code = code; }
+    }
+
     /** כמו {@link #ask}, ומחכה. לא מהתהליכון הראשי. */
     private JSONObject wait(String t, JSONObject o) throws IOException {
         CountDownLatch done = new CountDownLatch(1);
         JSONObject[] got = new JSONObject[1];
         String[] why = {"המחשב לא ענה בזמן"};
-        request(t, o, (a, err) -> { got[0] = a; if (err != null) why[0] = err; done.countDown(); });
+        Waiter w = new Waiter() { @Override public void got(JSONObject a, String err) { got[0] = a; if (err != null) why[0] = err; done.countDown(); } };
+        request(t, o, w);
         try { done.await(6, TimeUnit.MINUTES); } catch (InterruptedException e) { throw new IOException("בוטל"); }
-        if (got[0] == null) throw new IOException(why[0]);
+        if (got[0] == null) throw new Failed(w.code, why[0]);
         return got[0];
     }
 
@@ -237,12 +272,14 @@ final class MailLink implements BridgeChannel.Listener, BridgeLink.Listener, Bri
     /** מבצע פעולות ושולח דואר שמחכים, לפי הסדר, אם יש חיבור. */
     static void flush() { MailLink s = self; if (s != null) s.work.execute(s::flushNow); }
 
+    private final Runnable again = MailLink::flush;
+
     private void flushNow() {
         Store st = Store.get(app);
         for (JSONObject a; ready() && (a = st.nextAct()) != null; ) {
             try { wait("act", a); }
             catch (IOException e) {
-                if (!ready()) return; // נשאר, ויבוצע כשיחזור החיבור
+                if (!ready(a.optString("acc"))) continue; // נשאר, ויבוצע כשיחזור החיבור
                 String why = e.getMessage();
                 main.post(() -> toast(app, "הפעולה לא בוצעה: " + why));
                 poll();
@@ -252,7 +289,7 @@ final class MailLink implements BridgeChannel.Listener, BridgeLink.Listener, Bri
         long soon = Long.MAX_VALUE;
         for (JSONObject o : st.outAll()) {
             if (!ready()) return;
-            if (!o.optString("state").equals("wait")) continue;
+            if (!o.optString("state").equals("wait") || !ready(o.optString("acc"))) continue;
             long left = o.optLong("at") - System.currentTimeMillis();
             if (left > 0) { soon = Math.min(soon, left); continue; }
             sendOne(st, o);
@@ -272,17 +309,30 @@ final class MailLink implements BridgeChannel.Listener, BridgeLink.Listener, Bri
                 JSONObject f = files.getJSONObject(i);
                 if (f.has("path")) upload(o, f);
             }
-            JSONObject a = wait(o.optString("t"), o);
+            wait(o.optString("t"), o);
+            waits = 0;
             st.outRemove(o);
             boolean draft = o.optString("t").equals("draft");
             if (!draft) { st.met(o.optJSONArray("to")); st.met(o.optJSONArray("cc")); st.met(o.optJSONArray("bcc")); }
             for (int i = 0; files != null && i < files.length(); i++) if (files.getJSONObject(i).has("path")) new File(files.getJSONObject(i).getString("path")).delete();
             main.post(() -> { toast(app, draft ? "הטיוטה נשמרה" : "ההודעה נשלחה"); for (Listener l : new ArrayList<>(listeners)) l.onLinkChanged(); });
         } catch (IOException | JSONException e) {
-            boolean later = !ready();
-            try { o.put("state", later ? "wait" : "failed").put("err", later ? "" : e.getMessage()); } catch (JSONException ignored) { }
+            String code = e instanceof Failed ? ((Failed) e).code : "";
+            // המחשב כאן, והתקלה תעבור לבד: אין אינטרנט, או שהדפדפן והחשבון עוד מתאוששים
+            boolean here = ready(o.optString("acc")), passes = code.equals("offline") || code.equals("slow") || code.equals("busy"), draft = o.optString("t").equals("draft");
+            int tries = here ? o.optInt("tries") + 1 : o.optInt("tries");
+            boolean later = !here || passes && tries < (code.equals("offline") ? TRIES_OFFLINE : TRIES);
+            String wait = draft || o.optBoolean("asked") || Prefs.autoSend(app) ? "wait" : "held";
+            try { o.put("tries", later ? tries : 0).put("err", later ? "" : e.getMessage()).put("state", later ? wait : "failed"); } catch (JSONException ignored) { }
             st.outChanged();
-            if (!later) main.post(() -> toast(app, (o.optString("t").equals("draft") ? "הטיוטה לא נשמרה: " : "ההודעה לא נשלחה: ") + e.getMessage()));
+            if (later && here) {
+                main.removeCallbacks(again);
+                main.postDelayed(again, Math.min(300_000, 10_000L << Math.min(5, waits++)));
+            }
+            if (!later) main.post(() -> {
+                if (!draft && listeners.isEmpty()) Notifier.failed(app, o, e.getMessage());
+                else toast(app, (draft ? "הטיוטה לא נשמרה: " : "ההודעה לא נשלחה: ") + e.getMessage());
+            });
         }
     }
 
@@ -295,9 +345,10 @@ final class MailLink implements BridgeChannel.Listener, BridgeLink.Listener, Bri
             do {
                 int n = 0;
                 for (int r; n < b.length && (r = in.read(b, n, b.length - n)) > 0; ) n += r;
-                wait("up", new JSONObject().put("acc", mail.optString("acc")).put("key", f.getString("key")).put("name", f.optString("n")).put("ty", f.optString("ty"))
+                JSONObject r = wait("up", new JSONObject().put("acc", mail.optString("acc")).put("key", f.getString("key")).put("name", f.optString("n")).put("ty", f.optString("ty"))
                         .put("off", at).put("data", Base64.encodeToString(b, 0, n, Base64.NO_WRAP)).put("end", at + n >= size));
-                at += n;
+                // המחשב כבר קיבל אותו בניסיון קודם
+                at = r.optBoolean("have") ? size : at + n;
                 f.put("sent", at);
                 Store.get(app).outChanged();
             } while (at < size);

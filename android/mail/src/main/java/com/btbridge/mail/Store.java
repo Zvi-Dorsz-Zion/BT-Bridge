@@ -67,7 +67,10 @@ final class Store {
     private final Set<String> readHere = new LinkedHashSet<>();
     /** כתובת, ואחריה השם. לפי הסדר: מי שהופיע לאחרונה בסוף. */
     private final LinkedHashMap<String, String> people = new LinkedHashMap<>();
-    /** דואר יוצא: [{key, acc, kind, …, state, at}]. */
+    /**
+     * דואר יוצא: [{key, acc, kind, …, state, at, asked, tries}]. state: ‏wait (מחכה, ויישלח לבד), held (ביקשו לא לשלוח לבד), sending
+     * או failed. asked: ביקשו במפורש לשלוח אותה כשיהיה חיבור, גם כשההגדרה כבויה.
+     */
     private final List<JSONObject> out = new ArrayList<>();
     /** פעולות שעוד לא בוצעו בג'ימייל, לפי הסדר. */
     private final List<JSONObject> acts = new ArrayList<>();
@@ -387,7 +390,8 @@ final class Store {
         changed();
     }
 
-    synchronized JSONObject nextAct() { return acts.isEmpty() ? null : acts.get(0); }
+    /** הפעולה הבאה, מאלה שהחשבון שלהן כבר מחובר במחשב. */
+    synchronized JSONObject nextAct() { for (JSONObject o : acts) if (MailLink.ready(o.optString("acc"))) return o; return null; }
     void actDone(JSONObject o) { synchronized (this) { acts.remove(o); dirty = true; } changed(); }
 
     // ---------------------------------------------------------------- דואר יוצא
@@ -402,6 +406,27 @@ final class Store {
     void outAdd(JSONObject o) { synchronized (this) { out.add(o); dirty = true; } changed(); }
     /** false: כבר איננו שם, למשל כי נשלח. */
     boolean outRemove(JSONObject o) { boolean was; synchronized (this) { was = out.remove(o); dirty = true; } changed(); return was; }
+    /** מוציא מהדואר היוצא, לעריכה או למחיקה. false: היא כבר נשלחת, או נשלחה. */
+    boolean outTake(JSONObject o) {
+        synchronized (o) {
+            if (o.optString("state").equals("sending")) return false;
+            try { o.put("state", "back"); } catch (JSONException ignored) { }
+        }
+        return outRemove(o);
+    }
+
+    /** כשההגדרה "לשלוח לבד" כבויה: מה שמחכה ולא ביקשו עליו במפורש נשאר בדואר היוצא. טיוטות נשמרות תמיד. */
+    void outHold() {
+        if (Prefs.autoSend(app)) return;
+        boolean any = false;
+        for (JSONObject o : outAll())
+            synchronized (o) {
+                if (!o.optString("state").equals("wait") || o.optString("t").equals("draft") || o.optBoolean("asked")) continue;
+                try { o.put("state", "held"); any = true; } catch (JSONException ignored) { }
+            }
+        if (any) outChanged();
+    }
+
     void outChanged() { synchronized (this) { dirty = true; } changed(); }
 
     // ---------------------------------------------------------------- אנשים
@@ -478,6 +503,7 @@ final class Store {
             for (int i = 0; p != null && i < p.length(); i++) people.put(p.optJSONArray(i).optString(0), p.optJSONArray(i).optString(1));
             // מה שהיה באמצע שליחה: אותו מזהה, ולכן לא יישלח פעמיים
             for (JSONObject x : out) if (x.optString("state").equals("sending")) x.put("state", "wait");
+            outHold();
         }
         File[] all = dir.listFiles((d, n) -> n.startsWith("acc_") && n.endsWith(".json"));
         for (File x : all == null ? new File[0] : all) {

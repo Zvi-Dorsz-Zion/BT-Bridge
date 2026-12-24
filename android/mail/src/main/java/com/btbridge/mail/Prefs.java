@@ -23,6 +23,8 @@ final class Prefs {
     static int images(Context c) { return sp(c).getInt("images", IMAGES_WIFI); }
     /** החלקה לצד: ארכיון, או מחיקה. */
     static boolean swipeDeletes(Context c) { return sp(c).getBoolean("swipeDeletes", false); }
+    /** הודעה שנכתבה בלי חיבור נשלחת לבד כשהמחשב מתחבר. כשזה כבוי, היא מחכה בדואר היוצא. */
+    static boolean autoSend(Context c) { return sp(c).getBoolean("autoSend", true); }
     static String signature(Context c) { return sp(c).getString("signature", ""); }
     /** 0 = לפי המערכת, 1 = בהיר, 2 = כהה */
     static int theme(Context c) { return sp(c).getInt("theme", 0); }

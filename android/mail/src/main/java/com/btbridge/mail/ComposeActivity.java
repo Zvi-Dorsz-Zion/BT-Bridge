@@ -34,7 +34,7 @@ import java.util.List;
 import java.util.UUID;
 
 /** כתיבה: הודעה חדשה, תשובה, העברה או המשך של טיוטה. במראה של ג'ימייל. */
-public final class ComposeActivity extends Screen {
+public final class ComposeActivity extends Screen implements MailLink.Listener {
     private static final long MAX = 25L * 1024 * 1024;
     /** הודעה שחזרה מהדואר היוצא, בדרך למסך הזה. */
     private static JSONObject back;
@@ -75,6 +75,17 @@ public final class ComposeActivity extends Screen {
         filling = false;
         base = written();
         look();
+    }
+
+    @Override protected void onStart() { super.onStart(); MailLink.listen(this, true); if (send != null && acc != null) sendIcon(); }
+    @Override protected void onStop() { super.onStop(); MailLink.listen(this, false); }
+    @Override public void onLinkChanged() { sendIcon(); }
+
+    /** בלי חיבור: שעון על כפתור השליחה, כדי לדעת מראש שההודעה תחכה. */
+    private void sendIcon() {
+        boolean ready = MailLink.ready(acc.key);
+        send.setImageResource(ready ? R.drawable.ic_send : R.drawable.ic_schedule_send);
+        send.setContentDescription(ready ? "שליחה" : Prefs.autoSend(this) ? "שליחה כשהמחשב יתחבר" : "שמירה בדואר היוצא");
     }
 
     private String written() { return to.json() + "|" + cc.json() + bcc.json() + "|" + subject.getText() + "|" + body.getText(); }
@@ -184,6 +195,7 @@ public final class ComposeActivity extends Screen {
 
     private void look() {
         from.setText(acc.key);
+        sendIcon();
         touched();
         quoteDots.setVisibility(mail.optString("q").isEmpty() ? View.GONE : View.VISIBLE);
         quoteDots.setBackground(Ui.press(Ui.round(quoteOn ? Ui.CHIP : 0, Ui.dp(this, 8)), Ui.dp(this, 8)));
@@ -416,7 +428,7 @@ public final class ComposeActivity extends Screen {
         String text = body.getText().toString();
         try {
             mail.put("t", t).put("acc", acc.key).put("to", to.json()).put("cc", cc.json()).put("bcc", bcc.json()).put("s", subject.getText().toString().trim()).put("text", text)
-                    .put("h", html(text)).put("files", new JSONArray(files)).put("quoteOn", quoteOn).put("state", "wait").put("err", "");
+                    .put("h", html(text)).put("files", new JSONArray(files)).put("quoteOn", quoteOn).put("state", "wait").put("err", "").put("asked", false).put("tries", 0);
             JSONObject o = new JSONObject(mail.toString());
             // הציטוט נשמר בצד גם כשהוא לא נשלח, למקרה שחוזרים לעריכה
             o.put("kept", mail.optString("q"));
@@ -441,7 +453,8 @@ public final class ComposeActivity extends Screen {
 
     private void sendNow() {
         JSONObject o = collect("send");
-        try { o.put("at", System.currentTimeMillis() + MailLink.UNDO); } catch (JSONException ignored) { }
+        boolean held = !MailLink.ready(acc.key) && !Prefs.autoSend(this);
+        try { o.put("at", System.currentTimeMillis() + MailLink.UNDO).put("state", held ? "held" : "wait"); } catch (JSONException ignored) { }
         over = true;
         st.outAdd(o);
         MailLink.flush();

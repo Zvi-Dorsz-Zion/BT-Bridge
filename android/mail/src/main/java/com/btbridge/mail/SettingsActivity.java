@@ -74,6 +74,7 @@ public final class SettingsActivity extends Screen implements MailLink.Listener,
         choice("החלקה לצד ברשימה", new String[]{"ארכיון", "מחיקה"}, Prefs.swipeDeletes(this) ? 1 : 0, i -> Prefs.set(this, "swipeDeletes", i == 1));
 
         section("כתיבה");
+        toggle("לשלוח לבד כשהמחשב מתחבר", "הודעה שנכתבה בלי חיבור. כשזה כבוי, היא מחכה ב\"דואר יוצא\" עד שלוחצים עליה ובוחרים לשלוח", "autoSend", Prefs.autoSend(this));
         row("חתימה", Prefs.signature(this).isEmpty() ? "אין" : Prefs.signature(this), this::signature);
 
         section("כללי");

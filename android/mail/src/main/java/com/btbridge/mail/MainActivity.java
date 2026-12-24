@@ -92,9 +92,10 @@ public final class MainActivity extends Screen implements Store.Listener, MailLi
     private void from(Intent i) {
         if (i == null) return;
         String acc = i.getStringExtra("acc"), sent = i.getStringExtra("sent");
-        if (acc != null && st.account(acc) != null) { Prefs.set(this, "account", acc); go(Folder.PRIMARY); }
+        if (acc != null && st.account(acc) != null) { Prefs.set(this, "account", acc); go(Folder.OUTBOX.equals(i.getStringExtra("box")) ? Folder.of(Folder.OUTBOX, new ArrayList<>()) : Folder.PRIMARY); }
         if (sent != null) undoSend(sent);
         i.removeExtra("sent");
+        i.removeExtra("box");
         i.removeExtra("acc");
     }
 
@@ -265,6 +266,7 @@ public final class MainActivity extends Screen implements Store.Listener, MailLi
 
     private void go(Folder f) {
         folder = f;
+        if (f.q.equals(Folder.OUTBOX)) Notifier.seen(this);
         selected.clear();
         failed = null;
         loading = false;
@@ -353,7 +355,8 @@ public final class MainActivity extends Screen implements Store.Listener, MailLi
             for (int i = 0; t != null && i < t.length(); i++) to += (i > 0 ? ", " : "") + (t.optJSONArray(i).optString(1).isEmpty() ? t.optJSONArray(i).optString(0) : t.optJSONArray(i).optString(1));
             try {
                 l.add(new JSONObject().put("th", "out:" + o.optString("key")).put("s", o.optString("s")).put("t", o.optLong("at"))
-                        .put("sn", state.equals("failed") ? "לא נשלחה: " + o.optString("err") : state.equals("sending") ? "נשלחת עכשיו…" : "מחכה לשליחה")
+                        .put("sn", state.equals("failed") ? "לא נשלחה: " + o.optString("err") : state.equals("sending") ? "נשלחת עכשיו…" : state.equals("held") ? "לא תישלח לבד"
+                                : !MailLink.ready(a.key) ? MailLink.when() : o.optInt("tries") > 0 ? "עוד לא נשלחה. המחשב ינסה שוב" : "מחכה לשליחה")
                         .put("m", new JSONArray().put(new JSONObject().put("id", o.optString("key")).put("f", to).put("n", "אל: " + to).put("l", new JSONArray()))));
             } catch (JSONException ignored) { }
         }
@@ -434,14 +437,27 @@ public final class MainActivity extends Screen implements Store.Listener, MailLi
         for (JSONObject o : st.outAll()) {
             if (!o.optString("key").equals(key)) continue;
             if (o.optString("state").equals("sending")) { MailLink.toast(this, "ההודעה נשלחת עכשיו"); return; }
+            boolean ready = MailLink.ready(o.optString("acc")), waits = o.optString("state").equals("wait");
+            List<String> names = new ArrayList<>();
+            List<Runnable> does = new ArrayList<>();
+            if (ready || !waits) { names.add(ready ? "שליחה עכשיו" : "לשלוח כשהמחשב יתחבר"); does.add(() -> outSet(o, "wait")); }
+            if (waits) { names.add("לא לשלוח לבד"); does.add(() -> outSet(o, "held")); }
+            names.add("עריכה"); does.add(() -> { if (st.outTake(o)) ComposeActivity.again(this, o); else MailLink.toast(this, "ההודעה כבר נשלחת"); });
+            names.add("ביטול ומחיקה"); does.add(() -> { if (!st.outTake(o)) MailLink.toast(this, "ההודעה כבר נשלחת"); });
             new AlertDialog.Builder(this).setTitle(o.optString("s").isEmpty() ? "(ללא נושא)" : o.optString("s"))
-                    .setItems(new String[]{"לנסות לשלוח עכשיו", "עריכה", "מחיקה"}, (d, i) -> {
-                        if (i == 0) { try { o.put("state", "wait").put("at", 0); } catch (JSONException ignored) { } st.outChanged(); MailLink.flush(); if (!MailLink.ready()) MailLink.toast(this, "תישלח כשיהיה חיבור למחשב"); }
-                        else if (i == 1) { if (st.outRemove(o)) ComposeActivity.again(this, o); }
-                        else st.outRemove(o);
-                    }).show();
+                    .setItems(names.toArray(new String[0]), (d, i) -> does.get(i).run()).show();
             return;
         }
+    }
+
+    /** wait: לשלוח עכשיו, או כשהמחשב יתחבר. held: לא לשלוח לבד. */
+    private void outSet(JSONObject o, String state) {
+        synchronized (o) {
+            if (o.optString("state").equals("sending") || o.optString("state").equals("back")) { MailLink.toast(this, "ההודעה כבר נשלחת"); return; }
+            try { o.put("state", state).put("at", state.equals("wait") ? 0 : o.optLong("at")).put("asked", state.equals("wait")).put("tries", 0).put("err", ""); } catch (JSONException ignored) { }
+        }
+        st.outChanged();
+        MailLink.flush();
     }
 
     // ---------------------------------------------------------------- בחירה ופעולות
@@ -568,14 +584,13 @@ public final class MainActivity extends Screen implements Store.Listener, MailLi
     }
 
     private void undoSend(String key) {
-        snack(MailLink.ready() ? "שולח…" : "תישלח כשיהיה חיבור למחשב", "ביטול", () -> {
+        JSONObject mine = null;
+        for (JSONObject o : st.outAll()) if (o.optString("key").equals(key)) mine = o;
+        boolean held = mine != null && mine.optString("state").equals("held");
+        snack(held ? "נשמרה ב\"דואר יוצא\", ולא תישלח לבד" : mine == null || MailLink.ready(mine.optString("acc")) ? "שולח…" : MailLink.when(), "ביטול", () -> {
             for (JSONObject o : st.outAll()) {
                 if (!o.optString("key").equals(key)) continue;
-                synchronized (o) {
-                    if (!o.optString("state").equals("wait")) break;
-                    try { o.put("state", "back"); } catch (JSONException ignored) { }
-                }
-                st.outRemove(o);
+                if (!st.outTake(o)) break;
                 ComposeActivity.again(this, o);
                 return;
             }
