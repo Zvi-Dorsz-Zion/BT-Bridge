@@ -553,10 +553,11 @@ public sealed class Bridge : IRequestHandler
                         if (req["pc"]?.GetValue<string>() is { } pc)
                             b = await EverydayBrowser.ViewAsync(pc, req["tab"]?.GetValue<int>(), req["copy"]?.GetValue<bool>() == true, Settings.BrowserHome, vw, vh,
                                 touch: req["touch"]?.GetValue<bool>() == true, ui: ui, sites: new SiteChoices(Settings.IsMobileSite, Settings.SetMobileSite),
-                                live: req["live"]?.GetValue<bool>() == true);
+                                live: req["live"]?.GetValue<bool>() == true, ask: req["ask"]?.GetValue<bool>() == true);
                         else b = await RemoteBrowser.StartAsync(Settings.Browser, Settings.DownloadDir, Settings.BrowserHome, vw, vh,
                             touch: req["touch"]?.GetValue<bool>() == true, withTabs: req["tabs"]?.GetValue<bool>() == true,
-                            ui: ui, sites: new SiteChoices(Settings.IsMobileSite, Settings.SetMobileSite), live: req["live"]?.GetValue<bool>() == true);
+                            ui: ui, sites: new SiteChoices(Settings.IsMobileSite, Settings.SetMobileSite), live: req["live"]?.GetValue<bool>() == true,
+                            ask: req["ask"]?.GetValue<bool>() == true);
                     }
                     catch { s.ForgetCancel(id); throw; }
                     src = new ScreenSource(s, id, b, b, Codec, req) { Program = req["pc"] != null ? "הדפדפן הרגיל" : "דפדפן נפרד", Owned = b };

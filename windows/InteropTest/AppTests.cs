@@ -383,6 +383,12 @@ static class AppTests
                         + "<select id=s style='top:110px' onchange=\"document.title='chose '+s.value\"><option>one<option>two<option disabled>three</select>"
                         + $"<iframe src='{other}/frame' style='top:160px;height:80px'></iframe><div style='height:2500px'></div><input id=low style='top:600px'>";
                     break;
+                case "/ask":
+                    body = head + "<title>ask</title><style>body{margin:0}input{position:absolute;left:10px;width:300px;height:40px}</style>"
+                        + "<input type=file id=f multiple accept='image/*,.txt' style='top:10px' onchange=\"document.title='files '+[...f.files].map(x=>x.name+x.size)\" oncancel=\"document.title='gave up'\">"
+                        + "<input type=date id=d min=2026-01-01 style='top:60px' onchange=\"document.title='date '+d.value\">"
+                        + "<input type=time id=t required style='top:110px' onchange=\"document.title='time '+t.value\">";
+                    break;
                 case "/frame": body = head + "<body style='margin:0'><input style='width:200px;height:40px'>"; break;
                 case "/draw": body = head + "<title>draw</title><div id=d style='height:600px'></div><script>d.addEventListener('touchmove',function(e){e.preventDefault()},{passive:false})</script>"; break;
                 case "/find": body = head + "<title>find</title><p>ש<b>לו</b>ם עולם<p>שָׁלוֹם רב<p hidden>שלום<div style='height:3000px'></div><p>סוף  שלום"; break;
@@ -424,7 +430,7 @@ static class AppTests
         try
         {
             b = await RemoteBrowser.StartAsync(prefer, dir, at + "/form", 400, 700, touch: true, withTabs: true, ui: true,
-                sites: new SiteChoices(phones.Contains, (s, on) => { if (on) phones.Add(s); else phones.Remove(s); }));
+                sites: new SiteChoices(phones.Contains, (s, on) => { if (on) phones.Add(s); else phones.Remove(s); }), ask: true);
             JsonArray tabs = new();
             b.TabsChanged += t => tabs = t;
             b.PageNews += o => { lock (news) news.Add(o); };
@@ -465,6 +471,37 @@ static class AppTests
             Check("WEB-LIST", items?.Count == 3 && items[1]!["t"]!.GetValue<string>() == "two" && items[2]!["off"]!.GetValue<bool>());
             Send("pick", o => o["i"] = 1);
             Check("WEB-LIST-PICK", Wait(() => Title() == "chose two"));
+
+            // The page asks for a file, and for a date.
+            Open("/ask");
+            Forget();
+            Touch("click", 50, 30);
+            Wait(() => Last("file") != null);
+            var asked = Last("file")?["file"];
+            var to = asked?["to"]?.GetValue<string>() ?? "";
+            Check("WEB-FILE", asked?["many"]!.GetValue<bool>() == true && asked["accept"]!.GetValue<string>() == "image/*,.txt" && Directory.Exists(to), asked?.ToJsonString() ?? "");
+            if (to.Length > 0)
+            {
+                File.WriteAllText(Path.Combine(to, "קובץ.txt"), "12345");
+                Send("file-pick", o => { o["id"] = asked!["id"]!.GetValue<int>(); o["files"] = new JsonArray(Path.Combine(to, "קובץ.txt")); });
+            }
+            Check("WEB-FILE-GIVEN", Wait(() => Title() == "files קובץ.txt5"), Title());
+            Forget();
+            Touch("click", 50, 30);
+            Wait(() => Last("file") != null);
+            Send("file-pick", o => o["id"] = Last("file")?["file"]?["id"]?.GetValue<int>() ?? 0);
+            Check("WEB-FILE-CANCELLED", Wait(() => Title() == "gave up"), Title());
+            Touch("click", 50, 80);
+            Wait(() => Last("date") != null);
+            Check("WEB-DATE", Last("date")?["date"] is JsonObject day && day["k"]!.GetValue<string>() == "date" && day["min"]!.GetValue<string>() == "2026-01-01" && !day["need"]!.GetValue<bool>());
+            Send("date", o => o["v"] = "2026-12-24");
+            Check("WEB-DATE-GIVEN", Wait(() => Title() == "date 2026-12-24"), Title());
+            Forget();
+            Touch("click", 50, 130);
+            Check("WEB-TIME", Wait(() => Last("date")?["date"]?["k"]?.GetValue<string>() == "time" && Last("date")!["date"]!["need"]!.GetValue<bool>()));
+            Send("date", o => o["v"] = "13:05");
+            Check("WEB-TIME-GIVEN", Wait(() => Title() == "time 13:05"), Title());
+            Open("/form");
 
             // The phone's keyboard opened: the page gets shorter, and the field stays in view.
             Touch("click", 50, 620);

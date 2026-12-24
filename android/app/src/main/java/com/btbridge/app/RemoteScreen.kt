@@ -92,7 +92,9 @@ import com.btbridge.app.core.BrowserTab
 import com.btbridge.app.core.BrowserWay
 import com.btbridge.app.core.Choices
 import com.btbridge.app.core.CopyState
+import com.btbridge.app.core.DateAsk
 import com.btbridge.app.core.Download
+import com.btbridge.app.core.FileAsk
 import com.btbridge.app.core.Found
 import com.btbridge.app.core.Missing
 import com.btbridge.app.core.PageState
@@ -219,6 +221,9 @@ fun RemoteScreen(s: Session, target: RemoteTarget?, start: String? = null, sides
     var page by remember { mutableStateOf(PageState()) }
     var found by remember { mutableStateOf<Found?>(null) }
     var choices by remember { mutableStateOf<Choices?>(null) }
+    /** The page asks for a file, or for a date. */
+    var fileAsk by remember(client) { mutableStateOf<FileAsk?>(null) }
+    var dateAsk by remember(client) { mutableStateOf<DateAsk?>(null) }
     /** A file that just arrived on the computer. */
     var arrived by remember { mutableStateOf<Download?>(null) }
     /** How each tab looked when it was last seen, for the screen of tabs. */
@@ -404,6 +409,11 @@ fun RemoteScreen(s: Session, target: RemoteTarget?, start: String? = null, sides
                 ev.optJSONObject("page")?.let { page = PageState.of(it) }
                 ev.optJSONObject("find")?.let { found = Found.of(it) }
                 ev.optJSONObject("select")?.let { choices = Choices.of(it) }
+                ev.optJSONObject("file")?.let {
+                    if (it.optBoolean("err")) Toast.makeText(ctx, "הקובץ לא נמסר לאתר. אפשר לנסות שוב.", Toast.LENGTH_LONG).show()
+                    else fileAsk = FileAsk.of(it)
+                }
+                ev.optJSONObject("date")?.let { dateAsk = DateAsk.of(it) }
                 if (ev.has("edit")) { field = ev.optString("edit"); fieldNews++ }
                 if (ev.has("pull")) { pullAllowed = ev.optBoolean("pull"); if (!pullAllowed) pulled = 0f }
                 ev.optJSONObject("download")?.let {
@@ -429,6 +439,7 @@ fun RemoteScreen(s: Session, target: RemoteTarget?, start: String? = null, sides
                         // Another tab is shown from now on: the picture is still of the one before, and so are these.
                         if (now.any { it.id == before }) keepPicture(before)
                         choices = null
+                        dateAsk = null
                         finding = false
                         found = null
                         if (keyboardOfField) keyboard = false
@@ -495,7 +506,7 @@ fun RemoteScreen(s: Session, target: RemoteTarget?, start: String? = null, sides
                     when {
                         web -> {
                             val (vw, vh) = pageSize()
-                            put("browser", true).put("vw", vw).put("vh", vh).put("ui", true).put("touch", true).put("tabs", true)
+                            put("browser", true).put("vw", vw).put("vh", vh).put("ui", true).put("touch", true).put("tabs", true).put("ask", true)
                         }
                         isBrowser -> {
                             // The page is laid out for this phone's screen, as a phone browser would.
@@ -640,7 +651,8 @@ fun RemoteScreen(s: Session, target: RemoteTarget?, start: String? = null, sides
             if (BrowserPages.isWeb(from) && belongsFast(from, address) && now - (wentFast[here] ?: 0L) > 10_000) {
                 wentFast[here] = now
                 val only = seenTab?.child == true && tabs.size > 1
-                sides.openFast(seenTab?.url ?: address, tab.takeIf { !only })
+                // The list of tabs has only the beginning of a long address.
+                sides.openFast(pageUrl.takeIf { it.startsWith(address) } ?: seenTab?.url ?: address, tab.takeIf { !only })
                 Toast.makeText(ctx, "האתר נפתח במצב מהיר, " + whyThisWay(address), Toast.LENGTH_SHORT).show()
                 // This tab stays where it was. One that only led there has nothing to show.
                 if (only) client.input("tab-close", extra = { put("tab", tab) }) else client.input("back")
@@ -1292,6 +1304,20 @@ fun RemoteScreen(s: Session, target: RemoteTarget?, start: String? = null, sides
                     BrowserWay.LIVE -> if (copy != null && !copyState.on) { pictureFor.remove(seenPage.first); client.input("live", extra = { put("on", true) }) }
                     BrowserWay.AUTO -> {}
                 }
+            }
+        }
+        fileAsk?.let { ask ->
+            key(ask.id) {
+                FileAskDialog(s, ask) { files ->
+                    if (fileAsk === ask) fileAsk = null
+                    client.input("file-pick", extra = { put("id", ask.id).put("files", JSONArray(files)) })
+                }
+            }
+        }
+        dateAsk?.let { ask ->
+            DateAskDialog(ask) { v ->
+                dateAsk = null
+                if (v != null) client.input("date", extra = { put("v", v) })
             }
         }
         choices?.let { list ->

@@ -45,13 +45,24 @@ internal sealed class PageWatch
 
     private volatile Place? _main;
     /// <summary>Where the text field is that the keyboard is open for, and where the list is that the phone shows.</summary>
-    private volatile Place? _editor, _list;
+    private volatile Place? _editor, _list, _date;
+    /// <summary>The viewer can answer when the page asks for a file or a date.</summary>
+    private readonly bool _ask;
 
-    /// <param name="news">Gets {"edit":…}, {"select":…} or {"pull":…}, as they go to the viewer.</param>
+    /// <summary>A page that waits for files: the field in it, and the folder for what the viewer brings from elsewhere.</summary>
+    private sealed record Asked(int Id, string? Session, int Node, bool Many, string Folder);
+    private Asked? _files;
+    /// <summary>One count for all the tabs: the answer finds the one that asked, also when another is shown by then.</summary>
+    private static int _asked;
+    private readonly List<string> _folders = new();
+
+    /// <param name="news">Gets {"edit":…}, {"select":…}, {"pull":…}, {"file":…} or {"date":…}, as they go to the viewer.</param>
     /// <param name="shared">The tab is the user's own, and they may use it at the same time: what their mouse does is left alone.</param>
-    public PageWatch(BrowserConn tab, Action<JsonObject> news, bool shared = false)
+    /// <param name="ask">The viewer can answer when the page asks for a file or a date. Without it these stay as they were.</param>
+    public PageWatch(BrowserConn tab, Action<JsonObject> news, bool shared = false, bool ask = false)
     {
         _shared = shared;
+        _ask = ask;
         _tab = tab;
         _news = news;
     }
@@ -60,8 +71,12 @@ internal sealed class PageWatch
     {
         _tab.OnFrameEvent += OnEvent;
         _tab.Fire("Target.setAutoAttach", AttachToFrames());
+        if (AsksForFiles) _tab.Fire("Page.setInterceptFileChooserDialog", new JsonObject { ["enabled"] = true });
         await Install(null, _tab.Frame).ConfigureAwait(false);
     }
+
+    /// <summary>Not in the user's own tab: there the browser would stop opening its window for them too.</summary>
+    private bool AsksForFiles => _ask && !_shared;
 
     private static JsonObject AttachToFrames() => new() { ["autoAttach"] = true, ["waitForDebuggerOnStart"] = false, ["flatten"] = true };
 
@@ -89,6 +104,10 @@ internal sealed class PageWatch
                 // As in the page itself: accepted, or everything stays stuck where nobody can answer.
                 _ = Accept(session);
                 break;
+            case "Page.fileChooserOpened" when AsksForFiles:
+                // Without a field (a script that asks the browser itself) there is no way to answer, and the page sees it as cancelled.
+                if (p["backendNodeId"]?.GetValue<int>() is { } node) _ = AskForFiles(session, node, p["mode"]?.GetValue<string>() == "selectMultiple");
+                break;
             case "Runtime.bindingCalled":
                 if (p["name"]?.GetValue<string>() != World || p["executionContextId"]?.GetValue<int>() is not { } context) return;
                 if (JsonNode.Parse(p["payload"]?.GetValue<string>() ?? "") is JsonObject o) Said(new Place(session, context), o);
@@ -106,6 +125,7 @@ internal sealed class PageWatch
             else _editor = null;
         }
         if (o["select"] != null) _list = from;
+        if (o["date"] != null) _date = from;
         _news(o);
     }
 
@@ -117,6 +137,7 @@ internal sealed class PageWatch
             await _tab.Call("Target.setAutoAttach", AttachToFrames(), session).ConfigureAwait(false);
             var tree = await _tab.Call("Page.getFrameTree", null, session).ConfigureAwait(false);
             if (tree["frameTree"]?["frame"]?["id"]?.GetValue<string>() is { } id) await Install(session, id).ConfigureAwait(false);
+            if (AsksForFiles) await _tab.Call("Page.setInterceptFileChooserDialog", new JsonObject { ["enabled"] = true }, session).ConfigureAwait(false);
         }
         catch { } // the frame is already gone
     }
@@ -136,7 +157,7 @@ internal sealed class PageWatch
             if (session == null && frame == _tab.Frame) _main = new Place(null, context);
             await _tab.Call("Runtime.addBinding", new JsonObject { ["name"] = World, ["executionContextId"] = context }, session).ConfigureAwait(false);
             lock (_places) _places.Add(new Place(session, context));
-            await Run(new Place(session, context), (_shared ? "window.btbShared=1;" : "") + Script).ConfigureAwait(false);
+            await Run(new Place(session, context), (_shared ? "window.btbShared=1;" : "") + (_ask ? "window.btbAsk=1;" : "") + Script).ConfigureAwait(false);
         }
         catch { } // the frame went on to another page meanwhile, and that one gets its own
     }
@@ -192,6 +213,86 @@ internal sealed class PageWatch
         await Run(at, $"btbPick({index})").ConfigureAwait(false);
     }
 
+    /// <summary>The viewer chose this date or time ("" clears it), in the way the field itself writes it.</summary>
+    public async Task SetDate(string value)
+    {
+        if (_date is not { } at) return;
+        _date = null;
+        await Run(at, $"btbDate({JsonSerializer.Serialize(value)})").ConfigureAwait(false);
+    }
+
+    // ---------------------------------------------------------------- files that the page asks for
+
+    private async Task AskForFiles(string? session, int node, bool many)
+    {
+        try
+        {
+            var r = await _tab.Call("DOM.describeNode", new JsonObject { ["backendNodeId"] = node }, session).ConfigureAwait(false);
+            // Name, value, name, value…
+            var attrs = (r["node"]?["attributes"] as JsonArray)?.Select(x => x?.GetValue<string>() ?? "").ToList() ?? new();
+            string? Attr(string name) { for (int i = 0; i + 1 < attrs.Count; i += 2) if (attrs[i] == name) return attrs[i + 1]; return null; }
+            var folder = TempFiles.NewDir("לאתר");
+            Asked asked;
+            lock (_folders)
+            {
+                _folders.Add(folder);
+                _files = asked = new Asked(Interlocked.Increment(ref _asked), session, node, many, folder);
+            }
+            var accept = Attr("accept") ?? "";
+            var o = new JsonObject { ["id"] = asked.Id, ["many"] = many, ["accept"] = accept.Length > 500 ? "" : accept, ["to"] = folder };
+            if (Attr("webkitdirectory") != null) o["dir"] = true;
+            _news(new JsonObject { ["file"] = o });
+        }
+        catch (Exception ex) { Log.Write("browser file: " + ex.Message); }
+    }
+
+    /// <summary>The viewer's answer: files on this computer (it put its own in the folder it was told). None: it gave up.</summary>
+    public async Task GiveFiles(int id, IReadOnlyList<string> files)
+    {
+        Asked? f;
+        lock (_folders)
+        {
+            f = _files;
+            if (f == null || f.Id != id) return;
+            _files = null;
+        }
+        try
+        {
+            var there = files.Where(File.Exists).Take(f.Many ? 500 : 1).ToList();
+            if (there.Count > 0)
+            {
+                await _tab.Call("DOM.setFileInputFiles", new JsonObject
+                {
+                    ["files"] = new JsonArray(there.Select(x => (JsonNode)x).ToArray()), ["backendNodeId"] = f.Node,
+                }, f.Session).ConfigureAwait(false);
+                return;
+            }
+            // As a browser tells the page when its window is closed. Some pages wait for that.
+            var r = await _tab.Call("DOM.resolveNode", new JsonObject { ["backendNodeId"] = f.Node }, f.Session).ConfigureAwait(false);
+            await _tab.Call("Runtime.callFunctionOn", new JsonObject
+            {
+                ["objectId"] = r["object"]!["objectId"]!.GetValue<string>(),
+                ["functionDeclaration"] = "function(){this.dispatchEvent(new Event('cancel',{bubbles:true}))}",
+            }, f.Session).ConfigureAwait(false);
+            if (files.Count > 0) throw new IOException("the files are not there");
+        }
+        catch (Exception ex)
+        {
+            Log.Write("browser file: " + ex.Message);
+            // The page went on meanwhile, or the browser refused.
+            if (files.Count > 0) _news(new JsonObject { ["file"] = new JsonObject { ["id"] = id, ["err"] = true } });
+        }
+    }
+
+    /// <summary>The tab is closed, and nobody reads these files any more. (What is left after a crash goes with the other temporary files.)</summary>
+    public void DropFiles()
+    {
+        string[] all;
+        lock (_folders) { all = _folders.ToArray(); _folders.Clear(); }
+        foreach (var d in all)
+            try { Directory.Delete(d, true); } catch (Exception ex) { Log.Write("browser file: " + ex.Message); }
+    }
+
     /// <summary>
     /// "edit": the kind of text field that was tapped (or got the focus because of a tap), or "" when it lost the focus.
     /// A page that takes the focus by itself, while opening, says nothing: the keyboard shouldn't jump up.
@@ -236,6 +337,18 @@ internal sealed class PageWatch
           const s=sel;sel=null;
           if(!s||!s.isConnected||!s.options[i]||s.selectedIndex===i)return;
           s.selectedIndex=i;
+          s.dispatchEvent(new Event('input',{bubbles:true,composed:true}));s.dispatchEvent(new Event('change',{bubbles:true}))};
+        let dat=null;
+        const date=e=>{const s=e.composedPath()[0];return window.btbAsk&&!window.btbOff&&!(window.btbShared&&by!=='touch')&&e.isTrusted&&s instanceof HTMLInputElement&&!s.disabled&&!s.readOnly&&/^(date|time|datetime-local|month|week)$/.test(s.type)?s:null};
+        addEventListener('mousedown',e=>{const s=date(e);if(s){e.preventDefault();s.focus({preventScroll:true})}},true);
+        addEventListener('click',e=>{
+          const s=date(e);if(!s)return;
+          e.preventDefault();dat=s;
+          say({date:{k:s.type,v:s.value,min:s.min,max:s.max,need:s.required}})},true);
+        window.btbDate=v=>{
+          const s=dat;dat=null;
+          if(!s||!s.isConnected||s.value===v)return;
+          s.value=v;
           s.dispatchEvent(new Event('input',{bubbles:true,composed:true}));s.dispatchEvent(new Event('change',{bubbles:true}))};
         addEventListener('focusin',later,true);
         addEventListener('focusout',later,true);

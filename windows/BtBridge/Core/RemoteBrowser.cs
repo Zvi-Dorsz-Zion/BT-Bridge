@@ -35,6 +35,8 @@ public sealed class RemoteBrowser : IScreenGrabber, IInputSink, IDisposable
     private int _frameW, _frameH;
     private readonly object _frameGate = new();
     private readonly bool _touch;
+    /// <summary>The viewer can answer when a page asks for a file or a date.</summary>
+    private readonly bool _ask;
 
     /// <summary>
     /// The page is drawn at twice its size in page pixels (like a phone's sharp screen), and the picture is sent at
@@ -52,7 +54,7 @@ public sealed class RemoteBrowser : IScreenGrabber, IInputSink, IDisposable
     /// <summary>The list of tabs changed: [{id, title, url, active}] (sent to the viewer).</summary>
     public event Action<JsonArray>? TabsChanged;
 
-    /// <summary>News for the browser's screen around the page: {"page":…}, {"edit":…}, {"select":…}, {"pull":…}, {"find":…} or {"download":…}.</summary>
+    /// <summary>News for the browser's screen around the page: {"page":…}, {"edit":…}, {"select":…}, {"pull":…}, {"file":…}, {"date":…}, {"find":…} or {"download":…}.</summary>
     public event Action<JsonObject>? PageNews;
 
     /// <summary>The browser ended by itself: there is nothing left to view.</summary>
@@ -65,8 +67,9 @@ public sealed class RemoteBrowser : IScreenGrabber, IInputSink, IDisposable
 
     public string Url { get; private set; } = "";
 
-    private RemoteBrowser(TabHost host, string home, bool withTabs, int vw, int vh, bool touch, bool ui, SiteChoices? sites, bool live)
+    private RemoteBrowser(TabHost host, string home, bool withTabs, int vw, int vh, bool touch, bool ui, SiteChoices? sites, bool live, bool ask)
     {
+        _ask = ask && ui;
         _host = host;
         _home = home;
         _withTabs = withTabs;
@@ -85,16 +88,17 @@ public sealed class RemoteBrowser : IScreenGrabber, IInputSink, IDisposable
     /// <paramref name="withTabs"/>: the viewer can show several tabs; otherwise a link to a new tab opens in the same one.
     /// <paramref name="ui"/>: the viewer has a browser's own screen around the page, and gets <see cref="PageNews"/> for it.
     /// <paramref name="live"/>: it draws a live copy of the page instead of pictures. Only together with touch and ui.
+    /// <paramref name="ask"/>: it can answer when a page asks for a file or a date. Only together with ui.
     /// </summary>
     public static async Task<RemoteBrowser> StartAsync(string prefer, string downloadDir, string startUrl, int vw, int vh, bool touch = false,
-        bool withTabs = false, bool ui = false, SiteChoices? sites = null, bool live = false) =>
-        await StartIn(await BrowserHost.UseAsync(prefer, downloadDir), startUrl, vw, vh, touch, withTabs, ui, sites, live).ConfigureAwait(false);
+        bool withTabs = false, bool ui = false, SiteChoices? sites = null, bool live = false, bool ask = false) =>
+        await StartIn(await BrowserHost.UseAsync(prefer, downloadDir), startUrl, vw, vh, touch, withTabs, ui, sites, live, ask: ask).ConfigureAwait(false);
 
     /// <summary>The same in this browser. <paramref name="first"/>: the first page, if not the usual one. <paramref name="tab"/>: a tab that is open there already.</summary>
     internal static async Task<RemoteBrowser> StartIn(TabHost host, string startUrl, int vw, int vh, bool touch, bool withTabs, bool ui,
-        SiteChoices? sites, bool live, string? first = null, string? tab = null)
+        SiteChoices? sites, bool live, string? first = null, string? tab = null, bool ask = false)
     {
-        var b = new RemoteBrowser(host, startUrl, withTabs, vw, vh, touch, ui, sites, live);
+        var b = new RemoteBrowser(host, startUrl, withTabs, vw, vh, touch, ui, sites, live, ask);
         try
         {
             b._host.Listen(b.OnBrowserEvent);
@@ -132,7 +136,7 @@ public sealed class RemoteBrowser : IScreenGrabber, IInputSink, IDisposable
                 {
                     // Over a copy the viewer's finger moves the copy, and it knows by itself when that is at its top.
                     if (c == _active && !(Copies(c) && o["pull"] != null)) PageNews?.Invoke(o);
-                }, shared: _host.IsBorrowed(c.Id));
+                }, shared: _host.IsBorrowed(c.Id), ask: _ask);
                 if (_live)
                 {
                     c.Page.Live = new LivePage(c, Shrink);
@@ -189,6 +193,7 @@ public sealed class RemoteBrowser : IScreenGrabber, IInputSink, IDisposable
     private void Forget(BrowserConn c)
     {
         c.Page.Live?.Dispose();
+        c.Page.Watch?.DropFiles();
         _host.Forget(c);
     }
 
@@ -696,7 +701,7 @@ public sealed class RemoteBrowser : IScreenGrabber, IInputSink, IDisposable
     /// <summary>What only the browser's screen sends. False: it is something else.</summary>
     private bool UiInput(string? t, JsonObject ev)
     {
-        if (!_ui || t is not ("size" or "rest" or "stop" or "back" or "forward" or "find" or "pick" or "mobile")) return false;
+        if (!_ui || t is not ("size" or "rest" or "stop" or "back" or "forward" or "find" or "pick" or "mobile" or "file-pick" or "date")) return false;
         var c = _active;
         if (t == "size")
         {
@@ -742,6 +747,15 @@ public sealed class RemoteBrowser : IScreenGrabber, IInputSink, IDisposable
                         break;
                     }
                     case "pick": await c.Page.Watch!.Pick(ev["i"]?.GetValue<int>() ?? -1).ConfigureAwait(false); break;
+                    case "date": await c.Page.Watch!.SetDate(ev["v"]?.GetValue<string>() ?? "").ConfigureAwait(false); break;
+                    case "file-pick":
+                    {
+                        var files = (ev["files"] as JsonArray)?.Select(x => x?.GetValue<string>() ?? "").Where(x => x.Length > 0).ToList() ?? new();
+                        BrowserConn[] all;
+                        lock (_tabs) all = _tabs.ToArray();
+                        foreach (var x in all) if (x.Page.Watch is { } w) await w.GiveFiles(ev["id"]?.GetValue<int>() ?? 0, files).ConfigureAwait(false);
+                        break;
+                    }
                     case "mobile":
                     {
                         var url = c.Url;
@@ -975,6 +989,9 @@ public sealed class RemoteBrowser : IScreenGrabber, IInputSink, IDisposable
             GiveBack(c);
             c.Page.Live?.Dispose();
         }
+        // Once the tabs are really closed: until then a page may still be reading them.
+        var had = mine;
+        _ = Task.Delay(8000).ContinueWith(_ => { foreach (var c in had) c.Page.Watch?.DropFiles(); });
         _host.Ended -= OnHostEnded;
         _host.DownloadChanged -= OnDownload;
         foreach (var c in mine) RememberClosed(c);

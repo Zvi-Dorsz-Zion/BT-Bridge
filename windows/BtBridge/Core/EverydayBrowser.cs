@@ -389,7 +389,7 @@ public sealed class EverydayBrowser
     /// A phone's view of this browser. <paramref name="tab"/>: a tab that is open in it, as it is, or (<paramref name="copy"/>) its page
     /// again, in the background. Without one: a new tab.
     /// </summary>
-    internal static async Task<RemoteBrowser> ViewAsync(string id, int? tab, bool copy, string home, int vw, int vh, bool touch, bool ui, SiteChoices sites, bool live)
+    internal static async Task<RemoteBrowser> ViewAsync(string id, int? tab, bool copy, string home, int vw, int vh, bool touch, bool ui, SiteChoices sites, bool live, bool ask = false)
     {
         var b = Connected.FirstOrDefault(x => x.Id == id) ?? throw new RemoteException("gone", "הדפדפן הזה לא פתוח עכשיו במחשב, או שהתוסף של גשר בלוטוס כבוי בו");
         string? first = null;
@@ -400,7 +400,7 @@ public sealed class EverydayBrowser
                 ?? throw new RemoteException("notfound", "הכרטיסייה הזו כבר נסגרה במחשב");
         }
         var host = new EverydayHost(b, copy ? null : tab);
-        return await RemoteBrowser.StartIn(host, home, vw, vh, touch, withTabs: true, ui, sites, live, first, copy ? null : tab?.ToString()).ConfigureAwait(false);
+        return await RemoteBrowser.StartIn(host, home, vw, vh, touch, withTabs: true, ui, sites, live, first, copy ? null : tab?.ToString(), ask).ConfigureAwait(false);
     }
 }
 
