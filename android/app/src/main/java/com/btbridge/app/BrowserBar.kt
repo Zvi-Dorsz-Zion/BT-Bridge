@@ -28,12 +28,14 @@ import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.selection.SelectionContainer
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.AddToHomeScreen
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
@@ -453,6 +455,18 @@ private fun WayButton(name: String, about: String, onClick: () -> Unit) =
     Row(Modifier.fillMaxWidth().clickable(onClick = onClick).padding(end = 12.dp, top = 8.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
         Text(name, color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.bodyMedium)
         Text(about, Modifier.weight(1f).padding(start = 10.dp), color = MaterialTheme.colorScheme.onSecondaryContainer, style = MaterialTheme.typography.bodySmall)
+    }
+
+/** In place of the page: the tab went, on the computer, to one that can't be shown here. Covers what was seen before, which is no longer true. */
+@Composable
+fun AwayNote(onBack: () -> Unit) =
+    Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
+        Column(Modifier.verticalScroll(rememberScrollState()).padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+            Text("הדף שפתוח עכשיו במחשב לא ניתן להצגה כאן", textAlign = TextAlign.Center, style = MaterialTheme.typography.titleMedium)
+            Text("הדפדפן לא מרשה לתוספים לגשת אליו (למשל דף הגדרות, או חנות התוספים). כשהכרטיסייה תעבור לאתר רגיל, הצפייה תמשיך לבד.",
+                Modifier.padding(top = 8.dp), textAlign = TextAlign.Center, color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium)
+            TextButton(onClick = onBack, Modifier.padding(top = 8.dp)) { Text("חזור לדף הקודם") }
+        }
     }
 
 /** "The file is on the computer": open it here, or keep it on the phone. */

@@ -30,6 +30,8 @@ public abstract class TabHost
     /// <summary>A tab of the user's own, that is only shown to the phone: it is given back, and not closed.</summary>
     internal virtual bool IsBorrowed(string id) => false;
     internal abstract void CloseTarget(string id);
+    /// <summary>From a page where the tab can't be reached the usual way (<see cref="PageState.Away"/>): to this address, or without one back.</summary>
+    internal virtual void Steer(string id, string? url) { }
     /// <summary>The tab is gone: closes the connection to it.</summary>
     internal abstract void Forget(BrowserConn c);
     internal abstract void RememberClosed(string url, string title);

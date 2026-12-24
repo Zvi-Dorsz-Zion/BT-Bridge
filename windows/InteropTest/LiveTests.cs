@@ -300,9 +300,28 @@ static class LiveTests
         var answers = new StringBuilder();
         _ = Task.Run(() => { var b = new byte[65536]; try { for (int n; (n = fromBrowser.Read(b)) > 0;) lock (answers) answers.Append(Encoding.UTF8.GetString(b, 0, n)); } catch { } });
 
+        // What the user does in the browser itself: not through the extension.
+        int asked = 100;
+        JsonObject? Browser(string method, JsonObject args, string? session = null)
+        {
+            int id = ++asked;
+            var o = new JsonObject { ["id"] = id, ["method"] = method, ["params"] = args };
+            if (session != null) o["sessionId"] = session;
+            Say(o.ToJsonString());
+            JsonObject? Answer()
+            {
+                string all;
+                lock (answers) all = answers.ToString();
+                return all.Split('\0').SkipLast(1).Where(x => x.StartsWith($"{{\"id\":{id},")).Select(x => JsonNode.Parse(x) as JsonObject).FirstOrDefault();
+            }
+            Wait(() => Answer() != null);
+            return Answer()?["result"] as JsonObject;
+        }
+
         var p = new Phone();
         var pc = await Connect(p, bridge);
         string Page() { lock (p.News) return p.Page; }
+        bool Away() => p.Last("page")?["away"]?.GetValue<bool>() == true;
         async Task<JsonArray> Tabs() => (await p.Session.RequestAsync(new JsonObject { ["op"] = "pc-tabs" }))["items"]!.AsArray();
         async Task<JsonObject> Open(int tab, bool copy)
         {
@@ -349,6 +368,45 @@ static class LiveTests
             Check("PC-SAME-STAYS", tabs.Any(t => t!["tab"]!.GetValue<int>() == tab && t["title"]!.GetValue<string>() == title), tabs.ToJsonString());
             await Open(tab, copy: false);
             Check("PC-SAME-AGAIN", Wait(() => Page().Contains("typed אבג")));
+
+            // The user goes on to other pages on the computer, and the phone follows.
+            var target = (Browser("Target.getTargets", new JsonObject())?["targetInfos"] as JsonArray)?.OfType<JsonObject>()
+                .FirstOrDefault(x => x["type"]?.GetValue<string>() == "page" && x["url"]?.GetValue<string>() == at + "/form")?["targetId"]?.GetValue<string>();
+            var user = Browser("Target.attachToTarget", new JsonObject { ["targetId"] = target, ["flatten"] = true })?["sessionId"]?.GetValue<string>();
+            Check("PC-USER", user != null);
+            void Go(string url) => Browser("Page.navigate", new JsonObject { ["url"] = url }, user);
+            Go(at.Replace("127.0.0.1", "localhost") + "/second");
+            Check("PC-SAME-GO", Wait(() => p.Node("second") > 0) && !Away());
+            // A page that an extension may not touch, and an ordinary one after it.
+            Go("chrome://version/");
+            Check("PC-AWAY", Wait(Away), p.Last("page")?.ToJsonString() ?? "");
+            Go(at + "/form");
+            Check("PC-HOME", Wait(() => !Away() && Page().Contains("שלום") && p.Node("b") > 0), p.Last("page")?.ToJsonString() ?? "");
+            p.Tap("b");
+            Check("PC-HOME-TAP", Wait(() => Page().Contains("pressed true")));
+            Check("PC-HOME-TYPE", Typed("זחט"));
+            // From the phone, both ways out of such a page.
+            Go("chrome://version/");
+            Wait(Away);
+            int shots = p.Begins;
+            p.Input("back");
+            Check("PC-AWAY-BACK", Wait(() => !Away() && p.Begins > shots && p.Node("b") > 0), p.Last("page")?.ToJsonString() ?? "");
+            Go("chrome://version/");
+            Wait(Away);
+            shots = p.Begins;
+            p.Input("navigate", o => o["url"] = at + "/form");
+            Check("PC-AWAY-ADDRESS", Wait(() => !Away() && p.Begins > shots && Page().Contains("שלום") && p.Node("b") > 0), p.Last("page")?.ToJsonString() ?? "");
+            // Left while it is away: it isn't closed either, and can be opened again.
+            Go("chrome://version/");
+            Wait(Away);
+            p.Session.Cancel(p.Id);
+            Wait(() => ScreenSource.Count == 0);
+            Go(at + "/form");
+            Thread.Sleep(1500);
+            title = (await Tabs())[0]!["tabs"]!.AsArray().FirstOrDefault(t => t!["tab"]!.GetValue<int>() == tab)?["title"]?.GetValue<string>() ?? "";
+            Check("PC-AWAY-LEFT", title.Length > 1);
+            await Open(tab, copy: false);
+            Check("PC-AWAY-AGAIN", Wait(() => Page().Contains("שלום") && p.Last("title")?.GetValue<string>() == title));
             p.Session.Cancel(p.Id);
             Wait(() => ScreenSource.Count == 0);
 

@@ -307,7 +307,12 @@ public sealed class EverydayBrowser
         return r["r"];
     }
 
-    internal void Tell(string what, int tab) => _ = Send(new JsonObject { ["id"] = 0, ["do"] = what, ["tab"] = tab });
+    internal void Tell(string what, int tab, string? url = null)
+    {
+        var o = new JsonObject { ["id"] = 0, ["do"] = what, ["tab"] = tab };
+        if (url != null) o["url"] = url;
+        _ = Send(o);
+    }
 
     private readonly SemaphoreSlim _opening = new(1);
 
@@ -453,6 +458,12 @@ internal sealed class EverydayHost : TabHost
         if (given) Say("Target.targetDestroyed", new JsonObject { ["targetId"] = id });
     }
 
+    internal override void Steer(string id, string? url)
+    {
+        // Never a file of this computer.
+        if (url == null || Uri.TryCreate(url, UriKind.Absolute, out var u) && u.Scheme is "http" or "https") _b.Tell("go", int.Parse(id), url);
+    }
+
     internal override void Forget(BrowserConn c)
     {
         lock (_gate) _conns.Remove(c.Id);
@@ -514,8 +525,18 @@ internal sealed class EverydayHost : TabHost
             case "removed" when known:
                 Say("Target.targetDestroyed", new JsonObject { ["targetId"] = id });
                 break;
-            case "detached" when known:
-                Log.Write("extension: stopped in the browser");
+            case "away" when known:
+                Log.Write("extension: at a page that can't be shown");
+                Say("Tab.away", new JsonObject { ["targetId"] = id });
+                break;
+            case "home" when known:
+                Log.Write("extension: shown again");
+                lock (_gate) if (_conns.TryGetValue(id, out var c) && o["frame"]?.GetValue<string>() is { } frame) c.Frame = frame;
+                Say("Tab.home", new JsonObject { ["targetId"] = id });
+                break;
+            case "detached" when known && !_over:
+                Log.Write($"extension: stopped in the browser ({o["why"]?.GetValue<string>()})");
+                Say("Tab.stopped", new JsonObject());
                 End();
                 break;
         }

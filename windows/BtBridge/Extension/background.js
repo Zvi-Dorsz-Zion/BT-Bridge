@@ -6,7 +6,7 @@
 
 const VERSION = chrome.runtime.getManifest().version;
 let link = null, opening = false;
-/** The tabs that the phone sees now: number → {own: opened for it}. */
+/** The tabs that the phone sees now: number → {own: opened for it, away: at a page that an extension may not touch}. */
 const mine = new Map();
 /** Tabs that a page opened for the phone has opened, and that may be closed too. */
 const kids = new Set();
@@ -119,6 +119,20 @@ async function blank() {
   return t;
 }
 
+/** Connects to the tab, and tells which page is in it. */
+async function hold(tab) {
+  for (let i = 0; ; i++) {
+    try { await chrome.debugger.attach({ tabId: tab }, '1.3'); break; }
+    catch (e) { if (i === 3) throw e; await sleep(300); }
+  }
+  const ask = (method, params) => chrome.debugger.sendCommand({ tabId: tab }, method, params || {});
+  await ask('Page.enable');
+  // It is drawn, and takes typing, also while its window is minimized or another tab is in front of it.
+  await ask('Emulation.setFocusEmulationEnabled', { enabled: true });
+  const { frameTree } = await ask('Page.getFrameTree');
+  return { tab, frame: frameTree.frame.id, url: frameTree.frame.url };
+}
+
 async function take(tab, own) {
   if (mine.has(tab)) throw new Error('taken');
   const t = await chrome.tabs.get(tab);
@@ -126,23 +140,40 @@ async function take(tab, own) {
   if (t.discarded) { await chrome.tabs.reload(tab); await sleep(500); }
   mine.set(tab, { own });
   try {
-    for (let i = 0; ; i++) {
-      try { await chrome.debugger.attach({ tabId: tab }, '1.3'); break; }
-      catch (e) { if (i === 3) throw e; await sleep(300); }
-    }
-    const ask = (method, params) => chrome.debugger.sendCommand({ tabId: tab }, method, params || {});
-    await ask('Page.enable');
-    // It is drawn, and takes typing, also while its window is minimized or another tab is in front of it.
-    await ask('Emulation.setFocusEmulationEnabled', { enabled: true });
-    const { frameTree } = await ask('Page.getFrameTree');
+    const r = await hold(tab);
     kids.delete(tab);
-    return { tab, frame: frameTree.frame.id, url: frameTree.frame.url };
+    return r;
   } catch (e) {
     mine.delete(tab);
     chrome.debugger.detach({ tabId: tab }).catch(() => {});
     if (own) chrome.tabs.remove(tab).catch(() => {});
     throw e;
   }
+}
+
+/**
+ * A tab that was at a page that an extension may not touch went on to another one: shown again, if this one may be. Only trying tells:
+ * some sites are closed to extensions too.
+ */
+async function home(tab) {
+  const t = mine.get(tab);
+  if (!t || !t.away) return;
+  // It went on once more while the last try was still on its way.
+  if (t.trying) { t.again = true; return; }
+  t.trying = true;
+  do {
+    t.again = false;
+    try {
+      const r = await hold(tab);
+      if (mine.get(tab) === t) {
+        t.away = false;
+        send({ ev: 'home', ...r });
+      } else if (!mine.has(tab)) await chrome.debugger.detach({ tabId: tab }); // the phone left meanwhile
+    } catch (e) {
+      if (mine.get(tab) === t || !mine.has(tab)) chrome.debugger.detach({ tabId: tab }).catch(() => {});
+    }
+  } while (t.again && t.away && mine.get(tab) === t);
+  t.trying = false;
 }
 
 async function run(m) {
@@ -161,6 +192,12 @@ async function run(m) {
       // Only what was opened for the phone. Never a tab of the user's own.
       if ((mine.get(m.tab) || {}).own || kids.has(m.tab)) await chrome.tabs.remove(m.tab);
       return;
+    case 'go':
+      // Back, or to an address, from a page where nothing else reaches the tab.
+      if (!(mine.get(m.tab) || {}).away) return;
+      if (m.url) await chrome.tabs.update(m.tab, { url: m.url });
+      else await chrome.tabs.goBack(m.tab);
+      return;
     default: throw new Error('unknown');
   }
 }
@@ -174,13 +211,24 @@ chrome.debugger.onEvent.addListener((from, method, params) => {
   send({ tab: from.tabId, cdp: o });
 });
 
-chrome.debugger.onDetach.addListener((from, why) => {
+chrome.debugger.onDetach.addListener(async (from, why) => {
   const t = mine.get(from.tabId);
-  if (!t || why === 'target_closed') return;
-  // The user pressed "cancel" in the line that the browser shows above its pages.
+  if (!t) return;
+  if (why === 'target_closed') {
+    // The tab was closed (onRemoved tells that), or it went to a page that an extension may not touch: the browser's settings, its store…
+    if (t.away) return;
+    t.away = true;
+    const there = await chrome.tabs.get(from.tabId).catch(() => null);
+    if (!there || !t.away || mine.get(from.tabId) !== t) return;
+    send({ ev: 'away', tab: from.tabId });
+    // It may have gone on already.
+    home(from.tabId);
+    return;
+  }
+  // The user pressed "cancel" in the line that the browser shows above its pages, or the browser took that line away by itself.
   mine.delete(from.tabId);
   if (t.own) chrome.tabs.remove(from.tabId).catch(() => {});
-  send({ ev: 'detached', tab: from.tabId });
+  send({ ev: 'detached', tab: from.tabId, why });
 });
 
 chrome.tabs.onCreated.addListener(t => {
@@ -196,6 +244,7 @@ chrome.tabs.onCreated.addListener(t => {
 
 chrome.tabs.onUpdated.addListener((id, change, t) => {
   if (mine.has(id) && (change.url || change.title)) send({ ev: 'updated', tab: id, url: t.url || '', title: t.title || '' });
+  if (change.url || change.status) home(id);
 });
 
 chrome.tabs.onRemoved.addListener(id => {

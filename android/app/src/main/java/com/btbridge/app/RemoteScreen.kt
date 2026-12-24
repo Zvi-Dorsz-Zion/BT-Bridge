@@ -174,6 +174,8 @@ fun RemoteScreen(s: Session, target: RemoteTarget?, start: String? = null, sides
     val client = remember(s, reopen) { ScreenClient(s) }
     /** The stream that ended (or never opened) while this screen stayed. */
     var over by remember { mutableStateOf<ScreenClient?>(null) }
+    /** It ended because it was stopped in the browser on the computer. This comes on its own, before the end or right after it. */
+    var stopped by remember(client) { mutableStateOf(false) }
     var status by remember { mutableStateOf(if (target == null) "מתחבר למסך המחשב…" else "פותח את ${target.title}…") }
     /** The separate browser's page, and how taps reach the program ("uia" / "window"). */
     var pageUrl by remember { mutableStateOf("") }
@@ -407,6 +409,7 @@ fun RemoteScreen(s: Session, target: RemoteTarget?, start: String? = null, sides
                     pageUrl = it
                 }
                 ev.optJSONObject("page")?.let { page = PageState.of(it) }
+                if (ev.optBoolean("stopped")) stopped = true
                 ev.optJSONObject("find")?.let { found = Found.of(it) }
                 ev.optJSONObject("select")?.let { choices = Choices.of(it) }
                 ev.optJSONObject("file")?.let {
@@ -706,6 +709,16 @@ fun RemoteScreen(s: Session, target: RemoteTarget?, start: String? = null, sides
             val v = keysHolder.view
             if (keyboard && v != null) v.renew(field) else keyboard = true
         }
+    }
+
+    // What was asked about the page that isn't there any more.
+    LaunchedEffect(page.away) {
+        if (!page.away) return@LaunchedEffect
+        choices = null
+        dateAsk = null
+        fileAsk = null
+        keyboard = false
+        if (finding) closeFind()
     }
 
     LaunchedEffect(refreshing) {
@@ -1245,8 +1258,9 @@ fun RemoteScreen(s: Session, target: RemoteTarget?, start: String? = null, sides
                     }
                 }
 
-                if (status.isNotEmpty()) Column(Modifier.align(Alignment.Center).padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                    Text(status, color = Color.White)
+                if (page.away && over !== client) AwayNote { client.input("back") }
+                else if (status.isNotEmpty()) Column(Modifier.align(Alignment.Center).padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                    Text(if (stopped && over === client) "הצפייה נעצרה בדפדפן שבמחשב." else status, color = Color.White)
                     if (isBrowser && over === client) Row {
                         TextButton(onClick = { openAgain(pageUrl.ifEmpty { null }) }) { Text("פתח שוב") }
                         TextButton(onClick = { leave() }) { Text("סגור") }

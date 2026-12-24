@@ -24,6 +24,9 @@ internal sealed class PageState
     public string? Opener;
     /// <summary>The size the page has now.</summary>
     public int W, H;
+    /// <summary>The tab is at a page that nobody may show or touch (in the everyday browser). <see cref="Trips"/> counts these times.</summary>
+    public volatile bool Away;
+    public volatile int Trips;
 }
 
 /// <summary>
