@@ -7,6 +7,7 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Box
@@ -16,6 +17,7 @@ import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -52,6 +54,7 @@ import androidx.compose.material.icons.filled.CreateNewFolder
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.DesktopWindows
 import androidx.compose.material.icons.filled.Download
+import androidx.compose.material.icons.filled.DriveFileMove
 import androidx.compose.material.icons.filled.DriveFileRenameOutline
 import androidx.compose.material.icons.filled.DriveFolderUpload
 import androidx.compose.material.icons.filled.Folder
@@ -98,6 +101,7 @@ import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextDirection
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.content.FileProvider
 import com.btbridge.app.core.RemoteException
@@ -147,6 +151,8 @@ fun ExplorerScreen(s: Session, onBack: () -> Unit, onTransfers: () -> Unit, onRe
     /** A file that runs a program on the computer: the user is asked before it opens there. */
     var runThere by remember { mutableStateOf<RemoteItem?>(null) }
     var moreMenu by remember { mutableStateOf(false) }
+    /** The file that was opened here last, to look at it: it can still be kept on the phone. */
+    var viewed by remember(s) { mutableStateOf<RemoteItem?>(null) }
     /** "Delete from the computer when done", for the marked items only: it is off again for the next ones. */
     var move by remember { mutableStateOf(false) }
     LaunchedEffect(selected.isEmpty()) { if (selected.isEmpty()) move = false }
@@ -177,6 +183,7 @@ fun ExplorerScreen(s: Session, onBack: () -> Unit, onTransfers: () -> Unit, onRe
                 if (remember && p != path && listing != null) history += path
                 // Opened anew, and not by going back: from its top, also when it was seen before.
                 if (remember && p != path) places.removeState(p)
+                if (p != path) viewed = null
                 listing = l
                 path = p
                 results = null
@@ -292,8 +299,8 @@ fun ExplorerScreen(s: Session, onBack: () -> Unit, onTransfers: () -> Unit, onRe
 
     val canMove = canEdit && s.has("moved")
 
-    fun startDownload(list: List<RemoteItem>, dest: File, what: String) {
-        val moved = if (move && canMove) refreshAfter(path) else null
+    fun startDownload(list: List<RemoteItem>, dest: File, what: String, away: Boolean = move) {
+        val moved = if (away && canMove) refreshAfter(path) else null
         Toast.makeText(ctx, what + (if (moved != null) ". בסיום יימחק מהמחשב." else ""), Toast.LENGTH_SHORT).show()
         download(scope, s, list, dest, moved) { message = it }
     }
@@ -318,6 +325,15 @@ fun ExplorerScreen(s: Session, onBack: () -> Unit, onTransfers: () -> Unit, onRe
             }
         }
     }
+    /** Keeps [i] in the downloads folder. [away]: and then it goes from the computer. */
+    fun keep(i: RemoteItem, away: Boolean) {
+        viewed = null
+        selected.clear()
+        selecting = false
+        startDownload(listOf(i), b.store.downloadDir, "יורד אל: ${b.store.downloadLabel}", away)
+    }
+    /** One file that can be moved here, in one step. */
+    val forMove = chosen.singleOrNull()?.takeIf { canMove && !it.isDir }
     /** What can be opened there: one thing, on a computer that knows how. */
     val forThere = chosen.singleOrNull()?.takeIf { s.peerOs == "windows" && s.has("open") }
 
@@ -346,11 +362,13 @@ fun ExplorerScreen(s: Session, onBack: () -> Unit, onTransfers: () -> Unit, onRe
                             if (selected.size == all.size) selected.clear() else { selected.clear(); selected.addAll(all) }
                         }) { Icon(Icons.Filled.SelectAll, "בחר הכל") }
                         // What has no room in the bar at the bottom of a narrow phone.
-                        if (forThere != null) {
+                        if (forThere != null || forMove != null) {
                             IconButton(onClick = { moreMenu = true }) { Icon(Icons.Filled.MoreVert, "עוד") }
                             DropdownMenu(moreMenu, { moreMenu = false }) {
-                                DropdownMenuItem(text = { Text("פתח במחשב") }, leadingIcon = { Icon(Icons.Filled.DesktopWindows, null) },
+                                if (forThere != null) DropdownMenuItem(text = { Text("פתח במחשב") }, leadingIcon = { Icon(Icons.Filled.DesktopWindows, null) },
                                     onClick = { moreMenu = false; openThere(forThere) })
+                                if (forMove != null) DropdownMenuItem(text = { Text("העבר לטלפון (ומחק מהמחשב)") }, leadingIcon = { Icon(Icons.Filled.DriveFileMove, null) },
+                                    onClick = { moreMenu = false; keep(forMove, away = true) })
                             }
                         }
                     } else {
@@ -403,11 +421,13 @@ fun ExplorerScreen(s: Session, onBack: () -> Unit, onTransfers: () -> Unit, onRe
             // With a selection, the actions are spelled out at the bottom, where the thumb is.
             if (selected.isNotEmpty()) Column {
               if (canMove) Row(
-                  Modifier.fillMaxWidth().clickable { move = !move }.padding(horizontal = 8.dp),
+                  Modifier.fillMaxWidth().background(if (move) MaterialTheme.colorScheme.errorContainer else MaterialTheme.colorScheme.secondaryContainer)
+                      .clickable { move = !move }.padding(horizontal = 8.dp),
                   verticalAlignment = Alignment.CenterVertically,
               ) {
                   Checkbox(move, { move = it })
-                  Text("בהורדה או בהעתקה: מחק מהמחשב בסיום", style = MaterialTheme.typography.bodySmall)
+                  Text("בהורדה או בהעתקה: מחק מהמחשב בסיום", style = MaterialTheme.typography.bodyMedium,
+                      color = if (move) MaterialTheme.colorScheme.onErrorContainer else MaterialTheme.colorScheme.onSecondaryContainer)
               }
               BottomAppBar {
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Top) {
@@ -433,6 +453,9 @@ fun ExplorerScreen(s: Session, onBack: () -> Unit, onTransfers: () -> Unit, onRe
                         BarAction(Icons.Filled.DesktopWindows, "פתח במחשב") { openThere(forThere) }
                 }
               }
+            }
+            else if (!selecting) viewed?.let { i ->
+                ViewedNote(i.name, onKeep = { keep(i, away = false) }, onMove = if (canMove) { { keep(i, away = true) } } else null, onDismiss = { viewed = null })
             }
         },
     ) { pad ->
@@ -533,7 +556,7 @@ fun ExplorerScreen(s: Session, onBack: () -> Unit, onTransfers: () -> Unit, onRe
                                     when {
                                         inSelect -> if (isSel) selected.remove(i.path) else selected.add(i.path)
                                         i.isDir -> load(i.path)
-                                        else -> openRemote(s, i)
+                                        else -> openRemote(s, i) { viewed = i }
                                     }
                                 },
                                 onLongClick = { if (!isSel) selected.add(i.path) },
@@ -691,6 +714,20 @@ private fun RowScope.BarAction(icon: ImageVector, label: String, onClick: () -> 
     }
 }
 
+/** After a file was opened only to look at it: the copy here goes away by itself, so this keeps it. */
+@Composable
+private fun ViewedNote(name: String, onKeep: () -> Unit, onMove: (() -> Unit)?, onDismiss: () -> Unit) =
+    Column(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.secondaryContainer).navigationBarsPadding().padding(start = 16.dp)) {
+        val color = MaterialTheme.colorScheme.onSecondaryContainer
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text("נפתח לצפייה: $name", Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis, color = color, style = MaterialTheme.typography.bodyMedium)
+            IconButton(onClick = onDismiss) { Icon(Icons.Filled.Close, "סגור", tint = color) }
+        }
+        // One under the other: side by side they don't fit on a narrow phone.
+        TextButton(onClick = onKeep) { Text("שמור בטלפון") }
+        if (onMove != null) TextButton(onClick = onMove) { Text("שמור בטלפון ומחק מהמחשב") }
+    }
+
 @Composable
 private fun NameDialog(title: String, initial: String, onDismiss: () -> Unit, onOk: (String) -> Unit) {
     var v by remember { mutableStateOf(initial) }
@@ -812,15 +849,15 @@ internal fun fetch(peerFp: String, i: RemoteItem, local: File): Transfer =
     }.apply { job = TransferJob(i.path, local.path, i.size, i.mtime) }
 
 /** Brings a file only to look at it (or takes the copy already here), and opens it. Also used by the browser's downloads. */
-internal fun openRemote(s: Session, i: RemoteItem) {
+internal fun openRemote(s: Session, i: RemoteItem, opened: () -> Unit = {}) {
     val b = App.bridge
-    ViewCache.find(s.peerFp, i)?.let { LocalFiles.open(b.store.ctx, it); return }
+    ViewCache.find(s.peerFp, i)?.let { LocalFiles.open(b.store.ctx, it); opened(); return }
     // Only to look at it: a temporary folder, cleaned up automatically. "הורד" saves to the downloads folder.
     val local = File(b.store.newViewDir(), i.name)
     b.queue(fetch(s.peerFp, i, local)) { ok ->
         if (!ok) return@queue
         ViewCache.add(s.peerFp, i, local)
-        android.os.Handler(android.os.Looper.getMainLooper()).post { LocalFiles.open(b.store.ctx, local) }
+        android.os.Handler(android.os.Looper.getMainLooper()).post { LocalFiles.open(b.store.ctx, local); opened() }
     }
 }
 
