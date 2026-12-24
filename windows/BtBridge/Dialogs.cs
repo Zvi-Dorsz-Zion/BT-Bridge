@@ -535,37 +535,3 @@ public sealed class PairWindow : DialogBase
         return false;
     }
 }
-
-/// <summary>A small always-on-top strip while a phone sees and controls this computer.</summary>
-public sealed class ControlBanner : Window
-{
-    private readonly TextBlock _text = new() { Foreground = Brushes.White, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(12, 0, 12, 0) };
-
-    public ControlBanner(Action stop)
-    {
-        WindowStyle = WindowStyle.None;
-        ResizeMode = ResizeMode.NoResize;
-        Topmost = true;
-        ShowInTaskbar = false;
-        ShowActivated = false;
-        SizeToContent = SizeToContent.WidthAndHeight;
-        FlowDirection = FlowDirection.RightToLeft;
-        FontFamily = new FontFamily("Segoe UI");
-        FontSize = 13;
-        Background = new SolidColorBrush(Color.FromRgb(220, 38, 38));
-        var stopBtn = new Button { Content = "עצור", Padding = new Thickness(10, 2, 10, 2), Margin = new Thickness(6) };
-        stopBtn.Click += (_, _) => stop();
-        var row = new StackPanel { Orientation = Orientation.Horizontal };
-        row.Children.Add(_text);
-        row.Children.Add(stopBtn);
-        Content = row;
-        MouseLeftButtonDown += (_, e) => { if (e.ButtonState == System.Windows.Input.MouseButtonState.Pressed) DragMove(); };
-        Loaded += (_, _) =>
-        {
-            Left = (SystemParameters.WorkArea.Width - ActualWidth) / 2;
-            Top = 0;
-        };
-    }
-
-    public void SetText(string s) => _text.Text = s;
-}

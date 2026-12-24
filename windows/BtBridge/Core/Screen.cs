@@ -158,7 +158,6 @@ public sealed class ScreenSource
     /// <summary>When the viewer can draw a live copy of the separate browser's page. Then <see cref="_ackSignal"/> also says that there is something to send.</summary>
     private LiveSender? _live;
 
-    public static event Action<ScreenSource, bool>? ActiveChanged;
     public static int Count => Active.Count;
     public static IEnumerable<ScreenSource> All => Active.Values;
     public IReadOnlyList<MonitorInfo> Monitors() => _grab.Monitors();
@@ -211,7 +210,6 @@ public sealed class ScreenSource
             if (_grab is GdiGrabber unused) unused.Dispose();
             return;
         }
-        ActiveChanged?.Invoke(this, true);
         new Thread(Loop) { IsBackground = true, Name = "screen-source" }.Start();
     }
 
@@ -226,7 +224,6 @@ public sealed class ScreenSource
         // Let go of the session: otherwise every past stream stays in memory and counts as "active" for as long as it lives.
         Session.ForgetCancel(Id);
         Session.OnClosed -= OnSessionClosed;
-        ActiveChanged?.Invoke(this, false);
         try { Owned?.Dispose(); } catch (Exception ex) { Log.Write("screen source close: " + ex.Message); }
     }
 

@@ -67,6 +67,9 @@ public partial class App : Application
             ContextMenuStrip = new Forms.ContextMenuStrip { RightToLeft = Forms.RightToLeft.Yes },
         };
         _tray.ContextMenuStrip.Items.Add("פתח", null, (_, _) => ShowMain());
+        // Only while a phone controls something here: there is no mark on the screen, so this is the way to stop it.
+        var stopControl = _tray.ContextMenuStrip.Items.Add("עצור את השליטה במחשב", null, (_, _) => ScreenSource.StopAll());
+        _tray.ContextMenuStrip.Opening += (_, _) => stopControl.Visible = ScreenSource.Count > 0;
         _tray.ContextMenuStrip.Items.Add("יציאה", null, (_, _) => ExitApp());
         _tray.DoubleClick += (_, _) => ShowMain();
         Core.Notice += msg => Dispatcher.BeginInvoke(() => Balloon(msg));

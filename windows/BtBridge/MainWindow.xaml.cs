@@ -62,7 +62,6 @@ public partial class MainWindow : Window
     private string _path = "";
     private string? _parent;
     private bool _trayHintShown, _showOthers;
-    private ControlBanner? _banner;
 
     public MainWindow()
     {
@@ -92,7 +91,6 @@ public partial class MainWindow : Window
             _transfers.Insert(0, Transfer.Finished(Path.GetFileName(path), path, "התקבל מ-" + _b.DisplayName(s)));
             ((App)Application.Current).Balloon($"התקבל {Path.GetFileName(path)} מ-{_b.DisplayName(s)}");
         });
-        ScreenSource.ActiveChanged += (src, on) => Dispatcher.BeginInvoke(() => UpdateBanner(src));
 
         var timer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(300) };
         timer.Tick += (_, _) => { foreach (var t in _transfers) t.Tick(); };
@@ -133,24 +131,6 @@ public partial class MainWindow : Window
         };
         MessageBox.Show((prefix != null ? prefix + "\n\n" : "") + msg, "גשר בלוטוס", MessageBoxButton.OK, MessageBoxImage.Warning,
             MessageBoxResult.OK, MessageBoxOptions.RtlReading | MessageBoxOptions.RightAlign);
-    }
-
-    private void UpdateBanner(ScreenSource src)
-    {
-        // The red strip only when the whole screen is shared. One program or the separate browser
-        // doesn't touch the screen; that gets a message next to the clock instead.
-        var full = ScreenSource.All.FirstOrDefault(x => x.IsFullScreen);
-        if (full != null)
-        {
-            _banner ??= new ControlBanner(() => ScreenSource.StopAll());
-            _banner.SetText($"{_b.DisplayName(full.Session)} צופה במסך ושולט בו");
-            _banner.Show();
-        }
-        else
-        {
-            _banner?.Close();
-            _banner = null;
-        }
     }
 
     // ---------------------------------------------------------------- the window's own layout
