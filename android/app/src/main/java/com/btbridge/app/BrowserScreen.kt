@@ -37,7 +37,7 @@ class BrowserSide {
 /** Whether a page ([url], null: the first one) opens in the phone's own browser: by the settings, the link and what was chosen for its site. */
 private fun opensFast(s: Session, url: String?): Boolean {
     val store = App.bridge.store
-    return FastWeb.offered(s) && store.browserWay.opensFast(s.hasWifi, store.fastBroken) && (url == null || !store.prefersComputer(url))
+    return FastWeb.offered(s) && store.siteRules.fast(url, s.hasWifi, store.fastBroken)
 }
 
 /**

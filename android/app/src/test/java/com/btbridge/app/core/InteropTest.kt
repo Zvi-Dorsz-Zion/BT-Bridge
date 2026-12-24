@@ -625,6 +625,24 @@ class InteropTest {
             assertTrue("$openedThere", openedThere[0].endsWith("מסמך.txt") && openedThere[1].endsWith("sub\\") &&
                 openedThere[2] == "OPEN https://example.com/a?b=1" && openedThere[3].endsWith("תוכנה.bat"))
 
+            // The computer keeps a copy of the list of sites, and both count its tag the same way.
+            assertTrue("caps ${s.peerCaps}", s.has("sites"))
+            fun sites(put: JSONObject.() -> Unit) = s.request(JSONObject().put("op", "sites").apply(put))
+            val mine = SiteWays(null) { }
+            assertTrue("both empty", sites { put("tag", mine.tag()) }.optBoolean("same"))
+            mine.set("דוגמה.co.il", 100) { it.copy(way = BrowserWay.LIVE, own = true) }
+            mine.set("example.com", 200) { it.copy(way = BrowserWay.FAST, film = BrowserWay.PICTURE) }
+            mine.set("example.com", 300) { SiteWay() }
+            sites { put("items", mine.json()) }
+            assertTrue("the same after sending", sites { put("tag", mine.tag()) }.optBoolean("same"))
+            // A phone that lost its list gets it back; an older choice doesn't take the place of a newer one.
+            val lost = SiteWays(null) { }
+            lost.set("example.com", 250) { it.copy(way = BrowserWay.LIVE) }
+            assertTrue(lost.merge(sites { put("tag", lost.tag()) }.getJSONArray("items")).isEmpty())
+            assertEquals(mine.tag(), lost.tag())
+            sites { put("items", org.json.JSONArray("[{\"s\":\"example.com\",\"at\":1,\"w\":\"fast\"},{\"s\":\"a b\",\"at\":9,\"w\":\"fast\"}]")) }
+            assertTrue("older and bad ones are refused", sites { put("tag", mine.tag()) }.optBoolean("same"))
+
             // Session still healthy after all that.
             assertTrue(RemoteFs.list(s, dir.path).items.isNotEmpty())
             // "Disconnect": the computer closes as soon as it hears, long before this side gives up waiting for it.

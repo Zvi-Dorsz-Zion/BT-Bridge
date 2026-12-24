@@ -971,12 +971,17 @@ private fun SettingsScreen(resumed: Int, start: SettingsPage?, onBack: () -> Uni
     var forgetting by remember { mutableStateOf<ForgetTarget?>(null) }
     /** The subject that is open; null: the list of them. */
     var page by rememberSaveable { mutableStateOf(start) }
+    var siteList by rememberSaveable { mutableStateOf(false) }
     // A subject that was opened straight from the home screen goes back there.
     val back = { if (page == null || page == start) onBack() else page = null }
     BackHandler(onBack = back)
     if (changingPw) {
         BackHandler { changingPw = false }
         SetPasswordScreen(firstRun = false, onDone = { changingPw = false })
+        return
+    }
+    if (siteList) {
+        SiteWaysScreen(onBack = { siteList = false })
         return
     }
 
@@ -1120,7 +1125,7 @@ private fun SettingsScreen(resumed: Int, start: SettingsPage?, onBack: () -> Uni
                         Text("אפשר לעבור מדרך לדרך גם בתפריט של הדפדפן.", style = MaterialTheme.typography.bodySmall)
                         val way = b.store.browserWay
                         WayChoice("אוטומטי", (if (FastWeb.supported) "בוויפי מצב מהיר, ובבלוטוס העתק חי. " else "בטלפון הזה: העתק חי. ") +
-                            "אתרי החשבון של גוגל, ואתרים שהעברת לדפדפן שבמחשב, נפתחים שם.", way == BrowserWay.AUTO) { b.store.browserWay = BrowserWay.AUTO }
+                            "אתרי החשבון של גוגל נפתחים בדפדפן שבמחשב.", way == BrowserWay.AUTO) { b.store.browserWay = BrowserWay.AUTO }
                         // Most people never need the others. They show when one of them is chosen, or when asked for.
                         var allWays by rememberSaveable { mutableStateOf(way != BrowserWay.AUTO) }
                         if (!allWays) TextButton(onClick = { allWays = true }) { Text("מתקדם: לבחור דרך קבועה") }
@@ -1132,6 +1137,16 @@ private fun SettingsScreen(resumed: Int, start: SettingsPage?, onBack: () -> Uni
                                 way == BrowserWay.FAST) { b.store.browserWay = BrowserWay.FAST }
                             else NotHere("מצב מהיר", "רכיב הדפדפן בטלפון הזה ישן מדי. אפשר לעדכן את \"Android System WebView\".")
                         }
+
+                        HorizontalDivider()
+                        val sites = b.store.sites.list().size
+                        Text("אתרים עם דרך קבועה", Modifier.padding(top = 8.dp), fontWeight = FontWeight.SemiBold)
+                        Text((when (sites) { 0 -> "עוד אין."; 1 -> "אתר אחד."; else -> "$sites אתרים." }) +
+                            " אתר מתווסף בתפריט של הדפדפן, ב\"פתח את האתר הזה תמיד ב…\", או כשמעבירים אותו לדפדפן שבמחשב.", style = MaterialTheme.typography.bodySmall)
+                        if (sites > 0) OutlinedButton(onClick = { siteList = true }) { Text("הצג ושנה…") }
+
+                        HorizontalDivider()
+                        PhoneSpaceRow()
                     }
                     SettingsPage.PERMISSIONS -> {
                         Perm(if (Build.VERSION.SDK_INT >= 30) "גישה לכל הקבצים" else "גישה לקבצים", "כדי שהמחשב יראה את כל הקבצים", allFilesGranted()) {

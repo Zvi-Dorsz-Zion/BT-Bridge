@@ -156,6 +156,25 @@ public sealed class AppSettings
         Save();
     }
 
+    /// <summary>The copy of each phone's list of sites with a way of their own (<see cref="Core.SiteWays"/>), by its fingerprint.</summary>
+    public Dictionary<string, List<SiteWay>> SiteWays { get; set; } = new();
+
+    public List<SiteWay> SiteWaysFor(string fp)
+    {
+        lock (Gate) return SiteWays.TryGetValue(fp, out var l) ? l.ToList() : new List<SiteWay>();
+    }
+
+    public void MergeSiteWays(string fp, System.Text.Json.Nodes.JsonArray items)
+    {
+        lock (Gate)
+        {
+            if (!SiteWays.TryGetValue(fp, out var l)) l = new List<SiteWay>();
+            if (!Core.SiteWays.Merge(l, items)) return;
+            SiteWays[fp] = l;
+        }
+        SaveQuietly();
+    }
+
     /// <summary>The Google accounts of "גשר צ'אט", by their number in the separate browser (u/0, u/1...).</summary>
     public List<int> ChatAccounts { get; set; } = new() { 0 };
 
@@ -384,6 +403,9 @@ public sealed class AppSettings
             // Over Wi-Fi the Bluetooth address isn't known: keep the one we have.
             var old = Trusted.FirstOrDefault(t => t.Fp == fp);
             if (address.Length == 0) address = old?.Address ?? "";
+            // The same phone with a new key: its app was installed anew, and its list of sites is only here.
+            if (address.Length > 0 && !SiteWays.ContainsKey(fp) && Trusted.FirstOrDefault(t => t.Address == address && t.Fp != fp) is { } before
+                && SiteWays.Remove(before.Fp, out var sites)) SiteWays[fp] = sites;
             Trusted.RemoveAll(t => t.Fp == fp || (address.Length > 0 && t.Address == address));
             Trusted.Add(new TrustedDevice { Fp = fp, Pub = Crypto.B64(pub), Name = name, Address = address, Os = os, Wifi = old?.Wifi ?? "" });
         }
@@ -433,6 +455,7 @@ public sealed class AppSettings
                 Nicknames.Remove(key);
                 Saved.Remove(key);
             }
+            if (fp.Length > 0) SiteWays.Remove(fp);
             if (fp.Length > 0)
                 foreach (var k in Sorts.Keys.Where(k => k.StartsWith(fp + "|", StringComparison.Ordinal)).ToList()) Sorts.Remove(k);
         }

@@ -152,6 +152,7 @@ class Bridge(private val ctx: Context) : RequestHandler {
         if (started) return
         started = true
         loadTransfers()
+        store.onSite = ::sendSite
         wifi.start()
         Thread(::listenLoop, "bt-listen").apply { isDaemon = true }.start()
         val timer = Executors.newSingleThreadScheduledExecutor()
@@ -181,6 +182,11 @@ class Bridge(private val ctx: Context) : RequestHandler {
     private fun cleanShareCopies() {
         val before = System.currentTimeMillis() - 24 * 3_600_000L
         File(ctx.cacheDir, "שיתוף").listFiles()?.forEach { d -> if (d.lastModified() < before) d.deleteRecursively() }
+    }
+
+    /** The same now, whatever their age. One that is still arriving stays. */
+    fun clearViewFiles() {
+        File(ctx.cacheDir, "צפייה").listFiles()?.forEach { d -> if (d.walk().none { it.name.endsWith(".btpart") }) d.deleteRecursively() }
     }
 
     /** Deletes files that were opened only for viewing, after the time chosen in the settings. */
@@ -710,7 +716,24 @@ class Bridge(private val ctx: Context) : RequestHandler {
             sendBattery(s)
             resumeInterrupted(s.peerFp)
         }
+        bg.execute { syncSites(s) }
         return s
+    }
+
+    /** This computer's copy of the list of sites, and this phone's: each gets what is newer in the other (PROTOCOL.md section 4, "sites"). */
+    private fun syncSites(s: Session) {
+        if (!s.has("sites")) return
+        runCatching {
+            val theirs = s.request(JSONObject().put("op", "sites").put("tag", store.sites.tag())).optJSONArray("items") ?: return
+            val needs = store.sites.merge(theirs)
+            if (needs.isNotEmpty()) s.request(JSONObject().put("op", "sites").put("items", store.sites.json(needs)), bulk = true)
+        }.onFailure { Log.w("sites: ${it.message}") }
+    }
+
+    /** One choice changed. A computer that isn't connected gets it the next time. */
+    private fun sendSite(site: String) = bg.execute {
+        for (s in sessions.value) if (s.has("sites"))
+            runCatching { s.request(JSONObject().put("op", "sites").put("items", store.sites.json(listOf(site)))) }.onFailure { Log.w("sites: ${it.message}") }
     }
 
     private fun publish() {

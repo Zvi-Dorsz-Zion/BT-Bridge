@@ -4,6 +4,9 @@ import android.content.Context
 import android.os.Build
 import android.os.Environment
 import com.btbridge.app.core.BrowserWay
+import com.btbridge.app.core.SiteRules
+import com.btbridge.app.core.SiteWay
+import com.btbridge.app.core.SiteWays
 import com.btbridge.app.core.WebAddress
 import com.btbridge.app.core.Crypto
 import com.btbridge.app.core.Identity
@@ -125,21 +128,45 @@ class AndroidStore(val ctx: Context) : Store {
         get() = BrowserWay.of(prefs.getString("browserWay", null))
         set(v) { prefs.edit().putString("browserWay", v.id).apply(); version.value++ }
 
+    /** The sites with a way of their own. Until 0.14 there were two lists; they stay as they were, and aren't read again. */
+    val sites = SiteWays(prefs.getString("sites", null) ?: SiteWays.ofOld(
+        prefs.getStringSet("computerSites", null) ?: emptySet(),
+        prefs.all.filterKeys { it.startsWith("siteWay:") }.map { (k, v) -> k.removePrefix("siteWay:") to BrowserWay.of(v as? String) }.toMap(),
+    )) { prefs.edit().putString("sites", it).apply(); version.value++ }
+
+    /** The ways that others chose, for sites that this user chose nothing for. */
+    @Volatile var sharedSites: Map<String, BrowserWay> = emptyMap()
+
+    /** How the page of an address opens. */
+    val siteRules = SiteRules(sites, { sharedSites }) { browserWay }
+
+    /** A choice was changed here, and the computers' copies of the list need it ([Bridge]). */
+    @Volatile var onSite: ((String) -> Unit)? = null
+    private fun setSite(site: String, change: (SiteWay) -> SiteWay) { if (sites.set(site, change = change)) onSite?.invoke(site) }
+
     /** What was chosen on this site for a page that a live copy can't show (a film). Null: ask. Keyed by [com.btbridge.app.core.WebAddress.siteOf]. */
-    fun siteWay(site: String): BrowserWay? = prefs.getString("siteWay:$site", null)?.let { BrowserWay.of(it) }
-    fun setSiteWay(site: String, way: BrowserWay?) {
-        if (site.isNotEmpty()) prefs.edit().apply { if (way == null) remove("siteWay:$site") else putString("siteWay:$site", way.id) }.apply()
+    fun filmWay(site: String): BrowserWay? = sites.of(site)?.film
+    fun setFilmWay(site: String, way: BrowserWay?) = setSite(site) { it.copy(film = way) }
+
+    /** As a rule. "Automatic" is kept only where the shared list would say something else. */
+    fun setSiteWay(site: String, way: BrowserWay) = (way != BrowserWay.AUTO || site in sharedSites).let { kept ->
+        setSite(site) { it.copy(way = way.takeIf { kept }, own = kept) }
     }
+    fun removeSite(site: String) = setSite(site) { SiteWay() }
 
     /**
-     * Sites that open in the computer's browser, because of its sign-ins, also when others open in the phone's own.
-     * Chosen by going there from the phone's own; [com.btbridge.app.core.WebAddress.siteOf].
+     * The user went from one browser to the other with a page. To the computer's, because of its sign-ins: from now on the site opens
+     * there. Back from it: not any more. What was chosen for the site as a rule stays, unless the user was told otherwise ([told]).
      */
-    fun prefersComputer(url: String) = WebAddress.isGoogleAccount(url) || WebAddress.siteOf(url) in (prefs.getStringSet("computerSites", null) ?: emptySet())
-    fun setComputerSite(site: String, on: Boolean) {
-        if (site.isEmpty() || on && WebAddress.isShared(site)) return
-        val now = prefs.getStringSet("computerSites", null) ?: emptySet()
-        prefs.edit().putStringSet("computerSites", if (on) now + site else now - site).apply()
+    fun siteMoved(site: String, toComputer: Boolean, told: Boolean = false) {
+        if (toComputer && WebAddress.isShared(site)) return
+        setSite(site) { w ->
+            when {
+                w.own && w.way != null && !(told && !siteRules.there("https://$site/")) -> w
+                toComputer -> w.copy(way = BrowserWay.LIVE, own = false)
+                else -> w.copy(way = null, own = false)
+            }
+        }
     }
 
     /** The phone doesn't know who signs the computer's internet (a filter), so the fast way isn't offered by itself. */

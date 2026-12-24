@@ -187,6 +187,8 @@ fun RemoteScreen(s: Session, target: RemoteTarget?, start: String? = null, sides
     var info by remember { mutableStateOf(false) }
     /** The page (address and name) that an icon of the home screen is being made for. */
     var homeSite by remember { mutableStateOf<Pair<String, String>?>(null) }
+    /** The page for whose site a way is being chosen. */
+    var always by remember { mutableStateOf<String?>(null) }
     val shown = sides?.phoneShown != true
     /** Seen like an app (Browsers). */
     val bare = sides?.bare == true
@@ -436,7 +438,9 @@ fun RemoteScreen(s: Session, target: RemoteTarget?, start: String? = null, sides
         }
         // It gets ready while the computer opens the browser. Without the component on this phone there are pictures, as always.
         val ready = CompletableDeferred<Boolean>()
-        val drawer = if (!web || !browserTouch || !s.has("tabs") || !s.has("live") || b.store.browserWay == BrowserWay.PICTURE
+        // Pages are pictures by the settings, and there are sites for which the user chose a copy.
+        val copyWanted = b.store.sites.list().any { (_, w) -> w.own && w.way == BrowserWay.LIVE }
+        val drawer = if (!web || !browserTouch || !s.has("tabs") || !s.has("live") || b.store.browserWay == BrowserWay.PICTURE && !copyWanted
                 || sides?.computerPicture == true) null
             else runCatching { LiveWeb(ctx) { t, o -> client.input(t, extra = { for (k in o.keys()) put(k, o.get(k)) }) } }.getOrNull()
         drawer?.run {
@@ -600,18 +604,53 @@ fun RemoteScreen(s: Session, target: RemoteTarget?, start: String? = null, sides
     // The next page after one that was seen as pictures because of a film: a copy again. And what is missing in the copy of this one?
     val seenTab = tabs.firstOrNull { it.active }
     val seenPage = (seenTab?.id ?: "") to (seenTab?.address ?: "")
-    LaunchedEffect(client, seenPage) {
-        missing = null
-        val (tab, address) = seenPage
-        if (pictureFor[tab].let { it != null && it != address }) {
-            pictureFor.remove(tab)
-            client.input("live", extra = { put("on", true) })
-        }
-    }
-
     fun asPicture() {
         pictureFor[seenPage.first] = seenPage.second
         client.input("live", extra = { put("on", false) })
+    }
+
+    /** The page of another site: this one belongs in the phone's own browser. Not within a site: whoever has it open here chose that. */
+    fun belongsFast(from: String, to: String) = sides?.canFast == true && target?.pc == null && !b.store.fastBroken &&
+        b.store.siteRules.way(to) == BrowserWay.FAST && WebAddress.siteOf(from) != WebAddress.siteOf(to)
+
+    /** An address that was typed or picked: false when it opened in the phone's own browser. */
+    fun opensHere(typed: String): Boolean {
+        val to = WebAddress.of(typed)
+        if (sides == null || !belongsFast(pageUrl, to)) return true
+        sides.openFast(to, seenPage.first)
+        return false
+    }
+
+    /** The last web page of each tab, and of all of them. */
+    val pageBefore = remember(client) { mutableMapOf<String, String>() }
+    val wentFast = remember(client) { mutableMapOf<Pair<String, String>, Long>() }
+    LaunchedEffect(client, seenPage) {
+        missing = null
+        val (tab, address) = seenPage
+        if (sides != null && shown && BrowserPages.isWeb(address)) {
+            // A tab that a link opened came from the page that was seen before it.
+            val from = pageBefore.put(tab, address) ?: if (seenTab?.child == true) pageBefore[""] ?: "" else ""
+            pageBefore[""] = address
+            val now = System.currentTimeMillis()
+            val here = tab to WebAddress.siteOf(address)
+            // Going back may lead to a page that sends on to this one again at once: then it stays here.
+            if (BrowserPages.isWeb(from) && belongsFast(from, address) && now - (wentFast[here] ?: 0L) > 10_000) {
+                wentFast[here] = now
+                val only = seenTab?.child == true && tabs.size > 1
+                sides.openFast(seenTab?.url ?: address, tab.takeIf { !only })
+                Toast.makeText(ctx, "האתר נפתח במצב מהיר, " + whyThisWay(address), Toast.LENGTH_SHORT).show()
+                // This tab stays where it was. One that only led there has nothing to show.
+                if (only) client.input("tab-close", extra = { put("tab", tab) }) else client.input("back")
+                return@LaunchedEffect
+            }
+        }
+        when {
+            copy != null && BrowserPages.isWeb(address) && b.store.siteRules.picture(address) -> asPicture()
+            pictureFor[tab].let { it != null && it != address } -> {
+                pictureFor.remove(tab)
+                client.input("live", extra = { put("on", true) })
+            }
+        }
     }
 
     LaunchedEffect(client, seenPage, copyState.missing) {
@@ -620,7 +659,7 @@ fun RemoteScreen(s: Session, target: RemoteTarget?, start: String? = null, sides
         delay(700) // it may be passing by, or belong to the page before this one
         offered += seenPage
         val site = WebAddress.siteOf(seenPage.second)
-        when (b.store.siteWay(site)) {
+        when (b.store.filmWay(site)) {
             BrowserWay.PICTURE -> {
                 asPicture()
                 Toast.makeText(ctx, "הדף מוצג כתמונה, כמו שבחרת באתר הזה", Toast.LENGTH_SHORT).show()
@@ -886,17 +925,18 @@ fun RemoteScreen(s: Session, target: RemoteTarget?, start: String? = null, sides
             BrowserAction.AS_PICTURE -> { missing = null; pictureFor.remove(seenPage.first); client.input("live", extra = { put("on", false) }) }
             BrowserAction.AS_COPY -> {
                 // Whoever goes back from pictures doesn't want them by themselves the next time either.
-                b.store.setSiteWay(WebAddress.siteOf(pageUrl), null)
+                b.store.setFilmWay(WebAddress.siteOf(pageUrl), null)
                 pictureFor.remove(seenPage.first)
                 offered += seenPage
                 client.input("live", extra = { put("on", true) })
             }
             BrowserAction.FAST -> {
                 // Whoever goes there by hand doesn't want this site here by itself any more.
-                b.store.setComputerSite(WebAddress.siteOf(pageUrl), false)
+                b.store.siteMoved(WebAddress.siteOf(pageUrl), toComputer = false)
                 sides?.openFast(pageUrl, seenPage.first)
             }
             BrowserAction.COMPUTER -> {} // it is
+            BrowserAction.ALWAYS -> always = pageUrl
             BrowserAction.SIGN_IN -> ctx.startActivity(android.content.Intent(ctx, AppLoginActivity::class.java))
             BrowserAction.EXIT -> onClose()
         }
@@ -910,7 +950,7 @@ fun RemoteScreen(s: Session, target: RemoteTarget?, start: String? = null, sides
             if (isBrowser && finding) FindBar(found, onFind = { q, step -> client.input("find", extra = { put("s", q).put("step", step) }) }, onClose = { closeFind() })
             else if (isBrowser && bar && !bare) BrowserBar(
                 pageUrl, page, if (s.has("tabs")) maxOf(sides?.tabs?.size ?: tabs.size, 1) else null, editing, { editing = it },
-                onGo = { if (over === client) openAgain(it) else client.input("navigate", extra = { put("url", it) }) },
+                onGo = { if (over === client) openAgain(it) else if (opensHere(it)) client.input("navigate", extra = { put("url", it) }) },
                 onInfo = { info = true },
                 onTabs = { keyboard = false; keepPicture(tabs.firstOrNull { it.active }?.id); tabsOpen = true },
                 onMenu = { menu = "browser" },
@@ -919,6 +959,7 @@ fun RemoteScreen(s: Session, target: RemoteTarget?, start: String? = null, sides
                         zoomed = if (copyShown() != null) copyLarge else scale > 1.01f, downloads = target?.pc == null, ways = buildList {
                             if (copy != null && copyState.possible) add(if (copyState.on) BrowserAction.AS_PICTURE else BrowserAction.AS_COPY)
                             if (sides?.canFast == true && BrowserPages.isWeb(pageUrl)) add(BrowserAction.FAST)
+                            if (sides != null && target?.pc == null) add(BrowserAction.ALWAYS)
                             if (target?.pc == null && s.has("app")) add(BrowserAction.SIGN_IN)
                         }, home = target?.pc == null, act = { act(it) })
                     keysMenu()
@@ -930,7 +971,7 @@ fun RemoteScreen(s: Session, target: RemoteTarget?, start: String? = null, sides
             missing?.let { what ->
                 fun chosen(way: BrowserWay) {
                     missing = null
-                    b.store.setSiteWay(WebAddress.siteOf(seenPage.second), way)
+                    b.store.setFilmWay(WebAddress.siteOf(seenPage.second), way)
                 }
                 MissingNote(what, onFast = if (sides?.canFast == true && !b.store.fastBroken) { { chosen(BrowserWay.FAST); sides.openFast(pageUrl, seenPage.first) } } else null,
                     onPicture = { chosen(BrowserWay.PICTURE); asPicture() }, onDismiss = { missing = null })
@@ -1224,7 +1265,7 @@ fun RemoteScreen(s: Session, target: RemoteTarget?, start: String? = null, sides
             BrowserPagesScreen(s, start, pageUrl, pageTitle, onOpen = { url, newTab ->
                 pages = null
                 if (over === client) openAgain(url)
-                else client.input(if (newTab && s.has("tabs") && tabs.size < BrowserTab.MOST) "tab-new" else "navigate", extra = { put("url", url) })
+                else if (opensHere(url)) client.input(if (newTab && s.has("tabs") && tabs.size < BrowserTab.MOST) "tab-new" else "navigate", extra = { put("url", url) })
             }, onClose = { pages = null })
         }
         if (tabsOpen) BrowserTabs(
@@ -1234,6 +1275,18 @@ fun RemoteScreen(s: Session, target: RemoteTarget?, start: String? = null, sides
         )
         if (info) PageInfoDialog(pageUrl, pageTitle, page) { info = false }
         homeSite?.let { (at, name) -> HomeSiteDialog(s, s.peerFp, at, name, there = true) { homeSite = null } }
+        always?.let { at ->
+            SiteWayDialog(WebAddress.siteOf(at), onDismiss = { always = null }) { way ->
+                always = null
+                missing = null
+                when (way) {
+                    BrowserWay.FAST -> if (sides?.canFast == true) sides.openFast(at, seenPage.first)
+                    BrowserWay.PICTURE -> if (copy != null) asPicture()
+                    BrowserWay.LIVE -> if (copy != null && !copyState.on) { pictureFor.remove(seenPage.first); client.input("live", extra = { put("on", true) }) }
+                    BrowserWay.AUTO -> {}
+                }
+            }
+        }
         choices?.let { list ->
             ChoicesDialog(list, onPick = { i -> choices = null; client.input("pick", extra = { put("i", i) }) }, onDismiss = { choices = null })
         }

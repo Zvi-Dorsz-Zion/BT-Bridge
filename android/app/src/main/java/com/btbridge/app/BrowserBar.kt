@@ -62,6 +62,7 @@ import androidx.compose.material.icons.filled.Language
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.PhoneAndroid
+import androidx.compose.material.icons.filled.PushPin
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Share
@@ -220,6 +221,8 @@ enum class BrowserAction {
     KEYBOARD, KEYS, QUALITY, ZOOM, HIDE_BAR, EXIT,
     /** The same page another way: as pictures or as a copy in the same tab, or in the other browser (the phone's own, the computer's). */
     AS_PICTURE, AS_COPY, FAST, COMPUTER,
+    /** A way for all the pages of this site, also the next time. */
+    ALWAYS,
     /** Signing in to an account, once, in a window on the computer or from here. */
     SIGN_IN,
 }
@@ -277,6 +280,7 @@ fun BrowserMenu(
         BrowserAction.AS_COPY -> line(Icons.AutoMirrored.Filled.Article, "חזרה להעתק חי", w)
         BrowserAction.FAST -> line(Icons.Filled.Bolt, "פתח במצב מהיר", w)
         BrowserAction.COMPUTER -> line(Icons.Filled.Computer, "פתח בדפדפן שבמחשב", w)
+        BrowserAction.ALWAYS -> line(Icons.Filled.PushPin, "פתח את האתר הזה תמיד ב…", w, site)
         BrowserAction.SIGN_IN -> line(Icons.Filled.AccountCircle, "התחברות לחשבון…", w)
         else -> {}
     }

@@ -642,6 +642,8 @@ public sealed class Bridge : IRequestHandler
                 Notice?.Invoke(NoticeKind.Control, $"נפתח כאן, לבקשת {DisplayName(s)}: {name}");
                 return new JsonObject { ["ok"] = true };
             }
+            case "sites":
+                return SiteWays.Handle(Settings, s.PeerFp, req);
             case "direct":
                 throw new RemoteException("unsupported", "רשת ישירה נפתחת רק בטלפון");
             case "ring":

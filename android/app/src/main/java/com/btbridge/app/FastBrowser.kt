@@ -164,6 +164,8 @@ fun FastBrowserScreen(fp: String, s: Session?, sides: Browsers, onClose: () -> U
     var info by remember { mutableStateOf(false) }
     /** The page (address and name) that an icon of the home screen is being made for. */
     var homeSite by remember { mutableStateOf<Pair<String, String>?>(null) }
+    /** The page for whose site a way is being chosen. */
+    var always by remember { mutableStateOf<String?>(null) }
     var menu by remember { mutableStateOf(false) }
     var pages by remember { mutableStateOf<Int?>(null) }
     var pulled by remember { mutableFloatStateOf(0f) }
@@ -208,9 +210,9 @@ fun FastBrowserScreen(fp: String, s: Session?, sides: Browsers, onClose: () -> U
         sides.openComputer(url)
     }
 
-    /** The same, by the user's own choice: from now on this site opens there by itself. */
-    fun moveToComputer(url: String) {
-        b.store.setComputerSite(WebAddress.siteOf(url), true)
+    /** The same, by the user's own choice: from now on this site opens there by itself. [told]: the button said so. */
+    fun moveToComputer(url: String, told: Boolean = false) {
+        b.store.siteMoved(WebAddress.siteOf(url), toComputer = true, told = told)
         toComputer(url.ifEmpty { null })
     }
 
@@ -219,11 +221,11 @@ fun FastBrowserScreen(fp: String, s: Session?, sides: Browsers, onClose: () -> U
      * Not from a page of the same site: whoever has it open here chose that.
      */
     fun opensThere(t: FastTab, url: String): Boolean {
-        if (now?.has("browser") != true || !b.store.prefersComputer(url)) return false
+        if (now?.has("browser") != true || !b.store.siteRules.there(url)) return false
         val at = t.url.ifEmpty { t.asked }.ifEmpty { t.opener }
         if (WebAddress.siteOf(at) == WebAddress.siteOf(url)) return false
         if (WebAddress.isGoogleAccount(url) && (WebAddress.isGoogleAccount(at) || WebAddress.isGoogleSignIn(at))) return false
-        Toast.makeText(ctx, "האתר נפתח בדפדפן שבמחשב, בגלל ההתחברות", Toast.LENGTH_SHORT).show()
+        Toast.makeText(ctx, "האתר נפתח בדפדפן שבמחשב, " + whyThisWay(url), Toast.LENGTH_SHORT).show()
         toComputer(url)
         return true
     }
@@ -590,9 +592,10 @@ fun FastBrowserScreen(fp: String, s: Session?, sides: Browsers, onClose: () -> U
             BrowserAction.HIDE_BAR -> bar = false
             BrowserAction.COMPUTER -> t?.let {
                 // Whoever goes back from here doesn't want this by itself the next time either.
-                b.store.setSiteWay(WebAddress.siteOf(it.url), null)
+                b.store.setFilmWay(WebAddress.siteOf(it.url), null)
                 moveToComputer(it.url.ifEmpty { it.asked })
             }
+            BrowserAction.ALWAYS -> t?.let { always = it.url }
             BrowserAction.EXIT -> onClose()
             // Only for the computer's browser.
             BrowserAction.AS_PICTURE, BrowserAction.AS_COPY, BrowserAction.FAST, BrowserAction.DOWNLOADS, BrowserAction.KEYBOARD, BrowserAction.KEYS, BrowserAction.QUALITY, BrowserAction.ZOOM,
@@ -617,7 +620,7 @@ fun FastBrowserScreen(fp: String, s: Session?, sides: Browsers, onClose: () -> U
                 onTabs = { keepPicture(shown); tabsOpen = true }, onMenu = { menu = true },
                 menu = {
                     BrowserMenu(menu, { menu = false }, url, page, web = true, pages = now?.has("pages") == true, tabs = true, newTab = t != null && sides.canAdd(),
-                        zoomed = false, picture = false, ways = if (now?.has("browser") == true) listOf(BrowserAction.COMPUTER) else emptyList(), act = { act(it) })
+                        zoomed = false, picture = false, ways = if (now?.has("browser") == true) listOf(BrowserAction.COMPUTER, BrowserAction.ALWAYS) else emptyList(), act = { act(it) })
                 },
             )
             if (s == null) Text("המחשב לא מחובר. הדפים יחזרו לפעול כשהחיבור יחזור.", Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.errorContainer).padding(12.dp, 6.dp),
@@ -626,7 +629,7 @@ fun FastBrowserScreen(fp: String, s: Session?, sides: Browsers, onClose: () -> U
             else if (t != null && WebAddress.isGoogleSignIn(url) && s.has("browser")) Column(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.secondaryContainer).padding(12.dp, 6.dp)) {
                 Text("גוגל לא מאפשרת להיכנס לחשבון במצב המהיר. בדפדפן שבמחשב משתמשים בחשבון שמחובר שם.",
                     color = MaterialTheme.colorScheme.onSecondaryContainer, style = MaterialTheme.typography.bodySmall)
-                TextButton(onClick = { moveToComputer(pageAfterSignIn(t)) }) { Text("פתח בדפדפן שבמחשב") }
+                TextButton(onClick = { moveToComputer(pageAfterSignIn(t), told = true) }) { Text("פתח בדפדפן שבמחשב") }
             }
             else if (t != null && t.password && s.has("browser") && WebAddress.siteOf(url) !in stay) Column(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.secondaryContainer).padding(start = 12.dp)) {
                 val color = MaterialTheme.colorScheme.onSecondaryContainer
@@ -635,7 +638,7 @@ fun FastBrowserScreen(fp: String, s: Session?, sides: Browsers, onClose: () -> U
                         color = color, style = MaterialTheme.typography.bodySmall)
                     IconButton(onClick = { stay += WebAddress.siteOf(url) }, Modifier.size(40.dp)) { Icon(Icons.Filled.Close, "להישאר כאן", Modifier.size(18.dp), tint = color) }
                 }
-                TextButton(onClick = { moveToComputer(url) }) { Text("פתח בדפדפן שבמחשב") }
+                TextButton(onClick = { moveToComputer(url, told = true) }) { Text("פתח בדפדפן שבמחשב") }
             }
 
             Box(Modifier.fillMaxWidth().weight(1f)) {
@@ -683,6 +686,12 @@ fun FastBrowserScreen(fp: String, s: Session?, sides: Browsers, onClose: () -> U
         )
         if (info) shown?.let { PageInfoDialog(it.url, it.title, it.page, way = "לאתר") { info = false } }
         homeSite?.let { (at, name) -> HomeSiteDialog(on, fp, at, name, there = false) { homeSite = null } }
+        always?.let { at ->
+            SiteWayDialog(WebAddress.siteOf(at), onDismiss = { always = null }) { way ->
+                always = null
+                if (way == BrowserWay.LIVE || way == BrowserWay.PICTURE) toComputer(at)
+            }
+        }
         login?.let { l ->
             LoginDialog(l.host, onOk = { name, pass -> login = null; l.handler.proceed(name, pass) }, onCancel = { login = null; l.handler.cancel() })
         }
