@@ -190,7 +190,7 @@ public final class ChatActivity extends Activity implements Store.Listener, Chat
         qcard.addView(qcol, Th.lp(0, -2, 1));
         quoteBar.addView(qcard, Th.lp(0, -2, 1));
         quoteBar.addView(Th.iconButton(this, Glyph.CLOSE, Th.SUB, v -> {
-            if (editing != null) { setEditing(null); input.setText(""); } else setQuote(null);
+            if (editing != null) { stopEditing(); input.setText(""); } else setQuote(null);
         }));
         quoteBar.setVisibility(View.GONE);
         root.addView(quoteBar, Th.lp(-1, -2));
@@ -435,7 +435,9 @@ public final class ChatActivity extends Activity implements Store.Listener, Chat
     /** מיקרופון כשאין מה לשלוח; חץ שליחה כחול (בלי עיגול) כשיש טקסט או תמונה; וי בעריכה. */
     private void updateSend() {
         boolean has = hasContent() || recorder != null;
-        sendIcon.setKind(editing != null ? Glyph.CHECK : has ? Glyph.SEND : Glyph.MIC);
+        boolean later = has && !ChatLink.ready(this, gid);
+        sendIcon.setKind(editing != null ? Glyph.CHECK : later ? Glyph.SEND_LATER : has ? Glyph.SEND : Glyph.MIC);
+        sendBtn.setContentDescription(editing != null ? "שמירה" : later ? Prefs.autoSend(this) ? "שליחה כשהמחשב יתחבר" : "שמירה, בלי לשלוח לבד" : has ? "שליחה" : "הקלטה");
         sendIcon.setColor(has || editing != null ? Th.PRIMARY : Th.SUB);
     }
 
@@ -593,7 +595,7 @@ public final class ChatActivity extends Activity implements Store.Listener, Chat
             quoting = null;
             setAttachment(null);
             qIcon.setKind(Glyph.EDIT);
-            quoteBarName.setText("עריכת הודעה");
+            quoteBarName.setText(m.waits() ? "עריכת הודעה שמחכה" : "עריכת הודעה");
             quoteBarText.setText(m.preview());
             quoteBar.setVisibility(View.VISIBLE);
             input.setText(Rich.withMentions(Rich.editable(m.text, m.f), m.mn, "", true));
@@ -838,9 +840,26 @@ public final class ChatActivity extends Activity implements Store.Listener, Chat
         s.show();
     }
 
+    /** עריכה של הודעה שעוד לא נשלחה. */
+    private void editWaiting(Msg m) {
+        if (hasContent()) { Toast.makeText(this, "קודם צריך לשלוח או למחוק את מה שכתוב למטה", Toast.LENGTH_LONG).show(); return; }
+        if (!ChatLink.edit(this, m)) { Toast.makeText(this, "ההודעה כבר נשלחת", Toast.LENGTH_SHORT).show(); return; }
+        setEditing(m);
+        adapter.notifyDataSetChanged();
+    }
+
+    /** סוף העריכה, עם שינוי או בלעדיו. הודעה שחיכתה יכולה עכשיו לצאת. */
+    private void stopEditing() {
+        Msg m = editing;
+        setEditing(null);
+        if (m == null || m.id.length() > 0) return;
+        ChatLink.edit(this, null);
+        adapter.notifyDataSetChanged();
+    }
+
     /** ציטוט בתשובה: מציג את ההודעה מעל שורת הכתיבה. null = ביטול. */
     private void setQuote(Msg m) {
-        if (m != null && editing != null) { editing = null; input.setText(""); }
+        if (m != null && editing != null) { stopEditing(); input.setText(""); }
         quoting = m;
         quoteBar.setVisibility(m == null ? View.GONE : View.VISIBLE);
         updateSend();
@@ -865,6 +884,7 @@ public final class ChatActivity extends Activity implements Store.Listener, Chat
         ChatLink.listener = this;
         ChatLink.loadCallback = this;
         Notifier.cancel(this, gid);
+        Notifier.seen(this, gid);
         Vid.addListener(this);
         reload(true);
         if (jumpId != null) { String to = jumpId; jumpId = null; list.post(() -> jumpTo(to)); }
@@ -907,6 +927,7 @@ public final class ChatActivity extends Activity implements Store.Listener, Chat
 
     @Override
     protected void onDestroy() {
+        if (editing != null) stopEditing();
         if (inlineVideo != null) { inlineVideo.release(); inlineVideo = null; }
         super.onDestroy();
     }
@@ -1075,6 +1096,8 @@ public final class ChatActivity extends Activity implements Store.Listener, Chat
     public void onLinkChanged() {
         String msg = ChatLink.problem();
         bindStatus(msg);
+        updateSend();
+        adapter.notifyDataSetChanged();   // מה שכתוב מתחת להודעה שמחכה
         if (msg == null && !opening) { opening = true; ChatLink.open(gid); }
     }
 
@@ -1177,6 +1200,18 @@ public final class ChatActivity extends Activity implements Store.Listener, Chat
         while (lead < raw.length() && Character.isWhitespace(raw.charAt(lead))) lead++;
         String text = raw.trim();
         JSONArray f = Rich.extract(e, lead, text.length()), mn = Rich.mentions(e, lead, text.length());
+        if (editing != null && editing.id.length() == 0) {
+            // עוד לא נשלחה, ולכן משנים אותה כאן
+            Msg m = editing;
+            if (text.length() == 0 && m.local.length() == 0 && m.files() == 0) { Toast.makeText(this, "אי אפשר לשמור הודעה ריקה", Toast.LENGTH_SHORT).show(); return; }
+            m.text = text;
+            m.f = f != null && f.length() > 0 ? f : null;
+            m.mn = mn != null && mn.length() > 0 ? mn : null;
+            Store.get(this).touched(gid);
+            stopEditing();
+            input.setText("");
+            return;
+        }
         if (editing != null) {
             if (text.length() == 0) { Toast.makeText(this, "אי אפשר לשמור הודעה ריקה", Toast.LENGTH_SHORT).show(); return; }
             if (!ChatLink.edit(this, editing, text, f, mn)) { Toast.makeText(this, "אין חיבור למחשב", Toast.LENGTH_SHORT).show(); return; }
@@ -1268,9 +1303,20 @@ public final class ChatActivity extends Activity implements Store.Listener, Chat
             Toast.makeText(this, "הטקסט הועתק", Toast.LENGTH_SHORT).show();
         });
         if (real && m.me) s.item(Glyph.DELETE, "מחיקה", Th.RED, false, () -> confirmDelete(m));
-        if (m.state == Msg.FAILED || m.state == Msg.QUEUED) {
-            if (m.state == Msg.FAILED) s.item(Glyph.REFRESH, "שליחה חוזרת", () -> ChatLink.resend(this, m));
+        if (m.state == Msg.FAILED) {
+            s.item(Glyph.REFRESH, "שליחה חוזרת", () -> ChatLink.resend(this, m));
             s.item(Glyph.CLOSE, "מחיקה מהטלפון", Th.RED, false, () -> Store.get(this).removeMsg(gid, m));
+        }
+        if (m.waits() && m != editing) {
+            boolean ready = ChatLink.ready(this, gid);
+            if (m.state == Msg.HELD || ready) s.item(ready ? Glyph.SEND : Glyph.SEND_LATER, ready ? "שליחה עכשיו" : "לשלוח כשהמחשב יתחבר", () -> { if (m.waits()) ChatLink.resend(this, m); });
+            if (m.state == Msg.QUEUED) s.item(Glyph.PAUSE, "לא לשלוח לבד", () -> {
+                if (!Store.get(this).move(m, Msg.QUEUED, Msg.HELD)) Toast.makeText(this, "ההודעה כבר נשלחת", Toast.LENGTH_SHORT).show();
+            });
+            if (m.au == null) s.item(Glyph.EDIT, "עריכה", () -> editWaiting(m));
+            s.item(Glyph.DELETE, "ביטול ומחיקה", Th.RED, false, () -> {
+                if (!ChatLink.cancel(this, m)) Toast.makeText(this, "ההודעה כבר נשלחת", Toast.LENGTH_SHORT).show();
+            });
         }
         s.show();
     }
@@ -1521,6 +1567,7 @@ public final class ChatActivity extends Activity implements Store.Listener, Chat
             bubble.setOnLongClickListener(v -> { if (msg != null) msgMenu(msg); return true; });
             bubble.setOnClickListener(v -> {
                 if (msg != null && msg.state == Msg.FAILED) ChatLink.resend(ChatActivity.this, msg);
+                else if (msg != null && msg.waits()) msgMenu(msg);
             });
             threadRow.setOnClickListener(v -> { if (msg != null) openThread(msg); });
             av.setOnClickListener(v -> { if (msg != null) openDm(msg.s); });
@@ -1701,7 +1748,7 @@ public final class ChatActivity extends Activity implements Store.Listener, Chat
             // בועה: פינה "מחודדת" בצד של השולח, רק בהודעה האחרונה בקבוצה
             float r = Th.dp(getContext(), 18), sr = Th.dp(getContext(), 4);
             // בזמן שליחה: תכלת בהיר יותר, וכשגוגל מאשרת — הצבע הרגיל (כמו בגוגל צ'אט)
-            int bg = m.me ? (m.state == Msg.SENDING || m.state == Msg.QUEUED ? Th.PENDING : Th.PRIMARY_CONT) : Th.BUBBLE_IN;
+            int bg = m.me ? (m.state == Msg.SENDING || m.waits() ? Th.PENDING : Th.PRIMARY_CONT) : Th.BUBBLE_IN;
             boolean rtlStart = true; // בעברית הצד של "אחרים" הוא ימין
             float tl = r, tr = r, br = r, bl = r;
             if (m.me) { if (!first) tl = sr; if (!last) bl = sr; else bl = sr; }
@@ -1748,7 +1795,7 @@ public final class ChatActivity extends Activity implements Store.Listener, Chat
 
             String f = "";
             if (m.state == Msg.FAILED) f = "לא נשלח" + (m.err.length() > 0 ? " (" + m.err + ")" : "") + " · לחיצה לשליחה חוזרת";
-            else if (m.state == Msg.QUEUED) f = "תישלח כשהמחשב יתחבר";
+            else if (m.waits()) f = m == editing ? "בעריכה" : ChatLink.when(m);
             else if (m.ed) f = "נערך";
             foot.setVisibility(f.length() > 0 ? View.VISIBLE : View.GONE);
             foot.setText(f);

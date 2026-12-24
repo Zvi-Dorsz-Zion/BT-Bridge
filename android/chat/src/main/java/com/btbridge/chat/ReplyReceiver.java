@@ -39,7 +39,7 @@ public final class ReplyReceiver extends BroadcastReceiver {
 
     /** תשובה מתוך ההתראה, בטלפון או במחשב. */
     static void reply(Context c, String gid, String text) {
-        if (!ChatLink.ready(c, gid)) Toast.makeText(c, "אין חיבור למחשב. ההודעה תישלח לבד כשהוא יתחבר", Toast.LENGTH_LONG).show();
+        if (!ChatLink.ready(c, gid)) Toast.makeText(c, Prefs.autoSend(c) ? "אין חיבור למחשב. ההודעה תישלח לבד כשהוא יתחבר" : "אין חיבור למחשב. ההודעה מחכה בצ'אט, ולא תישלח לבד", Toast.LENGTH_LONG).show();
         ChatLink.sendMessage(c, gid, text, null);
         markRead(c, gid);
         Notifier.replied(c, gid);

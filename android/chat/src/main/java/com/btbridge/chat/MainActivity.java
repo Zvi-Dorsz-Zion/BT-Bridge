@@ -25,6 +25,7 @@ import java.util.ArrayList;
 import java.util.List;
 
 import com.btbridge.chat.Model.Chat;
+import com.btbridge.chat.Model.Msg;
 
 /** המסך הראשי, כמו בגוגל צ'אט: מסך הבית, צ'אטים אישיים ומרחבים, עם סרגל ניווט צף. */
 public final class MainActivity extends Activity implements Store.Listener, ChatLink.Listener {
@@ -471,7 +472,7 @@ public final class MainActivity extends Activity implements Store.Listener, Chat
         final AvatarView av;
         final TextView name, time, snippet;
         final View dot;
-        final Glyph mute, pin;
+        final Glyph mute, pin, clock;
         final LinearLayout r2;
 
         Row() {
@@ -500,6 +501,11 @@ public final class MainActivity extends Activity implements Store.Listener, Chat
             LayoutParams pp = Th.lp(Th.dp(getContext(), 14), Th.dp(getContext(), 14));
             pp.setMargins(Th.dp(getContext(), 2), 0, Th.dp(getContext(), 6), 0);
             r1.addView(pin, pp);
+            clock = new Glyph(getContext(), Glyph.CLOCK, Th.SUB);
+            clock.setContentDescription("הודעה שמחכה לשליחה");
+            LayoutParams kp = Th.lp(Th.dp(getContext(), 16), Th.dp(getContext(), 16));
+            kp.setMargins(Th.dp(getContext(), 2), 0, Th.dp(getContext(), 6), 0);
+            r1.addView(clock, kp);
             dot = Th.dot(getContext(), Th.TEXT, 7);
             LayoutParams dp = Th.lp(Th.dp(getContext(), 7), Th.dp(getContext(), 7));
             dp.setMargins(Th.dp(getContext(), 6), 0, Th.dp(getContext(), 6), 0);
@@ -547,12 +553,16 @@ public final class MainActivity extends Activity implements Store.Listener, Chat
                 if (who.length() > 0) sn = (c.snippet.me ? who : who.split(" ")[0]) + ": " + sn;
             }
             String draft = home ? Prefs.draft(getContext(), c.gid).trim() : "";
+            Msg unsent = home && c.failed + c.waiting > 0 ? st.unsent(c.gid, c.failed > 0) : null;
+            clock.setVisibility(home && c.waiting > 0 ? View.VISIBLE : View.GONE);
             if (c.blocked) { sn = "לא נפתח במחשב. אולי חסום בסינון"; italic = true; }
+            else if (c.failed > 0 && unsent != null) { sn = "לא נשלחה: " + unsent.preview(); italic = false; }
             else if (draft.length() > 0) { sn = "טיוטה: " + draft.replace('\n', ' '); italic = false; }
+            else if (unsent != null) { sn = (c.waiting > 1 ? c.waiting + " מחכות: " : "מחכה: ") + unsent.preview(); italic = false; }
             if (!home) sn = "";
             r2.setVisibility(sn.length() > 0 ? View.VISIBLE : View.GONE);
             snippet.setText(sn);
-            snippet.setTextColor(!c.blocked && draft.length() > 0 ? Th.RED : strong ? Th.TEXT : Th.SUB);
+            snippet.setTextColor(!c.blocked && (draft.length() > 0 || c.failed > 0) ? Th.RED : strong ? Th.TEXT : Th.SUB);
             snippet.setTypeface(italic ? Typeface.defaultFromStyle(Typeface.ITALIC)
                     : strong ? Typeface.create("sans-serif-medium", Typeface.NORMAL) : Typeface.DEFAULT);
 

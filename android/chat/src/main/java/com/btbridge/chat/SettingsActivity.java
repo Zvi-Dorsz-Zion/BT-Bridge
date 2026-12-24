@@ -103,6 +103,7 @@ public final class SettingsActivity extends Activity implements ChatLink.Listene
         section("גוגל צ'אט");
         toggle("סימון כנקרא כשפותחים צ'אט", "כשזה כבוי, מסמנים ביד: בלחיצה ארוכה על הצ'אט, או בתפריט שבתוכו", "autoRead", Prefs.autoRead(this));
         toggle("סימון כנקרא גם בגוגל צ'אט", "כשפותחים צ'אט כאן, הוא מסומן כנקרא בכל המכשירים", "syncRead", Prefs.syncRead(this));
+        toggle("לשלוח לבד כשהמחשב מתחבר", "הודעה שנכתבה בלי חיבור. כשזה כבוי, היא מחכה בצ'אט עד שלוחצים עליה ובוחרים לשלוח", "autoSend", Prefs.autoSend(this));
         toggle("מקש Enter שולח הודעה", "במקום מעבר שורה", "enterSends", Prefs.enterSends(this));
 
         section("תצוגה");
@@ -124,7 +125,8 @@ public final class SettingsActivity extends Activity implements ChatLink.Listene
         });
         action(Glyph.CLOSE, "מחיקת כל ההודעות מהטלפון", "הן ייטענו שוב מהמחשב", () -> {
             Sheet s = Sheet.create(this, "למחוק את כל ההודעות מהטלפון?");
-            s.text("ההודעות נשארות בגוגל צ'אט, ויחזרו לטלפון בחיבור הבא למחשב.");
+            int waiting = Store.get(this).waitingAll();
+            s.text("ההודעות נשארות בגוגל צ'אט, ויחזרו לטלפון בחיבור הבא למחשב." + (waiting == 0 ? "" : waiting == 1 ? "\n\nהודעה אחת עוד מחכה לשליחה. היא תימחק ולא תישלח." : "\n\n" + waiting + " הודעות עוד מחכות לשליחה. הן יימחקו ולא יישלחו."));
             s.item(Glyph.CLOSE, "מחיקה", Th.RED, false, () -> {
                 Store.get(this).clearAll();
                 Pics.clearImages(this);

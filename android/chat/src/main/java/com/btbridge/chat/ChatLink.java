@@ -171,6 +171,7 @@ final class ChatLink implements BridgeChannel.Listener, BridgeLink.Listener, Bri
         Store.googleOk = false;
         Store.googleMsg = "";
         loginUrl = "";
+        waits = 0;
         synchronized (mediaQueue) { mediaQueue.clear(); mediaInFlight = 0; }
         Pics.loading.clear();
         // המחשב משלים לפי זה מה שהוחמץ
@@ -193,6 +194,7 @@ final class ChatLink implements BridgeChannel.Listener, BridgeLink.Listener, Bri
         pcVersion = 0;
         waiting.clear();
         Store.presence.clear();
+        main.removeCallbacks(again);
         Uploads.linkLost(app);
         Store.get(app).failSending("החיבור למחשב נותק");
         Store.get(app).saveNow();
@@ -260,7 +262,7 @@ final class ChatLink implements BridgeChannel.Listener, BridgeLink.Listener, Bri
         m.mn = mn != null && mn.length() > 0 ? mn : null;
         m.q = quoteOf(quote);
         if (image != null) m.local = image.getPath();
-        transmit(c, m);
+        out(c, m, false);
         return m;
     }
 
@@ -271,7 +273,7 @@ final class ChatLink implements BridgeChannel.Listener, BridgeLink.Listener, Bri
         m.mn = mn != null && mn.length() > 0 ? mn : null;
         m.q = quoteOf(quote);
         try { m.fs = new JSONArray().put(new JSONObject().put("n", name).put("ct", ct).put("local", f.getPath())); } catch (Exception ignored) { }
-        transmit(c, m);
+        out(c, m, false);
         return m;
     }
 
@@ -282,7 +284,7 @@ final class ChatLink implements BridgeChannel.Listener, BridgeLink.Listener, Bri
             m.au = new JSONArray().put(new JSONObject().put("d", durMs).put("w", wave).put("local", f.getPath()).put("ct", "audio/mpeg"));
         } catch (Exception ignored) { }
         m.q = quoteOf(quote);
-        transmit(c, m);
+        out(c, m, false);
         return m;
     }
 
@@ -299,11 +301,94 @@ final class ChatLink implements BridgeChannel.Listener, BridgeLink.Listener, Bri
         return android.util.Base64.encodeToString(b, android.util.Base64.NO_WRAP);
     }
 
-    /** שולח הודעה שכבר נמצאת ברשימה, מכל סוג. בלי חיבור היא מחכה, ונשלחת לבד כשהמחשב מתחבר. */
+    // ---------------------------------------------------------------- מה שמחכה לשליחה
+
+    /** כמה ניסיונות לתקלה שאולי תעבור, וכמה כשאין אינטרנט במחשב (בערך לילה שלם). אחר כך ההודעה מסומנת כנכשלה. */
+    private static final int TRIES = 5, TRIES_OFFLINE = 200;
+    /** כמה פעמים ברצף המחשב ביקש לחכות: כל פעם מנסים קצת אחר כך. */
+    private static int waits;
+
+    /** מה יקרה עם הודעה שמחכה, במשפט אחד. */
+    static String when(Msg m) {
+        if (m.state == Msg.HELD) return "לא תישלח לבד · לחיצה לאפשרויות";
+        if (connected()) return !ready(self.app, m.gid) ? "תישלח כשהמחשב יתחבר לגוגל צ'אט" : m.tries > 0 ? "עוד לא נשלחה. המחשב ינסה שוב" : "תישלח אחרי ההודעה שלפניה";
+        BridgeState s = bridge();
+        return s.code >= BridgeState.NO_COMPUTER && !s.background ? "תישלח כשהמחשב יתחבר והאפליקציה פתוחה" : "תישלח כשהמחשב יתחבר";
+    }
+
+    /** הודעה שמחכה, ועורכים אותה עכשיו על המסך: עד הסוף היא לא יוצאת, וגם לא מה שנכתב אחריה באותו צ'אט. */
+    private static Msg editing;
+
+    /** false: ההודעה כבר יצאה. null: העריכה הסתיימה. */
+    static synchronized boolean edit(Context c, Msg m) {
+        if (m != null && !m.waits()) return false;
+        editing = m;
+        if (m == null) pump(c);
+        return true;
+    }
+
+    /** ביטול של הודעה שמחכה. false: היא כבר יצאה. */
+    static synchronized boolean cancel(Context c, Msg m) {
+        if (!m.waits()) return false;
+        Store.get(c).removeMsg(m.gid, m);
+        // העותקים שלנו של מה שצורף, ולא המקור
+        if (m.local.length() > 0) new java.io.File(m.local).delete();
+        for (JSONArray l : new JSONArray[]{m.fs, m.au}) if (l != null && l.optJSONObject(0) != null && l.optJSONObject(0).optString("local").length() > 0) new java.io.File(l.optJSONObject(0).optString("local")).delete();
+        return true;
+    }
+
+    /** מה שמחכה יוצא עכשיו, לפי הסדר שבו נכתב, אם אפשר. */
+    static synchronized void pump(Context c) {
+        Store st = Store.get(c);
+        if (!connected() || !Store.googleOk) return;
+        java.util.Set<String> stop = new java.util.HashSet<>();
+        for (Msg m : st.queued()) {
+            if (stop.contains(m.gid) || !ready(c, m.gid)) continue;
+            // הקובץ שלפניה עוד עובר למחשב. בסופו pump נקרא שוב
+            if (m == editing || Uploads.busy(m.gid)) { stop.add(m.gid); continue; }
+            if (st.move(m, Msg.QUEUED, Msg.SENDING)) transmit(c, m);
+        }
+    }
+
+    private final Runnable again = new Runnable() { @Override public void run() { new Thread(() -> pump(app), "chat-again").start(); } };
+
+    /** המחשב מחובר, ועדיין לא הצליח לשלוח: ההודעה חוזרת לתור, ומנסים שוב עוד מעט. */
+    private void later(String gid, String lid, int kind, String err) {
+        Store st = Store.get(app);
+        Msg m = st.findPending(gid, lid);
+        if (m == null || m.state != Msg.SENDING) return;
+        if (++m.tries >= (kind == 1 ? TRIES_OFFLINE : TRIES)) { m.tries = 0; failed(app, gid, lid, err); return; }
+        st.state(m, Prefs.autoSend(app) ? Msg.QUEUED : Msg.HELD, "");
+        main.removeCallbacks(again);
+        main.postDelayed(again, Math.min(300_000, 10_000L << Math.min(5, waits++)));
+    }
+
+    /** ההודעה לא נשלחה, ולא תישלח לבד. */
+    static void failed(Context c, String gid, String lid, String err) {
+        Store st = Store.get(c);
+        st.sent(gid, lid, false, null, "", err);
+        if (!gid.equals(ChatActivity.visibleGid)) Notifier.failed(c, gid, err);
+    }
+
+    /** הודעה שנכתבה עכשיו, או שביקשו לשלוח שוב. בלי חיבור היא מחכה, ונשלחת לבד כשהמחשב מתחבר (אלא אם ביקשו שלא). */
+    private static void out(Context c, Msg m, boolean asked) {
+        Store st = Store.get(c);
+        m.tries = 0;
+        boolean ready = ready(c, m.gid), behind = false;
+        for (Msg x : st.snapshot(m.gid)) if (x != m && x.state == Msg.QUEUED && x.time < m.time) behind = true;
+        if (!ready || behind) {
+            st.state(m, ready || asked || Prefs.autoSend(c) ? Msg.QUEUED : Msg.HELD, "");
+            if (ready) pump(c);
+            return;
+        }
+        st.state(m, Msg.SENDING, "");
+        transmit(c, m);
+    }
+
+    /** שולח למחשב הודעה שכבר מסומנת "נשלחת", מכל סוג. */
     private static void transmit(Context c, Msg m) {
         Store st = Store.get(c);
-        if (!ready(c, m.gid)) { st.state(m, Msg.QUEUED, ""); return; }
-        st.state(m, Msg.SENDING, "");
+        m.safe = pcVersion >= 3;
         String line;
         try {
             JSONObject o = new JSONObject().put("g", m.gid).put("text", m.text).put("th", m.in ? m.th : "").put("lid", m.lid);
@@ -321,7 +406,7 @@ final class ChatLink implements BridgeChannel.Listener, BridgeLink.Listener, Bri
             else o.put("t", "send");
             line = o.toString();
         } catch (Exception e) {
-            st.sent(m.gid, m.lid, false, null, "לא ניתן לקרוא את הקובץ");
+            failed(c, m.gid, m.lid, "לא ניתן לקרוא את הקובץ");
             return;
         }
         if (!send(line)) st.state(m, Msg.QUEUED, "");
@@ -343,7 +428,7 @@ final class ChatLink implements BridgeChannel.Listener, BridgeLink.Listener, Bri
     }
 
     /** שליחה חוזרת, של אותה הודעה ובאותו מזהה. */
-    static void resend(Context c, Msg m) { transmit(c, m); }
+    static void resend(Context c, Msg m) { out(c, m, true); }
 
     static boolean react(String gid, Msg m, String emoji, boolean remove) {
         return send(json("t", "react", "g", gid, "th", m.th, "id", m.id, "e", emoji, "rm", remove));
@@ -474,7 +559,7 @@ final class ChatLink implements BridgeChannel.Listener, BridgeLink.Listener, Bri
                 Store.Listener sl = Store.listener;
                 if (sl != null) main.post(() -> sl.changed(null));
                 // מה שנכתב בלי חיבור יוצא עכשיו, לפי הסדר
-                if (Store.googleOk) for (Msg m : st.queued()) if (ready(app, m.gid)) transmit(app, m);
+                pump(app);
                 break;
             case "users": {
                 JSONArray a = o.optJSONArray("items");
@@ -509,8 +594,14 @@ final class ChatLink implements BridgeChannel.Listener, BridgeLink.Listener, Bri
                 break;
             }
             case "sent": {
-                String err = o.has("err") ? o.optString("err") : null;
-                st.sent(o.optString("g"), o.optString("lid"), o.optBoolean("ok"), o.optJSONObject("msg"), err);
+                String gid = o.optString("g"), lid = o.optString("lid");
+                Uploads.forget(lid);
+                if (o.optBoolean("ok")) {
+                    waits = 0;
+                    st.sent(gid, lid, true, o.optJSONObject("msg"), o.optString("id"), null);
+                    pump(app);
+                } else if (o.optInt("wait") > 0) later(gid, lid, o.optInt("wait"), o.optString("err"));
+                else failed(app, gid, lid, o.optString("err"));
                 break;
             }
             case "dm": {

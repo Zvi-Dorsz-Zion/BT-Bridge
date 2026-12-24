@@ -45,7 +45,24 @@ final class Notifier {
             n.setLightColor(0xFF0B57D0);
             nm.createNotificationChannel(n);
         }
+        nm.createNotificationChannel(new NotificationChannel(FAILED, "הודעות שלא נשלחו", NotificationManager.IMPORTANCE_DEFAULT));
     }
+
+    private static final String FAILED = "failed";
+
+    /** הודעה שחיכתה או נשלחה ברקע, ולא נשלחה. לחיצה פותחת את הצ'אט. */
+    static void failed(Context c, String gid, String err) {
+        Chat chat = Store.get(c).chat(gid);
+        if (chat == null) return;
+        String text = (Prefs.preview(c) ? "ל" + Store.get(c).title(chat) + ". " : "") + (err == null || err.length() == 0 ? "אפשר לשלוח שוב מתוך הצ'אט" : err);
+        Notification.Builder b = builder(c, FAILED).setSmallIcon(R.drawable.ic_stat).setContentTitle("ההודעה לא נשלחה").setContentText(text)
+                .setStyle(new Notification.BigTextStyle().bigText(text)).setAutoCancel(true).setContentIntent(openChat(c, gid));
+        if (Build.VERSION.SDK_INT >= 21) b.setColor(0xFF0B57D0).setCategory(Notification.CATEGORY_ERROR).setVisibility(Notification.VISIBILITY_PRIVATE);
+        ((NotificationManager) c.getSystemService(Context.NOTIFICATION_SERVICE)).notify(FAILED, idFor(gid), b.build());
+    }
+
+    /** הצ'אט נפתח: רואים בו מה לא נשלח. */
+    static void seen(Context c, String gid) { ((NotificationManager) c.getSystemService(Context.NOTIFICATION_SERVICE)).cancel(FAILED, idFor(gid)); }
 
     private static int flags() {
         int f = PendingIntent.FLAG_UPDATE_CURRENT;

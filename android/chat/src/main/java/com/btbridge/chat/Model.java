@@ -27,8 +27,8 @@ final class Model {
     }
 
     static final class Msg {
-        /** QUEUED: נכתבה בלי חיבור, ותישלח לבד כשהמחשב יתחבר. */
-        static final int OK = 0, SENDING = 1, FAILED = 2, QUEUED = 3;
+        /** QUEUED: נכתבה בלי חיבור, ותישלח לבד כשהמחשב יתחבר. HELD: ביקשו לא לשלוח אותה לבד, והיא מחכה ללחיצה. */
+        static final int OK = 0, SENDING = 1, FAILED = 2, QUEUED = 3, HELD = 4;
         String gid = "", id = "", th = "", s = "", text = "", note = "", lid = "", err = "";
         long time;
         boolean me, ed, sys, in, del;
@@ -43,6 +43,12 @@ final class Model {
         JSONObject q;        // ציטוט
         String local = "";   // תמונה שנשלחת מהנגן (נתיב מקומי, עד שגוגל מאשרת)
         int state = OK;
+        /** יצאה למחשב שיודע לא לשלוח אותה הודעה פעמיים, ולכן אחרי ניתוק אפשר לשלוח שוב לבד. */
+        boolean safe;
+        int tries;           // כמה פעמים המחשב ניסה ולא הצליח
+
+        /** עוד לא נשלחה, ואפשר לערוך או לבטל אותה. */
+        boolean waits() { return state == QUEUED || state == HELD; }
 
         String key() { return id.length() > 0 ? id : "lid:" + lid; }
 
@@ -123,6 +129,8 @@ final class Model {
             m.q = o.optJSONObject("q");
             m.local = o.optString("local");
             m.state = o.optInt("st", OK);
+            m.safe = o.optBoolean("safe");
+            m.tries = o.optInt("tr");
             return m;
         }
 
@@ -149,6 +157,8 @@ final class Model {
             if (q != null) o.put("q", q);
             if (local.length() > 0) o.put("local", local);
             if (state != OK) o.put("st", state);
+            if (safe) o.put("safe", true);
+            if (tries > 0) o.put("tr", tries);
             return o;
         }
     }
@@ -167,6 +177,7 @@ final class Model {
         boolean pin;         // נעוץ בגוגל צ'אט
         boolean blocked;     // גוגל או הסינון לא נתנו לפתוח אותו: לא נספר כ"לא נקרא"
         boolean marked;      // סומן ביד כלא נקרא
+        int waiting, failed; // כמה הודעות מכאן מחכות לשליחה, וכמה לא נשלחו
         JSONArray readers;   // מי קרא ועד מתי: [[משתמש, זמן], …]
         boolean space() { return !dm; }
 
@@ -210,6 +221,8 @@ final class Model {
             c.rules = o.optString("rules");
             c.blocked = o.optBoolean("bl");
             c.marked = o.optBoolean("mu");
+            c.waiting = o.optInt("wt");
+            c.failed = o.optInt("fl");
             c.readers = o.optJSONArray("rr");
             return c;
         }
@@ -229,6 +242,8 @@ final class Model {
             if (pin) o.put("pin", true);
             if (blocked) o.put("bl", true);
             if (marked) o.put("mu", true);
+            if (waiting > 0) o.put("wt", waiting);
+            if (failed > 0) o.put("fl", failed);
             if (readers != null) o.put("rr", readers);
             return o;
         }

@@ -17,7 +17,7 @@ final class Glyph extends View {
             PLUS = 30, FORMAT = 31, EDIT = 32, DELETE = 33, QUOTE = 34, MIC = 35,
             PLAY = 36, PAUSE = 37, SAVE = 38, INFO = 39, LINK = 40,
             DOWNLOAD = 41, VOLUME = 42, MUTE = 43, FULLSCREEN = 44, FULLSCREEN_EXIT = 45,
-            PIN = 46, STAR = 47, STAR_FILL = 48, FORWARD = 49, EYE = 50, HIDE = 51, FILE = 52, DOWN = 53, UNREAD = 54, AT = 55;
+            PIN = 46, STAR = 47, STAR_FILL = 48, FORWARD = 49, EYE = 50, HIDE = 51, FILE = 52, DOWN = 53, UNREAD = 54, AT = 55, SEND_LATER = 56;
     private int kind;
     private final Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
     private int color;
@@ -528,6 +528,20 @@ final class Glyph extends View {
                 cv.drawCircle(cx + s * 0.3f, cy - s * 0.26f, s * 0.15f, p);
                 break;
             }
+            case SEND_LATER: {   // חץ השליחה, ושעון קטן בפינה
+                drawWith(p, cv, SEND, cx - s * 0.07f, cy - s * 0.1f, s * 0.86f, color, weight);
+                float ox = cx + s * 0.27f, oy = cy + s * 0.27f, r = s * 0.2f;
+                p.setStyle(Paint.Style.FILL);
+                p.setXfermode(new android.graphics.PorterDuffXfermode(android.graphics.PorterDuff.Mode.CLEAR));
+                cv.drawCircle(ox, oy, r + s * 0.09f, p);
+                p.setXfermode(null);
+                p.setStyle(Paint.Style.STROKE);
+                p.setStrokeWidth(s * 0.075f);
+                cv.drawCircle(ox, oy, r, p);
+                cv.drawLine(ox, oy - r * 0.5f, ox, oy, p);
+                cv.drawLine(ox, oy, ox + r * 0.42f, oy + r * 0.2f, p);
+                break;
+            }
             case AT: {
                 p.setStyle(Paint.Style.FILL);
                 p.setTextAlign(Paint.Align.CENTER);
@@ -544,6 +558,9 @@ final class Glyph extends View {
     @Override
     protected void onDraw(Canvas c) {
         float s = Math.min(getWidth() - getPaddingLeft() - getPaddingRight(), getHeight() - getPaddingTop() - getPaddingBottom());
+        // השעון מוחק מסביבו חלק מהחץ, ולכן מציירים על שכבה נפרדת ולא על הרקע
+        int layer = kind == SEND_LATER ? c.saveLayer(0, 0, getWidth(), getHeight(), null, Canvas.ALL_SAVE_FLAG) : -1;
         drawWith(p, c, kind, getWidth() / 2f, getHeight() / 2f, s, color, weight);
+        if (layer >= 0) c.restoreToCount(layer);
     }
 }

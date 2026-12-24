@@ -23,6 +23,8 @@ final class Prefs {
     static boolean syncRead(Context c) { return sp(c).getBoolean("syncRead", true); }
     /** לסמן כנקרא כשפותחים צ'אט. כשזה כבוי, מסמנים ביד. */
     static boolean autoRead(Context c) { return sp(c).getBoolean("autoRead", true); }
+    /** הודעה שנכתבה בלי חיבור נשלחת לבד כשהמחשב מתחבר. כשזה כבוי, היא מחכה ללחיצה. */
+    static boolean autoSend(Context c) { return sp(c).getBoolean("autoSend", true); }
     static boolean enterSends(Context c) { return sp(c).getBoolean("enterSends", false); }
     /** 0 = לפי המערכת, 1 = בהיר, 2 = כהה */
     static int theme(Context c) { return sp(c).getInt("theme", 0); }

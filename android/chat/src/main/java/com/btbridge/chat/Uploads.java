@@ -33,7 +33,7 @@ final class Uploads {
     private static final Map<String, One> all = new HashMap<>();
 
     static void start(Context c, Msg m, JSONObject last) throws Exception {
-        if (ChatLink.pcVersion < 2) { Store.get(c).sent(m.gid, m.lid, false, null, ChatLink.OLD_PC); return; }
+        if (ChatLink.pcVersion < 2) { ChatLink.failed(c, m.gid, m.lid, ChatLink.OLD_PC); return; }
         One o = new One();
         o.m = m;
         o.last = last;
@@ -52,10 +52,11 @@ final class Uploads {
                 // מכאן ההודעה אצל גוגל: אם החיבור ייפול עכשיו אי אפשר לדעת אם נשלחה
                 synchronized (all) { all.remove(o.m.lid); }
                 ok = ChatLink.send(o.last.toString());
+                if (ok) { ChatLink.pump(c); return; }   // מה שנכתב אחרי הקובץ
             } else {
                 byte[] b = new byte[(int) Math.min(PART, o.size - o.got)];
                 try (RandomAccessFile f = new RandomAccessFile(o.f, "r")) { f.seek(o.got); f.readFully(b); }
-                ok = ChatLink.send(new JSONObject().put("t", "part").put("lid", o.m.lid).put("off", o.got)
+                ok = ChatLink.send(new JSONObject().put("t", "part").put("lid", o.m.lid).put("g", o.m.gid).put("off", o.got)
                         .put("data", Base64.encodeToString(b, Base64.NO_WRAP)).toString());
             }
             if (ok) return;
@@ -64,7 +65,7 @@ final class Uploads {
             return;
         } catch (Exception e) { android.util.Log.w("BridgeChat", e); }
         synchronized (all) { all.remove(o.m.lid); }
-        Store.get(c).sent(o.m.gid, o.m.lid, false, null, err);
+        ChatLink.failed(c, o.m.gid, o.m.lid, err);
     }
 
     /** המחשב קיבל חלק. */
@@ -74,7 +75,7 @@ final class Uploads {
         if (o == null) return;
         if (a.optString("err").length() > 0) {
             synchronized (all) { all.remove(o.m.lid); }
-            Store.get(c).sent(o.m.gid, o.m.lid, false, null, a.optString("err"));
+            ChatLink.failed(c, o.m.gid, o.m.lid, a.optString("err"));
             return;
         }
         o.got = a.optLong("got");
@@ -90,10 +91,19 @@ final class Uploads {
         }
     }
 
+    /** יש צ'אט שקובץ שלו עוד בדרך למחשב. מה שחיכה אחריו בתור יחכה לו, כדי שהסדר יישמר. */
+    static boolean busy(String gid) {
+        synchronized (all) { for (One o : all.values()) if (o.m.gid.equals(gid)) return true; }
+        return false;
+    }
+
+    /** המחשב ענה בינתיים על ההודעה עצמה, למשל שהיא כבר נשלחה: אין צורך בשאר הקובץ. */
+    static void forget(String lid) { synchronized (all) { all.remove(lid); } }
+
     /** החיבור נפל: מה שעוד לא הגיע כולו למחשב בטוח לא נשלח, ולכן הוא יישלח לבד בחיבור הבא. */
     static void linkLost(Context c) {
         ArrayList<One> l;
         synchronized (all) { l = new ArrayList<>(all.values()); all.clear(); }
-        for (One o : l) Store.get(c).state(o.m, Msg.QUEUED, "");
+        for (One o : l) Store.get(c).state(o.m, Prefs.autoSend(c) ? Msg.QUEUED : Msg.HELD, "");
     }
 }

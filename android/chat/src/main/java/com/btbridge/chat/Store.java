@@ -135,7 +135,7 @@ final class Store {
                 List<Msg> l = msgs.get(gid);
                 if (l == null) continue;
                 JSONArray a = new JSONArray();
-                for (Msg m : l) if (m.state != Msg.SENDING) a.put(m.toJson());
+                for (Msg m : l) a.put(m.toJson());
                 write(msgsFile(gid), a.toString());
             }
             dirtyMsgs.clear();
@@ -326,8 +326,43 @@ final class Store {
         m.state = state;
         m.err = err;
         dirtyMsgs.add(m.gid);
+        count(m.gid);
         scheduleSave();
         changed(m.gid);
+    }
+
+    /** מצב חדש, רק אם ההודעה עוד במצב from. כך שליחה לא יוצאת פעמיים, ומה שכבר יצא לא נערך ולא מתבטל. */
+    synchronized boolean move(Msg m, int from, int to) {
+        if (m.state != from || !messages(m.gid).contains(m)) return false;
+        state(m, to, "");
+        return true;
+    }
+
+    /** כמה הודעות בצ'אט מחכות, וכמה לא נשלחו. מוצג ברשימה, גם לפני שההודעות עצמן נקראו מהזיכרון. */
+    private void count(String gid) {
+        Chat c = chats.get(gid);
+        List<Msg> l = msgs.get(gid);
+        if (c == null || l == null) return;
+        int w = 0, f = 0;
+        for (Msg m : l) if (m.waits()) w++; else if (m.state == Msg.FAILED) f++;
+        if (w == c.waiting && f == c.failed) return;
+        c.waiting = w;
+        c.failed = f;
+        dirtyChats = true;
+    }
+
+    /** ההודעה האחרונה בצ'אט שעוד לא נשלחה, או null. */
+    synchronized Msg unsent(String gid, boolean failed) {
+        List<Msg> l = messages(gid);
+        for (int i = l.size() - 1; i >= 0; i--) if (failed ? l.get(i).state == Msg.FAILED : l.get(i).waits()) return l.get(i);
+        return null;
+    }
+
+    /** כמה הודעות מחכות לשליחה בכל הצ'אטים. */
+    synchronized int waitingAll() {
+        int n = 0;
+        for (Chat c : chats.values()) n += c.waiting;
+        return n;
     }
 
     /** מה שמחכה, לפי הסדר שבו נכתב. */
@@ -490,12 +525,14 @@ final class Store {
                 JSONArray a = new JSONArray(s);
                 for (int i = 0; i < a.length(); i++) {
                     Msg m = Msg.from(a.getJSONObject(i));
-                    if (m.state == Msg.SENDING) m.state = Msg.FAILED;
+                    // האפליקציה נסגרה באמצע השליחה
+                    if (m.state == Msg.SENDING) m.state = !m.safe ? Msg.FAILED : Prefs.autoSend(app) ? Msg.QUEUED : Msg.HELD;
                     l.add(m);
                 }
             } catch (Exception ignored) { }
         }
         msgs.put(gid, l);
+        count(gid);
         return l;
     }
 
@@ -568,13 +605,17 @@ final class Store {
             m.gid = gid;
             if (m.id.length() == 0) continue;
             Integer at = idx.get(m.key());
-            if (at != null) { l.set(at, m); continue; }
+            if (at != null) {
+                if (l.get(at).lid.length() > 0) adoptLocalImage(l.get(at), m);   // נשלחה מכאן, ועד עכשיו ידענו רק את המזהה שלה
+                l.set(at, m);
+                continue;
+            }
             // הודעה שנשלחה מהנגן חוזרת מגוגל: מחליפה את ההודעה הממתינה
             if (m.me) {
                 boolean replaced = false;
                 for (int j = l.size() - 1; j >= 0 && j >= l.size() - 30; j--) {
                     Msg p = l.get(j);
-                    if (p.id.length() == 0 && p.state != Msg.QUEUED && p.text.equals(m.text) && (p.fs == null) == (m.fs == null) && (p.local.length() == 0) == (m.images() == 0)) {
+                    if (p.id.length() == 0 && !p.waits() && p.text.equals(m.text) && (p.fs == null) == (m.fs == null) && (p.local.length() == 0) == (m.images() == 0)) {
                         adoptLocalImage(p, m);
                         l.set(j, m); idx.put(m.key(), j); replaced = true; break;
                     }
@@ -645,8 +686,8 @@ final class Store {
         return m;
     }
 
-    /** תשובה מהמחשב על שליחה. */
-    synchronized void sent(String gid, String lid, boolean ok, JSONObject msg, String err) {
+    /** תשובה מהמחשב על שליחה. id: המזהה בגוגל, גם כשאין את ההודעה עצמה (היא נשלחה כבר קודם, והתשובה הלכה לאיבוד). */
+    synchronized void sent(String gid, String lid, boolean ok, JSONObject msg, String id, String err) {
         List<Msg> l = messages(gid);
         for (int i = 0; i < l.size(); i++) {
             Msg p = l.get(i);
@@ -663,6 +704,11 @@ final class Store {
             } else if (ok) {
                 // נשלח, אבל בלי פרטים: נשאר במקום (בצבע הרגיל) עד שההודעה האמיתית תגיע מגוגל
                 p.state = Msg.OK;
+                if (id.length() > 0) {
+                    boolean here = false;
+                    for (Msg x : l) if (x != p && x.id.equals(id)) { here = true; adoptLocalImage(p, x); }
+                    if (here) l.remove(i); else p.id = id;
+                }
             } else {
                 p.state = Msg.FAILED;
                 p.err = err == null ? "" : err;
@@ -670,6 +716,7 @@ final class Store {
             break;
         }
         dirtyMsgs.add(gid);
+        count(gid);
         scheduleSave();
         changed(gid);
     }
@@ -682,16 +729,24 @@ final class Store {
     synchronized void removeMsg(String gid, Msg m) {
         messages(gid).remove(m);
         dirtyMsgs.add(gid);
+        count(gid);
         scheduleSave();
         changed(gid);
     }
 
-    /** הודעה שאין לה תשובה מהמחשב (החיבור נפל באמצע) — מסומנת כנכשלה. */
+    /**
+     * הודעה שאין לה תשובה מהמחשב (החיבור נפל באמצע). מחשב שיודע לא לשלוח פעמיים: היא תישלח שוב לבד. מחשב ישן: מסומנת כנכשלה,
+     * כי אולי היא כבר נשלחה.
+     */
     synchronized void failSending(String why) {
         for (Map.Entry<String, List<Msg>> e : msgs.entrySet()) {
             boolean any = false;
-            for (Msg m : e.getValue()) if (m.state == Msg.SENDING) { m.state = Msg.FAILED; m.err = why; any = true; }
-            if (any) { dirtyMsgs.add(e.getKey()); changed(e.getKey()); }
+            for (Msg m : e.getValue()) if (m.state == Msg.SENDING) {
+                m.state = !m.safe ? Msg.FAILED : Prefs.autoSend(app) ? Msg.QUEUED : Msg.HELD;
+                m.err = m.safe ? "" : why;
+                any = true;
+            }
+            if (any) { dirtyMsgs.add(e.getKey()); count(e.getKey()); changed(e.getKey()); }
         }
         scheduleSave();
     }
