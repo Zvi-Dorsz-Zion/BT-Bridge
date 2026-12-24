@@ -584,6 +584,27 @@ class InteropTest {
             sc.close()
             Thread.sleep(300)
 
+            // The computer stops a file while it arrives: sending ends, and the next try (which the app makes by itself) is refused.
+            val stopped = Transfer("עצור.bin", upload = true)
+            val size = 40_000_000L
+            fun slow() = object : java.io.InputStream() {
+                private var left = size
+                override fun read() = throw UnsupportedOperationException()
+                override fun read(b: ByteArray, off: Int, len: Int): Int {
+                    if (left <= 0) return -1
+                    Thread.sleep(5)
+                    return minOf(len.toLong(), left, 32_768L).toInt().also { left -= it }
+                }
+            }
+            fun send() = runCatching { RemoteFs.upload(s, ::slow, size, 1000, "עצור.bin", stopped, inbox = true) }.exceptionOrNull()
+            var first: Throwable? = null
+            val sending = Thread { first = send() }.apply { start() }
+            repeat(100) { if (stopped.done.get() == 0L) Thread.sleep(50) }
+            win.write("STOP\n"); win.flush()
+            sending.join(20_000)
+            assertTrue("stopped: $first", !sending.isAlive && first != null)
+            assertEquals("cancelled", (send() as RemoteException).code)
+
             // Session still healthy after all that.
             assertTrue(RemoteFs.list(s, dir.path).items.isNotEmpty())
             // "Disconnect": the computer closes as soon as it hears, long before this side gives up waiting for it.

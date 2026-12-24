@@ -87,9 +87,10 @@ public partial class MainWindow : Window
             RenderDevices();
             ResumeInterrupted();
         });
+        _b.Receiving = Arriving;
         _b.Received += (s, path) => Dispatcher.BeginInvoke(() =>
         {
-            _transfers.Insert(0, Transfer.Finished(Path.GetFileName(path), path, "התקבל מ-" + _b.DisplayName(s)));
+            _arriving.TryRemove(path, out _);
             ((App)Application.Current).Balloon(NoticeKind.Files, $"התקבל {Path.GetFileName(path)} מ-{_b.DisplayName(s)}");
         });
 
@@ -177,6 +178,22 @@ public partial class MainWindow : Window
         if (e.PropertyName is nameof(Transfer.Active) or nameof(Transfer.Interrupted)) _ = Dispatcher.BeginInvoke(SaveTransfers);
     };
 
+    /// <summary>The lines of files that the other devices are sending here, by the path they go to.</summary>
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<string, Transfer> _arriving = new(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>A line for a file that starts to arrive; the rest of an interrupted one goes on in the same line. Runs on a worker thread.</summary>
+    private Transfer Arriving(Session s, string path, long size)
+    {
+        if (_arriving.TryGetValue(path, out var t) && !t.Active && !t.Completed) t.Restart();
+        else _arriving[path] = t = new Transfer
+        {
+            Name = Path.GetFileName(path), LocalPath = path, PeerFp = s.PeerFp, Incoming = true,
+        };
+        t.DoneStatus = "התקבל מ-" + _b.DisplayName(s);
+        _ = Dispatcher.BeginInvoke(() => { if (!_transfers.Contains(t)) _transfers.Insert(0, t); });
+        return t;
+    }
+
     private DispatcherTimer? _saveSoon;
 
     /// <summary>Writes the list a second from now, once for all that happens meanwhile.</summary>
@@ -209,7 +226,13 @@ public partial class MainWindow : Window
         {
             var t = Transfer.Restore(r);
             if (!r.Completed && r is { Job: { } job, LocalPath: { } local } && CanGoOn(t, job, local)) t.Work = WorkFor(t, job, local);
-            if (r.Unfinished)
+            if (r is { Unfinished: true, Incoming: true, LocalPath: { } to })
+            {
+                // The other device goes on with it, and then it is the same line.
+                t.Status = "נקטע. ימשיך כשהמכשיר יתחבר שוב.";
+                _arriving[to] = t;
+            }
+            else if (r.Unfinished)
             {
                 t.Interrupted = t.Work != null;
                 t.Status = t.Work != null ? "נקטע. ימשיך כשהמכשיר יתחבר שוב." : "נקטע כשהתוכנה נסגרה";

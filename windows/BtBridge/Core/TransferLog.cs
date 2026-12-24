@@ -25,6 +25,8 @@ public sealed class SavedTransfer
     public bool Started { get; set; }
     public DateTime At { get; set; }
     public TransferJob? Job { get; set; }
+    /// <summary>The other device sent it here.</summary>
+    public bool Incoming { get; set; }
 }
 
 /// <summary>Keeps the list of transfers in a small file, so it is still there after the program was closed.</summary>
@@ -47,7 +49,7 @@ public static class TransferLog
             res.Add(new SavedTransfer
             {
                 Name = t.Name, Upload = t.Upload, PeerFp = t.PeerFp, LocalPath = t.LocalPath, Total = t.Total, Done = t.Done,
-                Status = t.Status, Completed = t.Completed, Unfinished = unfinished, Started = t.Attempts > 0, At = t.At, Job = t.Job,
+                Status = t.Status, Completed = t.Completed, Unfinished = unfinished, Started = t.Attempts > 0, At = t.At, Job = t.Job, Incoming = t.Incoming,
             });
         }
         return res;

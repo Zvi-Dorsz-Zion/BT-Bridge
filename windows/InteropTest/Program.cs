@@ -64,6 +64,8 @@ if (mode == "server")
     Console.WriteLine("PORT " + ((IPEndPoint)l.LocalEndpoint).Port);
     Console.WriteLine($"WIFI-PORT {bridge.Wifi.Port} {bridge.Me.Fp}");
     bridge.Notice += (_, n) => Console.WriteLine("NOTICE " + n);
+    Transfer? arriving = null;
+    bridge.Receiving = (s, p, size) => arriving = new Transfer { Name = Path.GetFileName(p), LocalPath = p, Incoming = true };
     _ = Task.Run(async () =>
     {
         while (true)
@@ -88,6 +90,12 @@ if (mode == "server")
         {
             foreach (var t in bridge.Settings.Trusted.ToList()) bridge.Settings.Forget(t.Fp);
             Console.WriteLine("FORGOT");
+        }
+        else if (line == "STOP")
+        {
+            // The user stops the file that is arriving now.
+            arriving?.Cts.Cancel();
+            Console.WriteLine("STOPPED");
         }
         else if (line is "OPEN" or "CLOSE")
         {

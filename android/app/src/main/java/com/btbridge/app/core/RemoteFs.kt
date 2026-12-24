@@ -41,6 +41,10 @@ class Transfer(val name: String, val upload: Boolean, val peerFp: String = "", v
     @Volatile var job: TransferJob? = null
     /** When it was added. */
     @Volatile var at = System.currentTimeMillis()
+    /** The other device is sending it here, to this path. It is the one that goes on with it after a drop. */
+    @Volatile var incoming: String? = null
+    /** What the line says when such a file arrived. */
+    @Volatile var doneStatus = "הושלם ✓"
     /** It finished successfully (set by whoever runs it). */
     @Volatile var succeeded = false
 

@@ -89,7 +89,7 @@ class Bridge(private val ctx: Context) : RequestHandler {
     val store = AndroidStore(ctx)
     val me = store.identity()
     private val files = FileService({ store.deviceName }, "android", Environment.getExternalStorageDirectory(), ::roots,
-        { store.downloadDir }, ::onReceived, ::mediaScan)
+        { store.downloadDir }, ::onReceived, ::mediaScan, ::arriving)
     val hotspot = DirectHotspot(ctx)
 
     /**
@@ -290,18 +290,17 @@ class Bridge(private val ctx: Context) : RequestHandler {
 
     // ------------------------------------------------------------------ received files
 
-    private fun onReceived(s: Session, f: File, update: Boolean) {
-        val t = Transfer(f.name, upload = false).apply {
-            total = f.length()
-            done.set(f.length())
-            status = if (update) "עדכון לגשר בלוטוס מ-${displayName(s)}. הקש \"פתח\" כדי להתקין." else "התקבל מ-${displayName(s)}"
-            resultPath = f.path
-            active = false
-            succeeded = true
-        }
-        transfers.update { listOf(t) + it }
+    private fun onReceived(s: Session, f: File, update: Boolean) { received.tryEmit(Received(f, displayName(s), update)) }
+
+    /** A line for a file that starts to arrive; the rest of an interrupted one goes on in the same line. */
+    private fun arriving(s: Session, f: File, size: Long, update: Boolean): Transfer {
+        val t = transfers.value.firstOrNull { it.incoming == f.path && !it.active && !it.succeeded }?.also { it.restart() }
+            ?: Transfer(f.name, upload = false, s.peerFp).apply { incoming = f.path }
+        t.doneStatus = if (update) "עדכון לגשר בלוטוס מ-${displayName(s)}. הקש \"פתח\" כדי להתקין." else "התקבל מ-${displayName(s)}"
+        t.after = { _ -> tick.value++; saveTransfers() }
+        transfers.update { l -> if (l.none { it === t }) listOf(t) + l else l }
         saveTransfers()
-        received.tryEmit(Received(f, displayName(s), update))
+        return t
     }
 
     class Received(val file: File, val from: String, val update: Boolean)
@@ -901,9 +900,11 @@ class Bridge(private val ctx: Context) : RequestHandler {
         t.succeeded = r.succeeded
         t.resultPath = r.resultPath
         t.status = r.status
+        t.incoming = r.incoming
         if (r.unfinished) {
             t.interrupted = t.work != null
-            t.status = if (t.interrupted) "נקטע. ימשיך כשהמכשיר יתחבר שוב." else "נקטע כשהאפליקציה נסגרה"
+            // The other device goes on with a file that it was sending, and then it is the same line ([arriving]).
+            t.status = if (t.interrupted || r.incoming != null) "נקטע. ימשיך כשהמכשיר יתחבר שוב." else "נקטע כשהאפליקציה נסגרה"
         }
         // What was to happen after it is gone with the app. The file staying on the computer is the safe side.
         if (t.work != null && j?.move == true) t.after = { ok ->

@@ -84,8 +84,69 @@ public sealed class FileSink : IStreamSink
 }
 
 /// <summary>Serves this computer's files to the other device (PROTOCOL.md section 4).</summary>
-public sealed class FileService(Func<string> deviceName, Func<string> inboxDir, Action<Session, string>? onReceived = null)
+/// <param name="onReceiving">
+/// A file that the other device sends here is starting to arrive, to this path and of this size: gives the line that shows it.
+/// The same line again when the rest of an interrupted one comes.
+/// </param>
+public sealed class FileService(Func<string> deviceName, Func<string> inboxDir, Action<Session, string>? onReceived = null,
+    Func<Session, string, long, Transfer?>? onReceiving = null)
 {
+    // ---------------------------------------------------------------- the lines of files that arrive
+
+    /// <summary>
+    /// Files that the user stopped here while they were arriving. The sender takes that for a dropped link and tries again by
+    /// itself, so its next try is refused (PROTOCOL.md section 4, "write"). Over the cable that try looks like a new file.
+    /// </summary>
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<string, (long At, bool Cable)> _stopped = new();
+
+    private static string StopKey(Session s, JsonObject req) => $"{s.PeerFp}|{Str(req, "path")}|{req["size"]?.GetValue<long>() ?? -1}";
+
+    private void RefuseStopped(Session s, JsonObject req)
+    {
+        if (!_stopped.TryRemove(StopKey(s, req), out var st)) return;
+        if (req["resume"]?.GetValue<bool>() == true || (st.Cable && Environment.TickCount64 - st.At < 60_000))
+            throw new RemoteException("cancelled", "בוטל במכשיר השני");
+    }
+
+    private Transfer? BeginLine(Session s, uint id, JsonObject req, string path, long have, bool cable)
+    {
+        if (req["inbox"]?.GetValue<bool>() != true) return null;
+        long size = req["size"]?.GetValue<long>() ?? 0;
+        if (onReceiving?.Invoke(s, path, size) is not { } t) return null;
+        t.Total = size;
+        t.SetDone(have);
+        t.LinkKind = cable ? "כבל" : s.DataLink.Kind;
+        t.Status = "מעביר…";
+        var key = StopKey(s, req);
+        t.Cts.Token.Register(() =>
+        {
+            _stopped[key] = (Environment.TickCount64, cable);
+            // Not on the window's thread: it waits for what is still being written.
+            _ = Task.Run(() => s.Cancel(id));
+        });
+        return t;
+    }
+
+    private static void EndLine(Transfer? t)
+    {
+        if (t == null) return;
+        t.SetDone(t.Total);
+        t.Tick();
+        t.Completed = true;
+        t.Status = t.DoneStatus;
+        t.Active = false;
+    }
+
+    private static void FailLine(Transfer? t, string why)
+    {
+        if (t == null) return;
+        t.Status = t.Cts.IsCancellationRequested ? "בוטל"
+            : FileSink.IsCancel(why) ? "בוטל במכשיר השני"
+            : why is "החיבור נותק" or "החיבור נסגר" or "ההעברה נתקעה" ? "נקטע. ימשיך כשהמכשיר יתחבר שוב."
+            : "שגיאה: " + why;
+        t.Active = false;
+    }
+
     private const int Page = 1000;
 
     public async Task<JsonObject?> HandleAsync(Session s, uint id, JsonObject req)
@@ -420,9 +481,10 @@ public sealed class FileService(Func<string> deviceName, Func<string> inboxDir, 
     }
 
     /// <summary>"write" with "usb": the phone puts the file in its transfer folder, and says when it can be taken from there.</summary>
-    private JsonObject WriteUsb(Session s, uint id, string path, bool overwrite, bool inbox, long size, long mtime, bool resume)
+    private JsonObject WriteUsb(Session s, uint id, JsonObject req, string path, bool overwrite, bool inbox, long size, long mtime, bool resume)
     {
         var phone = Cable(s);
+        var line = BeginLine(s, id, req, path, 0, cable: true);
         var stop = new CancellationTokenSource();
         s.ExpectCancel(id, stop.Cancel);
         async Task Take(string name)
@@ -430,17 +492,20 @@ public sealed class FileService(Func<string> deviceName, Func<string> inboxDir, 
             var part = path + ".btusb";
             try
             {
-                await phone.PullAsync(name, size, part, s.UsbReporter(id), stop.Token);
+                var tell = s.UsbReporter(id);
+                await phone.PullAsync(name, size, part, n => { tell(n); line?.Add(n); }, stop.Token);
                 File.Move(part, path, overwrite);
                 if (mtime > 0) File.SetLastWriteTimeUtc(path, DateTimeOffset.FromUnixTimeMilliseconds(mtime).UtcDateTime);
                 // What an earlier try of the same file brought over the air isn't needed any more.
                 if (resume) { TryDelete(path + ".btpart"); TryDelete(path + ".btpart.info"); }
+                EndLine(line);
                 s.SendDone(id, new JsonObject { ["ok"] = true, ["path"] = path });
                 if (inbox) onReceived?.Invoke(s, path);
             }
             catch (Exception ex)
             {
                 TryDelete(part);
+                if (line is { Completed: false }) FailLine(line, s.Closed ? "החיבור נסגר" : Heb.Of(ex));
                 bool cancelled = stop.IsCancellationRequested;
                 if (!cancelled) { Log.Write("usb, from the phone: " + ex.Message); s.DropUsb(); }
                 try { s.SendDone(id, new JsonObject { ["err"] = cancelled ? "cancelled" : "usb", ["msg"] = cancelled ? "בוטל" : Heb.Of(ex) }); } catch { }
@@ -450,6 +515,7 @@ public sealed class FileService(Func<string> deviceName, Func<string> inboxDir, 
         s.ExpectStream(id, new UsbSink(name => _ = Task.Run(() => Take(name)), why =>
         {
             s.ForgetCancel(id);
+            FailLine(line, why);
             try { s.SendDone(id, new JsonObject { ["err"] = "cancelled", ["msg"] = why }); } catch { }
         }));
         return new JsonObject { ["ok"] = true, ["path"] = path, ["have"] = 0, ["usb"] = true };
@@ -461,6 +527,7 @@ public sealed class FileService(Func<string> deviceName, Func<string> inboxDir, 
         bool inbox = req["inbox"]?.GetValue<bool>() == true;
         if (inbox)
         {
+            RefuseStopped(s, req);
             // "Send to device": a relative name inside this side's downloads folder, never outside it.
             var parts = path.Split('/', '\\').Where(p => p.Length > 0).ToArray();
             if (parts.Length == 0 || parts.Any(p => p is "." or ".." || p.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0))
@@ -472,7 +539,7 @@ public sealed class FileService(Func<string> deviceName, Func<string> inboxDir, 
         if (Directory.Exists(path)) throw new RemoteException("exists", "קיימת תיקייה בשם הזה: " + path);
         Directory.CreateDirectory(Path.GetDirectoryName(path)!);
         if (req["usb"]?.GetValue<bool>() == true)
-            return WriteUsb(s, id, path, overwrite, inbox, req["size"]!.GetValue<long>(), req["mtime"]?.GetValue<long>() ?? 0,
+            return WriteUsb(s, id, req, path, overwrite, inbox, req["size"]!.GetValue<long>(), req["mtime"]?.GetValue<long>() ?? 0,
                 req["resume"]?.GetValue<bool>() == true);
         var part = path + ".btpart";
         // Resume (PROTOCOL.md section 4): the target name is chosen the same way again, so an interrupted
@@ -500,8 +567,9 @@ public sealed class FileService(Func<string> deviceName, Func<string> inboxDir, 
             }
             catch (Exception ex) { Log.Write("part info: " + ex.Message); }
         }
+        var line = BeginLine(s, id, req, path, have, cable: false);
         FileSink sink = null!;
-        sink = new FileSink(fs, null,
+        sink = new FileSink(fs, line == null ? null : line.Add,
             _ =>
             {
                 OpenParts.TryRemove(new KeyValuePair<string, FileSink>(part, sink));
@@ -510,12 +578,14 @@ public sealed class FileService(Func<string> deviceName, Func<string> inboxDir, 
                 {
                     File.Move(part, path, overwrite);
                     if (mtime > 0) File.SetLastWriteTimeUtc(path, DateTimeOffset.FromUnixTimeMilliseconds(mtime).UtcDateTime);
+                    EndLine(line);
                     s.SendDone(id, new JsonObject { ["ok"] = true, ["path"] = path });
                     if (inbox) onReceived?.Invoke(s, path);
                 }
                 catch (Exception ex)
                 {
                     TryDelete(part);
+                    if (line is { Completed: false }) FailLine(line, Heb.Of(ex));
                     try { s.SendDone(id, new JsonObject { ["err"] = "io", ["msg"] = Heb.Of(ex) }); } catch { }
                 }
             },
@@ -523,6 +593,7 @@ public sealed class FileService(Func<string> deviceName, Func<string> inboxDir, 
             {
                 OpenParts.TryRemove(new KeyValuePair<string, FileSink>(part, sink));
                 if (FileSink.IsCancel(why)) { TryDelete(part); TryDelete(info); }
+                FailLine(line, why);
                 try { s.SendDone(id, new JsonObject { ["err"] = "cancelled", ["msg"] = why }); } catch { }
             });
         OpenParts[part] = sink;

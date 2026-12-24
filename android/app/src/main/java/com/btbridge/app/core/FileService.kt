@@ -102,7 +102,69 @@ class FileService(
      * media index, otherwise "Downloads" and the gallery wouldn't show them until the system notices by itself.
      */
     private val onChanged: ((List<File>) -> Unit)? = null,
+    /**
+     * A file that the other device sends here is starting to arrive, to this path and of this size (the flag: an update of
+     * this app): gives the line that shows it. The same line again when the rest of an interrupted one comes.
+     */
+    private val onReceiving: ((Session, File, Long, Boolean) -> Transfer)? = null,
 ) {
+    // ------------------------------------------------------------------ the lines of files that arrive
+
+    private class Stop(val at: Long, val cable: Boolean)
+
+    /**
+     * Files that the user stopped here while they were arriving. The sender takes that for a dropped link and tries again by
+     * itself, so its next try is refused (PROTOCOL.md section 4, "write"). Over the cable that try looks like a new file.
+     */
+    private val stopped = java.util.concurrent.ConcurrentHashMap<String, Stop>()
+
+    private fun stopKey(s: Session, req: JSONObject) = "${s.peerFp}|${req.str("path")}|${req.long("size")}"
+
+    private fun refuseStopped(s: Session, req: JSONObject) {
+        val st = stopped.remove(stopKey(s, req)) ?: return
+        if (req.bool("resume") == true || (st.cable && System.currentTimeMillis() - st.at < 60_000))
+            throw RemoteException("cancelled", "בוטל במכשיר השני")
+    }
+
+    private fun beginLine(s: Session, id: Int, req: JSONObject, target: File, have: Long, cable: Boolean): Transfer? {
+        if (onReceiving == null || req.bool("inbox") != true) return null
+        val size = req.long("size")
+        val t = onReceiving.invoke(s, target, size, req.bool("update") == true)
+        t.total = size
+        t.setDone(have)
+        t.linkKind = if (cable) "כבל" else s.dataLink.kind
+        t.status = "מעביר…"
+        val key = stopKey(s, req)
+        t.cancel.onCancel {
+            stopped[key] = Stop(System.currentTimeMillis(), cable)
+            // Not on the main thread: it waits for what is still being written.
+            Thread({ s.cancel(id) }, "stop-receiving").apply { isDaemon = true }.start()
+        }
+        return t
+    }
+
+    private fun endLine(t: Transfer?, f: File) {
+        if (t == null) return
+        t.done.set(t.total)
+        t.resultPath = f.path
+        t.succeeded = true
+        t.status = t.doneStatus
+        t.active = false
+        t.after?.invoke(true)
+    }
+
+    private fun failLine(t: Transfer?, why: String) {
+        if (t == null || t.succeeded) return
+        t.status = when {
+            t.cancel.isCancelled -> "בוטל"
+            FileSink.isCancel(why) -> "בוטל במכשיר השני"
+            why == "החיבור נותק" || why == "החיבור נסגר" || why == "ההעברה נתקעה" -> "נקטע. ימשיך כשהמכשיר יתחבר שוב."
+            else -> "שגיאה: $why"
+        }
+        t.active = false
+        t.after?.invoke(false)
+    }
+
     fun handle(s: Session, id: Int, req: JSONObject): JSONObject? = when (val op = req.str("op")) {
         "info" -> JSONObject().put("name", deviceName()).put("os", os).put("sep", "/").put("home", home.path)
         "list" -> list(path(req, "path"), req.optInt("offset", 0))
@@ -288,27 +350,31 @@ class FileService(
         val size = req.long("size")
         val mtime = req.long("mtime")
         stage.touch()
+        val line = beginLine(s, id, req, target, 0, cable = true)
         fun take(name: String) {
             try {
-                stage.take(name, size, target, null) { s.sendUsb(id, it) }
+                stage.take(name, size, target, line?.cancel) { s.sendUsb(id, it) }
                 if (mtime > 0) target.setLastModified(mtime)
                 // What an earlier try of the same file brought over the air isn't needed any more.
                 if (req.bool("resume") == true) File(target.path + ".btpart").delete()
                 changed(listOf(target))
+                endLine(line, target)
                 s.sendDone(id, JSONObject().put("ok", true).put("path", target.path))
                 if (inbox) onReceived?.invoke(s, target, req.bool("update") == true)
             } catch (e: Exception) {
                 Log.w("usb, from the computer: $e")
                 stage.remove(name)
+                failLine(line, if (s.closed) "החיבור נסגר" else Heb.of(e))
                 runCatching { s.sendDone(id, JSONObject().put("err", "usb").put("msg", Heb.of(e))) }
             }
         }
-        s.expectUsb(id) { stage.touch() }
+        s.expectUsb(id) { stage.touch(); line?.done?.set(it) }
         // On a thread of its own: moving to a memory card takes time, and the link must keep flowing.
         s.expectStream(id, UsbSink(
             whenReady = { name -> s.forgetUsb(id); Thread({ take(name) }, "usb-take").apply { isDaemon = true }.start() },
             whenFail = { why ->
                 s.forgetUsb(id)
+                failLine(line, why)
                 runCatching { s.sendDone(id, JSONObject().put("err", "cancelled").put("msg", why)) }
             }))
         return ok().put("path", target.path).put("have", 0).put("usb", true)
@@ -317,6 +383,7 @@ class FileService(
     private fun write(s: Session, id: Int, req: JSONObject): JSONObject {
         val inbox = req.bool("inbox") == true
         var target = if (!inbox) File(path(req, "path")) else {
+            refuseStopped(s, req)
             // "Send to device": a relative name inside this side's downloads folder, never outside it.
             val parts = path(req, "path").split('/', '\\').filter { it.isNotEmpty() }
             if (parts.isEmpty() || parts.any { it == "." || it == ".." || it.any { c -> c in "\u0000:*?\"<>|" } })
@@ -336,22 +403,26 @@ class FileService(
         val out = FileOutputStream(part, resume)
         val mtime = req.long("mtime")
         val finalTarget = target
-        s.expectStream(id, FileSink(out, null,
+        val line = beginLine(s, id, req, target, have, cable = false)
+        s.expectStream(id, FileSink(out, line?.let { l -> { n: Int -> l.add(n) } },
             whenEnd = {
                 try {
                     if (overwrite) finalTarget.delete()
                     if (!part.renameTo(finalTarget)) throw RemoteException("io", "שמירת הקובץ נכשלה")
                     if (mtime > 0) finalTarget.setLastModified(mtime)
                     changed(listOf(finalTarget))
+                    endLine(line, finalTarget)
                     s.sendDone(id, JSONObject().put("ok", true).put("path", finalTarget.path))
                     if (inbox) onReceived?.invoke(s, finalTarget, req.bool("update") == true)
                 } catch (e: Exception) {
                     part.delete()
+                    failLine(line, Heb.of(e))
                     runCatching { s.sendDone(id, JSONObject().put("err", "io").put("msg", Heb.of(e))) }
                 }
             },
             whenFail = { why ->
                 if (FileSink.isCancel(why)) part.delete()
+                failLine(line, why)
                 runCatching { s.sendDone(id, JSONObject().put("err", "cancelled").put("msg", why)) }
             }))
         return ok().put("path", target.path).put("have", have)

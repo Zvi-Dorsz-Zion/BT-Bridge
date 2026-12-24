@@ -40,6 +40,8 @@ public sealed class Bridge : IRequestHandler
     public event Action<NoticeKind, string>? Notice;
     /// <summary>A file arrived in the downloads folder through "send to device".</summary>
     public event Action<Session, string>? Received;
+    /// <summary>Such a file starts to arrive (or goes on), to this path and of this size: gives its line in the list of transfers. Set by the UI; called on a worker thread.</summary>
+    public Func<Session, string, long, Transfer?>? Receiving { get; set; }
 
     public DirectNetwork Direct { get; } = new();
     /// <summary>Screen capture and input for screen sharing. Tests replace them.</summary>
@@ -68,7 +70,8 @@ public sealed class Bridge : IRequestHandler
     {
         Settings = AppSettings.Load();
         Me = Identity.LoadOrCreate();
-        Files = new FileService(() => Settings.DeviceName, () => Settings.DownloadDir, (s, p) => Received?.Invoke(s, p));
+        Files = new FileService(() => Settings.DeviceName, () => Settings.DownloadDir, (s, p) => Received?.Invoke(s, p),
+            (s, p, size) => Receiving?.Invoke(s, p, size));
         Wifi = new WifiLinks(this);
         Web = new AppWeb(Settings, a => MayReach(a));
         UsbPhone.Hint = msg => Notice?.Invoke(NoticeKind.Tips, msg);

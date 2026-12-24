@@ -317,6 +317,10 @@ public sealed class Transfer : INotifyPropertyChanged
     /// <summary>For running it again after the program was closed; null when that isn't possible.</summary>
     public TransferJob? Job { get; init; }
     public DateTime At { get; init; } = DateTime.Now;
+    /// <summary>The other device is sending it here ("send to device"). It is the one that goes on with it after a drop.</summary>
+    public bool Incoming { get; init; }
+    /// <summary>What the line says at the end.</summary>
+    public string DoneStatus { get; set; } = "הושלם ✓";
     /// <summary>When it was added, for a line that isn't moving: the time today, or the date.</summary>
     public string WhenText => _active ? "" : At.Date == DateTime.Today ? At.ToString("HH:mm") : At.ToString("dd/MM/yyyy");
 
@@ -348,22 +352,12 @@ public sealed class Transfer : INotifyPropertyChanged
     public string? LocalPath { get => _localPath; set { _localPath = value; OnChanged(); } }
     private string? _localPath;
 
-    /// <summary>A finished item that didn't go through the queue (a file the other side sent).</summary>
-    public static Transfer Finished(string name, string path, string status)
-    {
-        long size = 0;
-        try { size = new FileInfo(path).Length; } catch { }
-        var t = new Transfer { Name = name, _localPath = path, _status = status, _active = false, Completed = true };
-        t._total = t._done = size;
-        return t;
-    }
-
     /// <summary>A line that was kept from the last time the program was open. Nothing runs yet.</summary>
     public static Transfer Restore(SavedTransfer r)
     {
         var t = new Transfer
         {
-            Name = r.Name, Upload = r.Upload, PeerFp = r.PeerFp, Job = r.Job, At = r.At,
+            Name = r.Name, Upload = r.Upload, PeerFp = r.PeerFp, Job = r.Job, At = r.At, Incoming = r.Incoming,
             _localPath = r.LocalPath, _status = r.Status, _active = false, Completed = r.Completed, Attempts = r.Started ? 1 : 0,
         };
         t._total = r.Total;
