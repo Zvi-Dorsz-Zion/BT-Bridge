@@ -39,7 +39,7 @@ final class Viewer {
         if (b == null) return;
         Dialog d = new Dialog(a, android.R.style.Theme_Black_NoTitleBar_Fullscreen);
         d.requestWindowFeature(Window.FEATURE_NO_TITLE);
-        FrameLayout root = new FrameLayout(a);
+        FrameLayout root = new Pull(a, true, d::dismiss);   // החלקה למטה או למעלה סוגרת
         root.setBackgroundColor(0xFF000000);
         ImageView iv = new ImageView(a);
         iv.setImageBitmap(b);

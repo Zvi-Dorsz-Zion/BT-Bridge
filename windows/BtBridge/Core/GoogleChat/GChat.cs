@@ -9,7 +9,9 @@ namespace BtBridge.Core.GoogleChat
     class GChatException : Exception
     {
         public readonly int Status;
-        public GChatException(int status, string m) : base(m) { Status = status; }
+        /// <summary>הסינון (נטפרי) חסם את הבקשה, ולא גוגל.</summary>
+        public readonly bool Filtered;
+        public GChatException(int status, string m, bool filtered = false) : base(m) { Status = status; Filtered = filtered; }
     }
 
     class Member { public string Id, Name, Avatar, Email; }
@@ -21,6 +23,8 @@ namespace BtBridge.Core.GoogleChat
         public List<string> Users = new List<string>();
         public long Sort, LastRead, Unread;
         public bool Muted;
+        /// <summary>נעוץ בראש הרשימה בגוגל צ'אט.</summary>
+        public bool Pinned;
         public Dictionary<string, object> Snippet;
 
         public Dictionary<string, object> ToJson()
@@ -28,6 +32,7 @@ namespace BtBridge.Core.GoogleChat
             var d = Json.New("g", Gid, "n", Name, "dm", Dm, "u", Users, "s", Sort, "lr", LastRead, "un", Unread);
             if (Avatar.Length > 0) d["av"] = Avatar;
             if (Emoji.Length > 0) d["em"] = Emoji;
+            if (Pinned) d["pin"] = true;
             if (Snippet != null) d["sn"] = Snippet;
             return d;
         }
@@ -68,7 +73,7 @@ namespace BtBridge.Core.GoogleChat
             string text = Json.Str(v, "t");
             if (status != 200)
             {
-                if (text.IndexOf("netfree", StringComparison.OrdinalIgnoreCase) >= 0) throw new GChatException(status, "נטפרי חסמה את הבקשה (" + ep + ")");
+                if (text.IndexOf("netfree", StringComparison.OrdinalIgnoreCase) >= 0) throw new GChatException(status, "נטפרי חסמה את הבקשה (" + ep + ")", true);
                 throw new GChatException(status, "שגיאה " + status + " (" + ep + ")");
             }
             int nl = text.IndexOf('\n');
@@ -124,6 +129,7 @@ namespace BtBridge.Core.GoogleChat
                 row.Sort = Pb.L(it, 3);
                 row.LastRead = Pb.L(rs, 2);
                 row.Unread = Pb.L(rs, 4);
+                row.Pinned = Pb.B(rs, 5);
                 row.Name = Pb.S(it, 5);
                 string av = Pb.S(it, 16);
                 if (av.StartsWith("//")) av = "https:" + av;
@@ -150,8 +156,12 @@ namespace BtBridge.Core.GoogleChat
         /// <summary>
         /// הודעות של צ'אט. before=0 → העמוד האחרון. אחרת: נושאים שזמן המיון שלהם מוקדם מ-before.
         /// </summary>
-        public List<Dictionary<string, object>> Messages(string gid, int topics, long before, out bool more)
+        /// <param name="readers">
+        /// מי קרא ועד מתי: [[משתמש, זמן], …], בלי החשבון עצמו. null כשגוגל לא מציגה את זה בצ'אט הזה, או כשטוענים הודעות ישנות.
+        /// </param>
+        public List<Dictionary<string, object>> Messages(string gid, int topics, long before, out bool more, out List<object> readers)
         {
+            // 5 = מה לצרף לתשובה: 3 הוא אישורי הקריאה
             var body = Pb.M(8, Pb.GroupId(gid), 2, before > 0 ? Math.Max(topics * 2, 20) : topics, 5, new object[] { 3, 4 }, 6, 1000, 7, 30, 11, 2);
             if (before > 0) body[3] = Pb.M(5, new object[] { before });
             var m = Call("list_topics", WithHeader(body));
@@ -185,7 +195,25 @@ namespace BtBridge.Core.GoogleChat
                 }
             }
             more = before > 0 ? older > 0 : !Pb.B(m, 4);
+            readers = before > 0 ? null : Readers(Pb.F(m, 6));
             list.Sort((a, b) => ((long)a["time"]).CompareTo((long)b["time"]));
+            return list;
+        }
+
+        /// <summary>אישורי הקריאה: 1 = מופעלים בצ'אט הזה, 2 = [{2 = עד איזה זמן קרא, 3 = המשתמש}].</summary>
+        List<object> Readers(object set)
+        {
+            if (set == null || !Pb.B(set, 1)) return null;
+            var list = new List<object>();
+            foreach (var r in Pb.A(set, 2))
+            {
+                var u = Pb.F(r, 3);
+                string id = Pb.S(u, 1, 1);
+                long at = Pb.L(r, 2);
+                if (id.Length == 0 || id == SelfId || at <= 0) continue;
+                if (Pb.S(u, 2).Length > 0) Remember(id, Pb.S(u, 2), Pb.S(u, 3), Pb.S(u, 4));
+                list.Add(new object[] { id, at });
+            }
             return list;
         }
 
@@ -217,9 +245,17 @@ namespace BtBridge.Core.GoogleChat
             var auds = new List<object>();
             var notes = new List<string>();
             var fmts = new List<object>();
+            var files = new List<object>();     // קבצים: {k, ct, n} להורדה, או {n, u} לקישור בדרייב
+            var mentions = new List<object>();  // אזכורים: [התחלה, אורך, משתמש, סוג] (3 = אדם, 4 = כולם)
             foreach (var an in Pb.A(msg, 11))
             {
                 long type = Pb.L(an, 1);
+                if (type == 6)
+                {
+                    long mk = Pb.L(an, 5, 2);
+                    if (mk == 3 || mk == 4) mentions.Add(new object[] { Pb.L(an, 2), Pb.L(an, 3), Pb.S(an, 5, 1, 1), mk });
+                    continue;
+                }
                 var fm = Pb.F(an, 8);
                 if (fm != null)
                 {
@@ -248,11 +284,23 @@ namespace BtBridge.Core.GoogleChat
                         foreach (var x in Pb.A(vm, 2)) { try { wave.Add(Convert.ToInt32(x)); } catch { } }
                         auds.Add(Json.New("k", tok, "ct", ct, "n", nm, "d", ms, "w", wave, "tr", Pb.S(up, 20)));   // 20 = תמלול
                     }
-                    else notes.Add((ct.StartsWith("video/") ? "🎬 " : "📎 ") + (nm.Length > 0 ? nm : "קובץ"));
+                    else
+                    {
+                        // גם כהערה, בשביל גרסה ישנה של האפליקציה בטלפון (החדשה מציגה את files במקומה)
+                        notes.Add((ct.StartsWith("video/") ? "🎬 " : "📎 ") + (nm.Length > 0 ? nm : "קובץ"));
+                        files.Add(Json.New("k", tok, "ct", ct, "n", nm.Length > 0 ? nm : "קובץ"));
+                    }
                     continue;
                 }
                 var drive = Pb.F(an, 4);
-                if (drive != null) { string t = Pb.S(drive, 2); notes.Add("📄 " + (t.Length > 0 ? t : "קובץ בדרייב")); continue; }
+                if (drive != null)
+                {
+                    string t = Pb.S(drive, 2), did = Pb.S(drive, 1);
+                    if (t.Length == 0) t = "קובץ בדרייב";
+                    notes.Add("📄 " + t);
+                    files.Add(Json.New("n", t, "u", did.Length > 0 ? "https://drive.google.com/open?id=" + Uri.EscapeDataString(did) : ""));
+                    continue;
+                }
                 if (type == 12 && text.Length == 0)
                 {
                     var mc = Pb.F(an, 11);
@@ -265,6 +313,8 @@ namespace BtBridge.Core.GoogleChat
             if (atts.Count > 0) d["a"] = atts;
             if (auds.Count > 0) d["au"] = auds;
             if (fmts.Count > 0) d["f"] = fmts;
+            if (files.Count > 0) d["fs"] = files;
+            if (mentions.Count > 0) d["mn"] = mentions;
             if (notes.Count > 0) d["note"] = string.Join("\n", notes.ToArray());
             if (text.Length == 0 && atts.Count == 0 && auds.Count == 0 && notes.Count == 0) return null;
 
@@ -339,6 +389,24 @@ namespace BtBridge.Core.GoogleChat
                 if (l <= 0) continue;
                 // Annotation: 1 סוג (8 = עיצוב), 2 התחלה, 3 אורך, 8 פרטי העיצוב, 20 = לא להציג כשבב
                 list.Add(Pb.M(1, 8, 2, s, 3, l, 8, Pb.M(1, t), 20, 3));
+            }
+            return list;
+        }
+
+        /// <summary>אזכורים (@) לשליחה, מתוך [[התחלה, אורך, משתמש, סוג], …] שהטלפון שולח. סוג 4 = כולם, בלי משתמש.</summary>
+        public static List<object> MentionAnnotations(object mentions)
+        {
+            var list = new List<object>();
+            foreach (var o in mentions as object[] ?? new object[0])
+            {
+                var f = o as object[];
+                if (f == null || f.Length < 3) continue;
+                long s = Convert.ToInt64(f[0]), l = Convert.ToInt64(f[1]);
+                string id = Convert.ToString(f[2], CultureInfo.InvariantCulture);
+                bool everyone = f.Length > 3 && Convert.ToInt64(f[3]) == 4;
+                if (l <= 0 || string.IsNullOrEmpty(id) && !everyone) continue;
+                // Annotation: 1 סוג (6 = אזכור), 5 = {1 המשתמש, 2 סוג האזכור (3 = אדם, 4 = כולם)}
+                list.Add(Pb.M(1, 6, 2, s, 3, l, 5, everyone ? Pb.M(2, 4) : Pb.M(1, new object[] { id }, 2, 3), 20, 3));
             }
             return list;
         }
@@ -424,6 +492,95 @@ namespace BtBridge.Core.GoogleChat
             Call("mark_group_readstate", WithHeader(Pb.M(1, Pb.GroupId(gid), 2, time)));
         }
 
+        // מספרי השדות בבקשות שמכאן ועד GroupInfo: מהגדרת הפרוטוקול הפתוחה של purple-googlechat (googlechat.proto).
+
+        /// <summary>מסתיר צ'אט מהרשימה בכל המכשירים, או מחזיר אותו. שום הודעה לא נמחקת.</summary>
+        public void Hide(string gid, bool hide)
+        {
+            Call("hide_group", WithHeader(Pb.M(1, Pb.GroupId(gid), 2, hide)));
+        }
+
+        /// <summary>מי פעיל עכשיו, ומה הסטטוס שכתב. p: 1 = פעיל, d: 2 = לא להפריע.</summary>
+        public List<object> Presence(List<string> ids)
+        {
+            var want = new List<object>();
+            foreach (var id in ids) want.Add(new object[] { id });
+            var m = Call("get_user_presence", WithHeader(Pb.M(1, want.ToArray(), 2, true, 3, true)));
+            var list = new List<object>();
+            foreach (var p in Pb.A(m, 1))
+            {
+                string id = Pb.S(p, 1, 1);
+                if (id.Length > 0) list.Add(WithStatus(Json.New("u", id, "p", Pb.L(p, 2), "d", Pb.L(p, 3)), Pb.F(p, 5)));
+            }
+            return list;
+        }
+
+        /// <summary>מוסיף את הסטטוס שנכתב ביד: טקסט ואימוג'י, אם עוד לא פג.</summary>
+        static Dictionary<string, object> WithStatus(Dictionary<string, object> d, object userStatus)
+        {
+            var c = Pb.F(userStatus, 6);
+            long until = Pb.L(c, 3);
+            if (c == null || until > 0 && until < DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() * 1000) return d;
+            string text = Pb.S(c, 1), emoji = Pb.S(c, 4, 1);
+            if (emoji.Length == 0) emoji = Pb.S(c, 2);
+            if (text.Length > 0) d["st"] = text;
+            if (emoji.Length > 0) d["se"] = emoji;
+            return d;
+        }
+
+        /// <summary>הסטטוס של החשבון עצמו. sh: האם מראים לאחרים שהוא פעיל.</summary>
+        public Dictionary<string, object> MyStatus()
+        {
+            var s = Pb.F(Call("get_self_user_status", WithHeader(new object[0])), 1);
+            return WithStatus(Json.New("d", Pb.L(s, 2, 1), "du", Pb.L(s, 2, 2), "sh", Pb.B(s, 5)), s);
+        }
+
+        /// <summary>mode: ‏auto, ‏dnd (לזמן שנבחר) או away.</summary>
+        public void SetAvailability(string mode, long minutes)
+        {
+            Call("set_presence_shared", WithHeader(Pb.M(1, mode != "away")));
+            bool dnd = mode == "dnd";
+            Call("set_dnd_duration", WithHeader(Pb.M(1, dnd ? Math.Max(1, minutes) * 60_000_000L : 0L, 2, dnd ? 2 : 1)));
+        }
+
+        /// <summary>סטטוס כתוב, לזמן שנבחר. בלי טקסט ובלי אימוג'י: מוחק את הקיים.</summary>
+        public void SetCustomStatus(string text, string emoji, long minutes)
+        {
+            object[] body = text.Length == 0 && emoji.Length == 0
+                ? Pb.M(3, 0L)
+                : Pb.M(1, Pb.M(1, text, 4, Pb.M(1, emoji)), 3, Math.Max(1, minutes) * 60_000_000L);
+            Call("set_custom_status", WithHeader(body));
+        }
+
+        /// <summary>צ'אט אישי לפי כתובת מייל: חדש, או הקיים אם כבר יש כזה.</summary>
+        public ChatRow CreateDm(string email)
+        {
+            // 3 = ההיסטוריה נשמרת, 7 = את מי מזמינים
+            var m = Call("create_dm", WithHeader(Pb.M(3, Pb.M(1, 1), 7, new object[] { Pb.M(2, email) })));
+            string gid = Pb.GroupStr(Pb.P(m, 1, 1));
+            if (gid.Length == 0) throw new GChatException(0, "גוגל צ'אט לא פתח את הצ'אט");
+            var row = new ChatRow { Gid = gid, Dm = true, Sort = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() * 1000 };
+            row.LastRead = row.Sort;
+            foreach (var x in Pb.A(m, 4))
+            {
+                string id = Pb.S(x, 1, 1, 1, 1);
+                if (id.Length > 0 && id != SelfId && !row.Users.Contains(id)) row.Users.Add(id);
+            }
+            if (row.Users.Count == 0) row.Name = email;
+            return row;
+        }
+
+        /// <summary>החברים בצ'אט: המזהים שלהם.</summary>
+        public List<string> Members(string gid)
+        {
+            // 4 = מה לצרף: 0 הוא רשימת החברים
+            var m = Call("get_group", WithHeader(Pb.M(1, Pb.GroupId(gid), 4, new object[] { 0 }, 5, true)));
+            var ids = new List<string>();
+            foreach (var x in Pb.A(m, 4)) { string id = Pb.S(x, 1, 1, 1, 1); if (id.Length > 0 && !ids.Contains(id)) ids.Add(id); }
+            foreach (var x in Pb.A(m, 7)) { string id = Pb.S(x, 1, 1); if (id.Length > 0 && !ids.Contains(id)) ids.Add(id); }
+            return ids;
+        }
+
         /// <summary>פרטי מרחב: שם, אימוג'י, תיאור וכללים (מה שמופיע ב"פרטי המרחב" בגוגל צ'אט).</summary>
         public Dictionary<string, object> GroupInfo(string gid)
         {
@@ -437,10 +594,12 @@ namespace BtBridge.Core.GoogleChat
         /// <summary>מוריד קובץ מתוך הדף (עם העוגיות של החשבון) ומחזיר את הבתים.</summary>
         public byte[] Fetch(string url)
         {
-            string js = "(async()=>{const r=await fetch(" + Json.Ser(url) + ",{credentials:'include'});if(!r.ok)return {s:r.status};" +
+            string js = "(async()=>{const r=await fetch(" + Json.Ser(url) + ",{credentials:'include'});" +
+                "if(!r.ok)return {s:r.status,f:r.status==418||/netfree/i.test(await r.text().catch(()=>''))};" +
                 "const b=await r.blob();const d=await new Promise((ok,no)=>{const f=new FileReader();f.onload=()=>ok(f.result);f.onerror=no;f.readAsDataURL(b);});" +
                 "return {s:200,d:d};})()";
             var v = Json.Obj(cdp.Eval(js, 60000));
+            if (Json.Bool(v, "f", false)) throw new GChatException((int)Json.Long(v, "s"), "חסום בנטפרי", true);
             if (v == null || Json.Long(v, "s") != 200) throw new GChatException((int)Json.Long(v, "s"), "ההורדה נכשלה");
             string data = Json.Str(v, "d");
             int comma = data.IndexOf(',');

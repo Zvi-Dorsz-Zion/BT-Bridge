@@ -16,7 +16,8 @@ final class Glyph extends View {
             MENU = 22, HOME = 23, CHATS = 24, SPACES = 25, REPLY = 26, ADD_REACTION = 27, HOME_FILL = 28, CHATS_FILL = 29,
             PLUS = 30, FORMAT = 31, EDIT = 32, DELETE = 33, QUOTE = 34, MIC = 35,
             PLAY = 36, PAUSE = 37, SAVE = 38, INFO = 39, LINK = 40,
-            DOWNLOAD = 41, VOLUME = 42, MUTE = 43, FULLSCREEN = 44, FULLSCREEN_EXIT = 45;
+            DOWNLOAD = 41, VOLUME = 42, MUTE = 43, FULLSCREEN = 44, FULLSCREEN_EXIT = 45,
+            PIN = 46, STAR = 47, STAR_FILL = 48, FORWARD = 49, EYE = 50, HIDE = 51, FILE = 52, DOWN = 53, UNREAD = 54, AT = 55;
     private int kind;
     private final Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
     private int color;
@@ -450,6 +451,89 @@ final class Glyph extends View {
                 p.setColor(color);
                 cv.drawLine(cx + s * 0.3f, cy - s * 0.42f, cx + s * 0.3f, cy - s * 0.2f, p);
                 cv.drawLine(cx + s * 0.19f, cy - s * 0.31f, cx + s * 0.41f, cy - s * 0.31f, p);
+                break;
+            }
+            case PIN: {   // נעץ
+                Path t = new Path();
+                t.moveTo(cx - s * 0.2f, cy - s * 0.36f);
+                t.lineTo(cx + s * 0.2f, cy - s * 0.36f);
+                t.lineTo(cx + s * 0.13f, cy - s * 0.3f);
+                t.lineTo(cx + s * 0.13f, cy - s * 0.06f);
+                t.lineTo(cx + s * 0.24f, cy + s * 0.1f);
+                t.lineTo(cx - s * 0.24f, cy + s * 0.1f);
+                t.lineTo(cx - s * 0.13f, cy - s * 0.06f);
+                t.lineTo(cx - s * 0.13f, cy - s * 0.3f);
+                t.close();
+                cv.drawPath(t, p);
+                cv.drawLine(cx, cy + s * 0.1f, cx, cy + s * 0.38f, p);
+                break;
+            }
+            case STAR:
+            case STAR_FILL: {
+                Path t = new Path();
+                for (int i = 0; i < 10; i++) {
+                    double a = Math.toRadians(i * 36 - 90);
+                    float r = s * (i % 2 == 0 ? 0.4f : 0.17f);
+                    float x = cx + (float) Math.cos(a) * r, y = cy + s * 0.03f + (float) Math.sin(a) * r;
+                    if (i == 0) t.moveTo(x, y); else t.lineTo(x, y);
+                }
+                t.close();
+                if (kind == STAR_FILL) p.setStyle(Paint.Style.FILL_AND_STROKE);
+                cv.drawPath(t, p);
+                break;
+            }
+            case FORWARD: {   // כמו REPLY, לצד השני
+                Path r = new Path();
+                r.moveTo(cx - s * 0.34f, cy + s * 0.3f);
+                r.quadTo(cx - s * 0.3f, cy - s * 0.08f, cx + s * 0.3f, cy - s * 0.08f);
+                cv.drawPath(r, p);
+                cv.drawLine(cx + s * 0.32f, cy - s * 0.08f, cx + s * 0.1f, cy - s * 0.3f, p);
+                cv.drawLine(cx + s * 0.32f, cy - s * 0.08f, cx + s * 0.1f, cy + s * 0.14f, p);
+                break;
+            }
+            case EYE:
+            case HIDE: {   // עין, או עין עם קו אלכסוני
+                Path t = new Path();
+                t.moveTo(cx - s * 0.4f, cy);
+                t.quadTo(cx, cy - s * 0.44f, cx + s * 0.4f, cy);
+                t.quadTo(cx, cy + s * 0.44f, cx - s * 0.4f, cy);
+                t.close();
+                cv.drawPath(t, p);
+                cv.drawCircle(cx, cy, s * 0.11f, p);
+                if (kind == HIDE) cv.drawLine(cx - s * 0.32f, cy - s * 0.32f, cx + s * 0.32f, cy + s * 0.32f, p);
+                break;
+            }
+            case FILE: {   // דף עם פינה מקופלת
+                Path t = new Path();
+                t.moveTo(cx - s * 0.26f, cy - s * 0.38f);
+                t.lineTo(cx + s * 0.06f, cy - s * 0.38f);
+                t.lineTo(cx + s * 0.26f, cy - s * 0.18f);
+                t.lineTo(cx + s * 0.26f, cy + s * 0.38f);
+                t.lineTo(cx - s * 0.26f, cy + s * 0.38f);
+                t.close();
+                cv.drawPath(t, p);
+                cv.drawLine(cx - s * 0.12f, cy + s * 0.04f, cx + s * 0.12f, cy + s * 0.04f, p);
+                cv.drawLine(cx - s * 0.12f, cy + s * 0.2f, cx + s * 0.12f, cy + s * 0.2f, p);
+                break;
+            }
+            case DOWN: {   // חץ למטה
+                cv.drawLine(cx, cy - s * 0.32f, cx, cy + s * 0.32f, p);
+                cv.drawLine(cx, cy + s * 0.34f, cx - s * 0.26f, cy + s * 0.08f, p);
+                cv.drawLine(cx, cy + s * 0.34f, cx + s * 0.26f, cy + s * 0.08f, p);
+                break;
+            }
+            case UNREAD: {   // בועה עם נקודה
+                cv.drawRoundRect(new RectF(cx - s * 0.36f, cy - s * 0.24f, cx + s * 0.3f, cy + s * 0.26f), s * 0.07f, s * 0.07f, p);
+                p.setStyle(Paint.Style.FILL);
+                cv.drawCircle(cx + s * 0.3f, cy - s * 0.26f, s * 0.15f, p);
+                break;
+            }
+            case AT: {
+                p.setStyle(Paint.Style.FILL);
+                p.setTextAlign(Paint.Align.CENTER);
+                p.setTextSize(s * 0.86f);
+                Paint.FontMetrics fm = p.getFontMetrics();
+                cv.drawText("@", cx, cy - (fm.ascent + fm.descent) / 2f, p);
                 break;
             }
             default:

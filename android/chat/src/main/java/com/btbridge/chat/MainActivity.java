@@ -36,8 +36,8 @@ public final class MainActivity extends Activity implements Store.Listener, Chat
     private final List<Chat> shown = new ArrayList<>();
     private Adapter adapter;
     private ListView list;
-    private LinearLayout banner, empty, nav;
-    private TextView bannerText, title, unreadChip;
+    private LinearLayout banner, empty, nav, inMessages;
+    private TextView bannerText, title, unreadChip, inMessagesText;
     private EditText search;
     private Glyph clearSearch;
     private AvatarView selfAv;
@@ -62,7 +62,7 @@ public final class MainActivity extends Activity implements Store.Listener, Chat
         // שורה עליונה: תפריט, חיפוש באמצע, התמונה שלך (שני הצדדים באותו רוחב, כדי שהחיפוש יהיה באמצע)
         LinearLayout top = Th.row(this);
         top.setPadding(Th.dp(this, 8), Th.dp(this, 8), Th.dp(this, 8), Th.dp(this, 4));
-        top.addView(Th.iconButton(this, Glyph.MENU, Th.SUB, v -> openSettings()));
+        top.addView(Th.iconButton(this, Glyph.MENU, Th.SUB, v -> homeMenu()));
         LinearLayout pill = Th.row(this);
         pill.setBackgroundDrawable(Th.round(Th.CARD, Th.dp(this, 28)));
         pill.setPadding(Th.dp(this, 16), 0, Th.dp(this, 4), 0);
@@ -138,12 +138,30 @@ public final class MainActivity extends Activity implements Store.Listener, Chat
         bp.setMargins(Th.dp(this, 12), 0, Th.dp(this, 12), Th.dp(this, 8));
         root.addView(banner, bp);
 
+        // מתחת לשורת החיפוש, כשמחפשים: לחפש גם בתוך ההודעות
+        inMessages = Th.row(this);
+        inMessages.setPadding(Th.dp(this, 16), 0, Th.dp(this, 16), 0);
+        inMessages.setMinimumHeight(Th.dp(this, 48));
+        inMessages.setBackgroundDrawable(Th.press(Th.round(Th.CARD, Th.dp(this, 16)), Th.round(Th.SURFACE2, Th.dp(this, 16))));
+        inMessages.addView(new Glyph(this, Glyph.SEARCH, Th.PRIMARY), Th.lp(Th.dp(this, 20), Th.dp(this, 20)));
+        inMessagesText = Th.text(this, "", 14.5f, Th.PRIMARY, true);
+        inMessagesText.setSingleLine(true);
+        inMessagesText.setEllipsize(TextUtils.TruncateAt.END);
+        inMessagesText.setPadding(Th.dp(this, 12), 0, Th.dp(this, 12), 0);
+        inMessages.addView(inMessagesText, Th.lp(0, -2, 1));
+        inMessages.setOnClickListener(v -> { hideKeyboard(); FindActivity.open(this, FindActivity.TEXT, "", query); });
+        inMessages.setVisibility(View.GONE);
+        LinearLayout.LayoutParams ip = Th.lp(-1, -2);
+        ip.setMargins(Th.dp(this, 12), 0, Th.dp(this, 12), Th.dp(this, 8));
+        root.addView(inMessages, ip);
+
         list = new ListView(this);
         list.setDivider(null);
         list.setSelector(new android.graphics.drawable.ColorDrawable(0));
         list.setCacheColorHint(0);
         list.setClipToPadding(false);
-        list.setPadding(Th.dp(this, 12), 0, Th.dp(this, 12), Th.dp(this, 96));
+        // מקום לסרגל הצף, ולכפתור שמעליו
+        list.setPadding(Th.dp(this, 12), 0, Th.dp(this, 12), Th.dp(this, 156));
         list.setVerticalScrollBarEnabled(false);
         adapter = new Adapter();
         list.setAdapter(adapter);
@@ -173,6 +191,19 @@ public final class MainActivity extends Activity implements Store.Listener, Chat
         np.bottomMargin = Th.dp(this, 16);
         frame.addView(nav, np);
         buildNav();
+
+        // צ'אט חדש: כפתור צף מעל סרגל הניווט, בצד שמאל
+        Glyph add = new Glyph(this, Glyph.PLUS, Th.ON_PRIMARY_CONT);
+        int ap = Th.dp(this, 14);
+        add.setPadding(ap, ap, ap, ap);
+        add.setContentDescription("צ'אט חדש");
+        add.setBackgroundDrawable(Th.press(Th.round(Th.PRIMARY_CONT, Th.dp(this, 16)), Th.round(Th.OUTLINE, Th.dp(this, 16))));
+        if (Build.VERSION.SDK_INT >= 21) add.setElevation(Th.dp(this, 4));
+        add.setOnClickListener(v -> PickActivity.newChat(this));
+        FrameLayout.LayoutParams fp = new FrameLayout.LayoutParams(Th.dp(this, 52), Th.dp(this, 52), Gravity.BOTTOM | Gravity.LEFT);
+        fp.leftMargin = Th.dp(this, 16);
+        fp.bottomMargin = Th.dp(this, 92);
+        frame.addView(add, fp);
         setContentView(frame);
     }
 
@@ -242,6 +273,40 @@ public final class MainActivity extends Activity implements Store.Listener, Chat
         reload();
         onLinkChanged();
         bindSelf();
+        list.removeCallbacks(whoIsHere);
+        list.postDelayed(whoIsHere, 400);
+    }
+
+    /** מי פעיל עכשיו: האנשים שבצ'אטים האישיים העליונים, פעם בדקה כל עוד המסך פתוח. */
+    private final Runnable whoIsHere = new Runnable() {
+        @Override
+        public void run() {
+            java.util.Set<String> who = new java.util.LinkedHashSet<>();
+            String gid = "";
+            for (Chat c : Store.get(MainActivity.this).chatList(Store.current(MainActivity.this))) {
+                if (!c.dm || c.users.length != 1 || c.blocked) continue;
+                gid = c.gid;
+                who.add(c.users[0]);
+                if (who.size() >= 25) break;
+            }
+            ChatLink.presence(gid, who);
+            list.postDelayed(this, 60000);
+        }
+    };
+
+    /** התפריט שבפינה, כמו בגוגל צ'אט: סטטוס, אזכורים, כוכבים והגדרות. */
+    private void homeMenu() {
+        Sheet s = Sheet.create(this, null);
+        String acc = Store.current(this);
+        if (acc.length() > 0) s.item(Glyph.EMOJI, "הסטטוס שלי", () -> MyStatus.open(this, acc));
+        s.item(Glyph.AT, "אזכורים שלי", () -> FindActivity.open(this, FindActivity.MENTIONS, "", null));
+        s.item(Glyph.STAR, "הודעות בכוכב", () -> FindActivity.open(this, FindActivity.STARS, "", null));
+        s.item(Glyph.SAVE, "תמונות וסרטונים שמורים", () -> {
+            startActivity(new Intent(this, SavedActivity.class));
+            overridePendingTransition(R.anim.in_left, R.anim.stay);
+        });
+        s.item(Glyph.GEAR, "הגדרות", this::openSettings);
+        s.show();
     }
 
     private void bindSelf() {
@@ -315,6 +380,7 @@ public final class MainActivity extends Activity implements Store.Listener, Chat
     @Override
     protected void onPause() {
         super.onPause();
+        list.removeCallbacks(whoIsHere);
         if (Store.listener == this) Store.listener = null;
         if (ChatLink.listener == this) ChatLink.listener = null;
     }
@@ -353,6 +419,8 @@ public final class MainActivity extends Activity implements Store.Listener, Chat
             shown.add(c);
         }
         adapter.notifyDataSetChanged();
+        inMessages.setVisibility(q.length() >= 2 ? View.VISIBLE : View.GONE);
+        inMessagesText.setText("לחפש \"" + query + "\" בתוך ההודעות");
         updateEmpty();
         updateBadges();
     }
@@ -386,15 +454,8 @@ public final class MainActivity extends Activity implements Store.Listener, Chat
     }
 
     private void chatMenu(Chat c) {
-        Store st = Store.get(this);
-        boolean muted = Prefs.muted(this, c.gid);
-        Sheet s = Sheet.create(this, st.title(c));
-        if (c.hasUnread()) s.item(Glyph.DONE_ALL, "סימון כנקרא", () -> { ReplyReceiver.markRead(this, c.gid); Notifier.cancel(this, c.gid); });
-        s.item(muted ? Glyph.BELL : Glyph.BELL_OFF, muted ? "ביטול ההשתקה" : "השתקת ההתראות", () -> {
-            Prefs.setMuted(this, c.gid, !muted);
-            if (!muted) Notifier.cancel(this, c.gid);
-            reload();
-        });
+        Sheet s = Sheet.create(this, Store.get(this).title(c));
+        ChatActions.add(s, this, c, this::reload, this::reload);
         s.show();
     }
 
@@ -410,7 +471,7 @@ public final class MainActivity extends Activity implements Store.Listener, Chat
         final AvatarView av;
         final TextView name, time, snippet;
         final View dot;
-        final Glyph mute;
+        final Glyph mute, pin;
         final LinearLayout r2;
 
         Row() {
@@ -435,6 +496,10 @@ public final class MainActivity extends Activity implements Store.Listener, Chat
             LayoutParams mp = Th.lp(Th.dp(getContext(), 16), Th.dp(getContext(), 16));
             mp.setMargins(Th.dp(getContext(), 6), 0, Th.dp(getContext(), 6), 0);
             r1.addView(mute, mp);
+            pin = new Glyph(getContext(), Glyph.PIN, Th.HINT);
+            LayoutParams pp = Th.lp(Th.dp(getContext(), 14), Th.dp(getContext(), 14));
+            pp.setMargins(Th.dp(getContext(), 2), 0, Th.dp(getContext(), 6), 0);
+            r1.addView(pin, pp);
             dot = Th.dot(getContext(), Th.TEXT, 7);
             LayoutParams dp = Th.lp(Th.dp(getContext(), 7), Th.dp(getContext(), 7));
             dp.setMargins(Th.dp(getContext(), 6), 0, Th.dp(getContext(), 6), 0);
@@ -457,16 +522,20 @@ public final class MainActivity extends Activity implements Store.Listener, Chat
             Store st = Store.get(getContext());
             String t = st.title(c);
             av.set(t, st.chatAvatar(c), !c.dm, c.dm ? "" : c.em);
+            av.setPresence(c.dm && c.users.length == 1 ? Store.presenceOf(c.users[0]) : 0, Th.CARD);
+            boolean muted = Prefs.muted(getContext(), c.gid);
             boolean unread = c.hasUnread();
+            boolean strong = unread && !muted;   // צ'אט מושתק לא מודגש, כמו בגוגל צ'אט. הנקודה נשארת
             boolean home = tab == 0;
             name.setText(t);
-            name.setTypeface(unread ? Typeface.create("sans-serif-medium", Typeface.BOLD) : Typeface.DEFAULT);
+            name.setTypeface(strong ? Typeface.create("sans-serif-medium", Typeface.BOLD) : Typeface.DEFAULT);
+            pin.setVisibility(Prefs.pinned(getContext(), c) ? View.VISIBLE : View.GONE);
             time.setText(home ? Fmt.listTime(c.lastTime()) : "");
             time.setVisibility(home ? View.VISIBLE : View.GONE);
-            time.setTextColor(unread ? Th.TEXT : Th.SUB);
-            time.setTypeface(unread ? Typeface.DEFAULT_BOLD : Typeface.DEFAULT);
+            time.setTextColor(strong ? Th.TEXT : Th.SUB);
+            time.setTypeface(strong ? Typeface.DEFAULT_BOLD : Typeface.DEFAULT);
             dot.setVisibility(unread ? View.VISIBLE : View.GONE);
-            mute.setVisibility(Prefs.muted(getContext(), c.gid) ? View.VISIBLE : View.GONE);
+            mute.setVisibility(muted ? View.VISIBLE : View.GONE);
 
             // שורת התקציר — רק במסך הבית (בלשוניות האחרות רק שמות, כמו בגוגל צ'אט)
             String sn = "";
@@ -477,11 +546,15 @@ public final class MainActivity extends Activity implements Store.Listener, Chat
                 String who = c.snippet.me ? "אני" : !c.dm ? st.userName(c.snippet.s) : "";
                 if (who.length() > 0) sn = (c.snippet.me ? who : who.split(" ")[0]) + ": " + sn;
             }
+            String draft = home ? Prefs.draft(getContext(), c.gid).trim() : "";
+            if (c.blocked) { sn = "לא נפתח במחשב. אולי חסום בסינון"; italic = true; }
+            else if (draft.length() > 0) { sn = "טיוטה: " + draft.replace('\n', ' '); italic = false; }
+            if (!home) sn = "";
             r2.setVisibility(sn.length() > 0 ? View.VISIBLE : View.GONE);
             snippet.setText(sn);
-            snippet.setTextColor(unread ? Th.TEXT : Th.SUB);
+            snippet.setTextColor(!c.blocked && draft.length() > 0 ? Th.RED : strong ? Th.TEXT : Th.SUB);
             snippet.setTypeface(italic ? Typeface.defaultFromStyle(Typeface.ITALIC)
-                    : unread ? Typeface.create("sans-serif-medium", Typeface.NORMAL) : Typeface.DEFAULT);
+                    : strong ? Typeface.create("sans-serif-medium", Typeface.NORMAL) : Typeface.DEFAULT);
 
             // כרטיסים מחוברים: פינות גדולות בקצוות הרשימה, קטנות באמצע
             float big = Th.dp(getContext(), 20), small = Th.dp(getContext(), 4);

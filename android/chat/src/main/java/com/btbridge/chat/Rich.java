@@ -33,6 +33,41 @@ final class Rich {
     static final class U extends UnderlineSpan implements Mark { public int type() { return UNDER; } }
     static final class M extends TypefaceSpan implements Mark { M() { super("monospace"); } public int type() { return MONO; } }
 
+    /** אזכור של אדם בשורת הכתיבה. */
+    static final class At extends android.text.style.ForegroundColorSpan {
+        final String user;
+        At(String user) { super(Th.LINK); this.user = user; }
+    }
+
+    /** האזכורים לשליחה: [[התחלה, אורך, משתמש, סוג], …]. שם שנערך אחרי הבחירה (כבר לא מתחיל ב-@) נשאר טקסט רגיל. */
+    static JSONArray mentions(Spanned s, int offset, int limit) {
+        JSONArray out = new JSONArray();
+        for (At o : s.getSpans(0, s.length(), At.class)) {
+            int st = s.getSpanStart(o), en = s.getSpanEnd(o);
+            if (en - st < 2 || s.charAt(st) != '@' || st - offset < 0 || en - offset > limit) continue;
+            out.put(new JSONArray().put(st - offset).put(en - st).put(o.user).put(o.user.length() > 0 ? 3 : 4));
+        }
+        return out;
+    }
+
+    /** מסמן אזכורים: בתצוגה (עם הדגשה כשמזכירים אותי), או בשורת הכתיבה בזמן עריכה. */
+    static CharSequence withMentions(CharSequence text, JSONArray mn, String me, boolean editing) {
+        if (mn == null || mn.length() == 0) return text;
+        SpannableStringBuilder sb = text instanceof SpannableStringBuilder ? (SpannableStringBuilder) text : new SpannableStringBuilder(text);
+        for (int i = 0; i < mn.length(); i++) {
+            JSONArray r = mn.optJSONArray(i);
+            if (r == null) continue;
+            int s = Math.max(0, r.optInt(0)), e = Math.min(sb.length(), s + r.optInt(1));
+            if (e <= s) continue;
+            String user = r.optInt(3) == 4 ? "" : r.optString(2);
+            if (editing) { sb.setSpan(new At(user), s, e, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE); continue; }
+            sb.setSpan(new android.text.style.ForegroundColorSpan(Th.LINK), s, e, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+            sb.setSpan(new StyleSpan(Typeface.BOLD), s, e, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+            if (user.length() == 0 || user.equals(me)) sb.setSpan(new BackgroundColorSpan(Th.alpha(Th.PRIMARY, 0x28)), s, e, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+        }
+        return sb;
+    }
+
     static Object mark(int type) {
         switch (type) {
             case BOLD: return new B();

@@ -226,8 +226,130 @@ namespace BtBridge.Core.GoogleChat
             }
             if (changed.Count > 0) lastActivity = DateTime.UtcNow;
             if (upd.Count > 0) SendLine(Json.Ser(Json.New("t", "chats", "items", upd)));
-            foreach (var r in changed) if (Open) SendRecent(a, r.Gid, 6, true);
-            foreach (var r in recheck) if (Open) SendRecent(a, r.Gid, 6, false);
+            foreach (var r in changed) TryRecent(a, r.Gid, true);
+            foreach (var r in recheck) TryRecent(a, r.Gid, false);
+        }
+
+        /// <summary>צ'אט אחד שלא נפתח (למשל חסום בסינון) לא עוצר את ההודעות של האחרים. רק כשהדף עצמו נפל אין טעם להמשיך.</summary>
+        void TryRecent(Account a, string gid, bool live)
+        {
+            if (!Open) return;
+            try { SendRecent(a, gid, 6, live); }
+            catch (GChatException e) when (e.Filtered || e.Status is not (401 or 403))
+            {
+                Log(e.Message);
+                // תקלה רגעית: הבדיקה הבאה תנסה שוב, אחרת ההודעה החדשה לא תגיע לטלפון. צ'אט שלא נפתח שוב ושוב: רק כשיהיה בו חדש
+                int n;
+                lock (refused) refused.TryGetValue(Comp(a, gid), out n);
+                if (!e.Filtered && n < 2) lock (a.SortSeen) a.SortSeen[gid] = 0;
+            }
+        }
+
+        // ---------------- צ'אט שלא נפתח
+
+        /// <summary>כמה פעמים ברצף הצ'אט הזה לא נטען.</summary>
+        readonly Dictionary<string, int> refused = new();
+
+        /// <summary>
+        /// טוען הודעות. צ'אט שגוגל או הסינון לא נותנים לפתוח מופיע ברשימה בכל זאת, ולכן הטלפון מקבל על זה הודעה (blocked) ולא
+        /// סופר אותו כ"לא נקרא". כשהוא נטען שוב, הטלפון מבין לבד לפי ההודעות שהגיעו.
+        /// </summary>
+        List<Dictionary<string, object>> Load(Account a, string gid, int topics, long before, out bool more, out List<object> readers)
+        {
+            string comp = Comp(a, gid);
+            try
+            {
+                var m = a.Gc.Messages(gid, topics, before, out more, out readers);
+                lock (refused) refused.Remove(comp);
+                return m;
+            }
+            catch (GChatException e) when (e.Filtered || e.Status is 400 or 404 or >= 500)
+            {
+                int n;
+                lock (refused) { refused.TryGetValue(comp, out n); refused[comp] = ++n; }
+                // שגיאה אחת יכולה להיות תקלה רגעית
+                if (e.Filtered || n >= 2) SendLine(Json.Ser(Json.New("t", "blocked", "g", comp, "f", e.Filtered)));
+                throw;
+            }
+        }
+
+        /// <summary>בקשה של הטלפון להודעות ("open" או "older"). הוא מקבל תשובה גם כשזה נכשל, אחרת הוא נשאר על "טוען".</summary>
+        void LoadJob(Account a, string gid, string kind, int topics, long before)
+        {
+            jobs.Add(() =>
+            {
+                try
+                {
+                    var m = Load(a, gid, topics, before, out bool more, out var readers);
+                    var x = Json.New(kind, true, "more", more);
+                    if (readers != null) x["rr"] = readers;
+                    SendMsgs(a, gid, m, x);
+                }
+                catch (Exception e)
+                {
+                    SendLine(Json.Ser(Json.New("t", "msgs", "g", Comp(a, gid), "items", new object[0], kind, true, "more", true, "err", Heb.Of(e))));
+                    GoogleFailed(a, e);
+                }
+            });
+        }
+
+        // ---------------- מי קרא
+
+        /// <summary>מה הטלפון כבר יודע על מי שקרא, בכל צ'אט, כדי לא לשלוח אותו דבר שוב.</summary>
+        readonly Dictionary<string, string> readersSent = new();
+
+        void SendReaders(Account a, string gid)
+        {
+            Load(a, gid, 1, 0, out _, out var readers);
+            if (readers == null) return;
+            string comp = Comp(a, gid), js = Json.Ser(readers);
+            lock (readersSent)
+            {
+                if (readersSent.TryGetValue(comp, out var before) && before == js) return;
+                readersSent[comp] = js;
+            }
+            var ids = ReaderIds(readers);
+            a.Gc.ResolveUsers(ids);
+            SendUsers(a, null, null, ids);
+            SendLine(Json.Ser(Json.New("t", "rr", "g", comp, "rr", readers)));
+        }
+
+        static List<string> ReaderIds(object readers)
+        {
+            var ids = new List<string>();
+            foreach (var r in readers as List<object> ?? new List<object>()) ids.Add((string)((object[])r)[0]);
+            return ids;
+        }
+
+        // ---------------- קובץ שמגיע מהטלפון בחלקים
+
+        const long UploadMax = 30L * 1024 * 1024;
+        readonly Dictionary<string, MemoryStream> uploads = new();
+
+        /// <summary>חלק של קובץ. הטלפון שולח את הבא רק אחרי התשובה, ולכן הודעות ממשיכות לעבור באמצע.</summary>
+        void OnPart(Dictionary<string, object> d)
+        {
+            string lid = Json.Str(d, "lid");
+            long off = Json.Long(d, "off");
+            var data = B64(Json.Str(d, "data"));
+            string err = null;
+            long got = 0;
+            lock (uploads)
+            {
+                if (off == 0) uploads[lid] = new MemoryStream();
+                if (data == null || !uploads.TryGetValue(lid, out var all) || all.Length != off) err = "הקובץ לא הגיע שלם מהטלפון";
+                else if (off + data.Length > UploadMax) err = "הקובץ גדול מדי";
+                else { all.Write(data, 0, data.Length); got = all.Length; }
+                if (err != null) uploads.Remove(lid);
+            }
+            var r = Json.New("t", "part", "lid", lid, "got", got);
+            if (err != null) r["err"] = err;
+            SendLine(Json.Ser(r));
+        }
+
+        byte[] TakeUpload(string lid)
+        {
+            lock (uploads) return uploads.Remove(lid, out var all) ? all.ToArray() : null;
         }
 
         IEnumerable<string> AllUsers(Account a, List<ChatRow> rows)
@@ -268,9 +390,10 @@ namespace BtBridge.Core.GoogleChat
         }
 
         /// <summary>שולח לטלפון את פרטי המשתמשים שהוא עוד לא קיבל.</summary>
-        void SendUsers(Account a, List<ChatRow> rows, List<Dictionary<string, object>> msgs)
+        void SendUsers(Account a, List<ChatRow> rows, List<Dictionary<string, object>> msgs, List<string> more = null)
         {
             var ids = new List<string>();
+            if (more != null) ids.AddRange(more);
             if (rows != null) ids.AddRange(AllUsers(a, rows));
             if (msgs != null) MsgUserIds(msgs, ids);
             var items = new List<object>();
@@ -288,17 +411,21 @@ namespace BtBridge.Core.GoogleChat
 
         void SendRecent(Account a, string gid, int topics, bool live)
         {
-            bool more;
-            var msgs = a.Gc.Messages(gid, topics, 0, out more);
-            SendMsgs(a, gid, msgs, Json.New("live", live));
+            var msgs = Load(a, gid, topics, 0, out _, out var readers);
+            var x = Json.New("live", live);
+            if (readers != null) x["rr"] = readers;
+            SendMsgs(a, gid, msgs, x);
         }
 
         void SendMsgs(Account a, string gid, List<Dictionary<string, object>> msgs, Dictionary<string, object> extra)
         {
             var ids = new List<string>();
             MsgUserIds(msgs, ids);
+            extra.TryGetValue("rr", out var readers);
+            var readerIds = ReaderIds(readers);
+            ids.AddRange(readerIds);
             a.Gc.ResolveUsers(ids);
-            SendUsers(a, null, msgs);
+            SendUsers(a, null, msgs, readerIds);
             string comp = Comp(a, gid);
             foreach (var m in msgs) m["g"] = comp;
             var d = Json.New("t", "msgs", "g", comp, "items", msgs);
@@ -340,6 +467,7 @@ namespace BtBridge.Core.GoogleChat
                 if (GOk) QueueSync();
                 return;
             }
+            if (t == "part") { OnPart(d); return; }
             string g = Json.Str(d, "g");
             string gid = "";
             Account acc = t == "av" ? Accounts.Find(x => x.Ok) : Route(g, out gid);
@@ -354,7 +482,8 @@ namespace BtBridge.Core.GoogleChat
                 if (t == "dm") SendLine(Json.Ser(Json.New("t", "dm", "u", Json.Str(d, "u"), "g", "", "err", err)));
                 if (t == "edit" || t == "del") SendLine(Json.Ser(Json.New("t", t == "edit" ? "edited" : "deleted", "g", g, "id", Json.Str(d, "id"), "ok", false, "err", err)));
                 if (t == "open" || t == "older") SendLine(Json.Ser(Json.New("t", "msgs", "g", g, "items", new object[0], "err", err, t == "older" ? "older" : "open", true)));
-                if (t == "info") SendLine(Json.Ser(Json.New("t", "info", "g", g, "err", err)));
+                if (t == "info" || t == "members" || t == "me" || t == "me-set" || t == "newdm") SendLine(Json.Ser(Json.New("t", t == "me-set" ? "me" : t, "g", g, "err", err)));
+                if (t == "hide") SendLine(Json.Ser(Json.New("t", "hidden", "g", g, "ok", false, "err", err)));
                 if (t == "vid" || t == "vr") SendLine(Json.Ser(Json.New("t", t == "vid" ? "vinfo" : "vd", "id", Json.Str(d, "id"), "i", Json.Long(d, "i"), "off", Json.Long(d, "off"), "err", err)));
                 return;
             }
@@ -362,18 +491,104 @@ namespace BtBridge.Core.GoogleChat
             switch (t)
             {
                 case "open":
-                    Job(a, () => { bool more; var m = a.Gc.Messages(gid, 25, 0, out more); SendMsgs(a, gid, m, Json.New("open", true, "more", more)); });
+                    LoadJob(a, gid, "open", 25, 0);
                     break;
                 case "older":
-                    {
-                        long before = Json.Long(d, "before");
-                        Job(a, () => { bool more; var m = a.Gc.Messages(gid, 15, before, out more); SendMsgs(a, gid, m, Json.New("older", true, "more", more)); });
-                        break;
-                    }
+                    LoadJob(a, gid, "older", 15, Math.Max(1, Json.Long(d, "before")));
+                    break;
                 case "chk":
                     // צ'אט פתוח בטלפון: בדיקה קלה מדי פעם, כדי שהודעות שנמחקו ייעלמו גם בטלפון
-                    Job(a, () => { bool more; var m = a.Gc.Messages(gid, 8, 0, out more); SendMsgs(a, gid, m, Json.New("chk", true, "live", false)); });
+                    Job(a, () => SendRecent(a, gid, 8, false));
                     break;
+                case "rr":
+                    // צ'אט פתוח בטלפון, ועוד לא כולם קראו את ההודעה האחרונה
+                    Job(a, () => SendReaders(a, gid));
+                    break;
+                case "pres":
+                    {
+                        var who = new List<string>();
+                        foreach (var x in d.TryGetValue("u", out var u) && u is object[] arr ? arr : new object[0])
+                            if (x is string id && id.Length > 0 && who.Count < 40) who.Add(id);
+                        if (who.Count > 0) Job(a, () => SendLine(Json.Ser(Json.New("t", "pres", "items", a.Gc.Presence(who)))));
+                        break;
+                    }
+                case "me":
+                case "me-set":
+                    {
+                        // הסטטוס של החשבון: רק לקרוא, או לשנות ואז לקרוא
+                        string mode = Json.Str(d, "mode"), text = Json.Str(d, "st"), emoji = Json.Str(d, "se");
+                        long min = Json.Long(d, "min");
+                        jobs.Add(() =>
+                        {
+                            var r = Json.New("t", "me", "g", a.Key + "|");
+                            try
+                            {
+                                if (t == "me-set")
+                                {
+                                    if (mode == "text") a.Gc.SetCustomStatus(text, emoji, min);
+                                    else a.Gc.SetAvailability(mode, min);
+                                }
+                                foreach (var kv in a.Gc.MyStatus()) r[kv.Key] = kv.Value;
+                            }
+                            catch (Exception e) { r["err"] = Heb.Of(e); if (e is ChatPageException) GoogleFailed(a, e); }
+                            SendLine(Json.Ser(r));
+                        });
+                        break;
+                    }
+                case "members":
+                    jobs.Add(() =>
+                    {
+                        var r = Json.New("t", "members", "g", Comp(a, gid));
+                        try
+                        {
+                            var ids = a.Gc.Members(gid);
+                            if (ids.Count > 300) { r["all"] = ids.Count; ids.RemoveRange(300, ids.Count - 300); }
+                            a.Gc.ResolveUsers(ids);
+                            SendUsers(a, null, null, ids);
+                            r["u"] = ids;
+                        }
+                        catch (Exception e) { r["err"] = Heb.Of(e); if (e is ChatPageException) GoogleFailed(a, e); }
+                        SendLine(Json.Ser(r));
+                    });
+                    break;
+                case "hide":
+                    jobs.Add(() =>
+                    {
+                        string err = null;
+                        try { a.Gc.Hide(gid, true); lock (a.RowSent) a.RowSent.Remove(gid); }
+                        catch (Exception e) { err = Heb.Of(e); if (e is ChatPageException) GoogleFailed(a, e); }
+                        var r = Json.New("t", "hidden", "g", Comp(a, gid), "ok", err == null);
+                        if (err != null) r["err"] = err;
+                        SendLine(Json.Ser(r));
+                    });
+                    break;
+                case "newdm":
+                    {
+                        string mail = Json.Str(d, "mail").Trim();
+                        jobs.Add(() =>
+                        {
+                            var r = Json.New("t", "newdm", "g", "");
+                            try
+                            {
+                                var row = a.Gc.CreateDm(mail);
+                                a.Gc.ResolveUsers(row.Users);
+                                SendUsers(a, null, null, row.Users);
+                                FillName(a, row);
+                                r["g"] = Comp(a, row.Gid);
+                                r["row"] = RowJson(a, row);
+                            }
+                            catch (Exception e) { r["err"] = Heb.Of(e); if (e is ChatPageException) GoogleFailed(a, e); }
+                            SendLine(Json.Ser(r));
+                        });
+                        break;
+                    }
+                case "unread":
+                    {
+                        // לא נקרא החל מההודעה שנכתבה בזמן הזה
+                        long from = Json.Long(d, "ts");
+                        Job(a, () => { a.Gc.MarkRead(gid, Math.Max(from - 1, 1)); lastPoll = DateTime.MinValue; });
+                        break;
+                    }
                 case "info":
                     jobs.Add(() =>
                     {
@@ -418,7 +633,9 @@ namespace BtBridge.Core.GoogleChat
                         string qid = Json.Str(d, "qid"), qth = Json.Str(d, "qth");
                         long qt = Json.Long(d, "qt");
                         var ann = GChat.FormatAnnotations(d.ContainsKey("f") ? d["f"] : null);
-                        byte[] img = t == "upload" ? B64(Json.Str(d, "data")) : null;
+                        ann.AddRange(GChat.MentionAnnotations(d.ContainsKey("mn") ? d["mn"] : null));
+                        // קובץ ארוך כבר הגיע קודם בחלקים (part), ואז אין כאן data
+                        byte[] img = t != "upload" ? null : d.ContainsKey("data") ? B64(Json.Str(d, "data")) : TakeUpload(lid);
                         string name = Json.Str(d, "name"), ct = Json.Str(d, "ct");
                         jobs.Add(() =>
                         {
@@ -428,7 +645,7 @@ namespace BtBridge.Core.GoogleChat
                             {
                                 if (t == "upload")
                                 {
-                                    if (img == null || img.Length == 0) throw new Exception("התמונה לא הגיעה מהטלפון");
+                                    if (img == null || img.Length == 0) throw new Exception("הקובץ לא הגיע מהטלפון");
                                     var voice = Json.Obj(d.ContainsKey("voice") ? d["voice"] : null);
                                     if (voice != null)
                                     {
@@ -455,6 +672,7 @@ namespace BtBridge.Core.GoogleChat
                     {
                         string th = Json.Str(d, "th"), id = Json.Str(d, "id"), text = Json.Str(d, "text");
                         var ann = GChat.FormatAnnotations(d.ContainsKey("f") ? d["f"] : null);
+                        ann.AddRange(GChat.MentionAnnotations(d.ContainsKey("mn") ? d["mn"] : null));
                         jobs.Add(() =>
                         {
                             Dictionary<string, object> m = null;
@@ -511,9 +729,7 @@ namespace BtBridge.Core.GoogleChat
                         Job(a, () =>
                         {
                             a.Gc.React(gid, th, id, e, rm);
-                            bool more;
-                            var m = a.Gc.Messages(gid, 25, 0, out more);
-                            SendMsgs(a, gid, m, Json.New("live", false));
+                            SendRecent(a, gid, 25, false);
                         });
                         break;
                     }

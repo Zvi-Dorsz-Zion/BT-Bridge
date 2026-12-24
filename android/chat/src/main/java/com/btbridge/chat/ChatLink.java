@@ -47,6 +47,34 @@ final class ChatLink implements BridgeChannel.Listener, BridgeLink.Listener, Bri
         return send(json("t", "dm", "g", chatGid, "u", user));
     }
 
+    /** מה שהמחשב יודע לעשות (ChatService.Version). 0 = לא מחובר, או גרסה ישנה שלא אומרת. */
+    static volatile int pcVersion;
+    static final String OLD_PC = "צריך לעדכן את גשר בלוטוס במחשב";
+
+    /** תשובה אחת לבקשה אחת, בתהליכון הראשי. מכל סוג מחכים לתשובה אחת בכל רגע. */
+    interface Reply { void got(JSONObject o); }
+    private static final java.util.Map<String, Reply> waiting = new java.util.concurrent.ConcurrentHashMap<>();
+
+    /** בקשה מהסוג החדש. מחזיר למה היא לא יצאה, או null כשהיא יצאה. */
+    static String ask(String type, String gid, Reply reply, Object... more) {
+        if (!connected()) return "אין חיבור למחשב";
+        if (pcVersion < 2) return Store.googleOk ? OLD_PC : "המחשב עוד מתחבר לגוגל צ'אט";
+        Object[] kv = new Object[more.length + 4];
+        kv[0] = "t"; kv[1] = type; kv[2] = "g"; kv[3] = gid;
+        System.arraycopy(more, 0, kv, 4, more.length);
+        String answer = type.equals("hide") ? "hidden" : type.equals("me-set") ? "me" : type;
+        if (reply != null) waiting.put(answer, reply);
+        return send(json(kv)) ? null : "אין חיבור למחשב";
+    }
+
+    /** אפשר לשלוח עכשיו לצ'אט הזה: המחשב מחובר, והחשבון שלו מחובר בו. */
+    static boolean ready(Context c, String gid) {
+        if (!connected() || !Store.googleOk) return false;
+        int bar = gid.indexOf('|');
+        JSONObject a = bar > 0 ? Store.account(c, gid.substring(0, bar)) : null;
+        return a == null || a.optBoolean("ok", true);
+    }
+
     /** חשבונות שעוד לא מחוברים במחשב: [{i, st, login}]. */
     static volatile JSONArray pending;
     /** הדף שבו צריך להתחבר כדי שיהיה צ'אט, או ריק. */
@@ -162,6 +190,10 @@ final class ChatLink implements BridgeChannel.Listener, BridgeLink.Listener, Bri
         Pics.loading.clear();
         Vid.linkLost();
         Store.googleOk = false;
+        pcVersion = 0;
+        waiting.clear();
+        Store.presence.clear();
+        Uploads.linkLost(app);
         Store.get(app).failSending("החיבור למחשב נותק");
         Store.get(app).saveNow();
         linkChanged();
@@ -215,54 +247,92 @@ final class ChatLink implements BridgeChannel.Listener, BridgeLink.Listener, Bri
 
     /** שולח הודעה (נשמרת מיד בטלפון כ"שולח…"). */
     static Msg sendMessage(Context c, String gid, String text, String thread) {
-        return sendMessage(c, gid, text, thread, null, null, null);
-    }
-
-    static Msg sendMessage(Context c, String gid, String text, String thread, Msg quote) {
-        return sendMessage(c, gid, text, thread, quote, null, null);
+        return sendMessage(c, gid, text, thread, null, null, null, null);
     }
 
     /**
-     * quote (לא חובה) = ההודעה שמצטטים בתשובה. fmt = עיצוב הטקסט [[התחלה, אורך, סוג]].
+     * quote (לא חובה) = ההודעה שמצטטים בתשובה. fmt = עיצוב הטקסט [[התחלה, אורך, סוג]]. mn = אזכורים [[התחלה, אורך, משתמש, סוג]].
      * image (לא חובה) = קובץ JPEG מקומי לשליחה עם ההודעה.
      */
-    static Msg sendMessage(Context c, String gid, String text, String thread, Msg quote, JSONArray fmt, java.io.File image) {
+    static Msg sendMessage(Context c, String gid, String text, String thread, Msg quote, JSONArray fmt, JSONArray mn, java.io.File image) {
         Msg m = Store.get(c).addPending(gid, text, thread);
         m.f = fmt != null && fmt.length() > 0 ? fmt : null;
-        String qid = "", qth = "";
-        long qt = 0;
-        if (quote != null && quote.id.length() > 0) {
-            qid = quote.id; qth = quote.th; qt = quote.time;
-            try { m.q = new JSONObject().put("s", quote.s).put("text", quote.preview()).put("id", quote.id).put("t", quote.time).put("th", quote.th); } catch (Exception ignored) { }
-        }
-        boolean ok;
-        if (image != null) {
-            m.local = image.getPath();
-            Store.get(c).touched(gid);
-            String data;
-            try {
-                byte[] b = new byte[(int) image.length()];
-                try (java.io.FileInputStream in = new java.io.FileInputStream(image)) { int n = 0; while (n < b.length) { int r = in.read(b, n, b.length - n); if (r < 0) break; n += r; } }
-                data = android.util.Base64.encodeToString(b, android.util.Base64.NO_WRAP);
-            } catch (Exception e) {
-                Store.get(c).sent(gid, m.lid, false, null, "לא ניתן לקרוא את התמונה");
-                return m;
-            }
-            ok = send(json("t", "upload", "g", gid, "text", text, "th", thread == null ? "" : thread, "lid", m.lid, "qid", qid, "qth", qth, "qt", qt,
-                    "f", m.f == null ? new JSONArray() : m.f, "name", "image.jpg", "ct", "image/jpeg", "data", data));
-        } else {
-            ok = send(json("t", "send", "g", gid, "text", text, "th", thread == null ? "" : thread, "lid", m.lid, "qid", qid, "qth", qth, "qt", qt,
-                    "f", m.f == null ? new JSONArray() : m.f));
-        }
-        if (!ok) Store.get(c).sent(gid, m.lid, false, null, "אין חיבור למחשב");
+        m.mn = mn != null && mn.length() > 0 ? mn : null;
+        m.q = quoteOf(quote);
+        if (image != null) m.local = image.getPath();
+        transmit(c, m);
         return m;
     }
 
+    /** שליחת קובץ כמו שהוא (עד Uploads.MAX). */
+    static Msg sendFile(Context c, String gid, java.io.File f, String name, String ct, String text, String thread, Msg quote, JSONArray fmt, JSONArray mn) {
+        Msg m = Store.get(c).addPending(gid, text, thread);
+        m.f = fmt != null && fmt.length() > 0 ? fmt : null;
+        m.mn = mn != null && mn.length() > 0 ? mn : null;
+        m.q = quoteOf(quote);
+        try { m.fs = new JSONArray().put(new JSONObject().put("n", name).put("ct", ct).put("local", f.getPath())); } catch (Exception ignored) { }
+        transmit(c, m);
+        return m;
+    }
+
+    /** שליחת הודעה קולית שהוקלטה בטלפון (קובץ m4a). */
+    static Msg sendVoice(Context c, String gid, java.io.File f, long durMs, JSONArray wave, String thread, Msg quote) {
+        Msg m = Store.get(c).addPending(gid, "", thread);
+        try {
+            m.au = new JSONArray().put(new JSONObject().put("d", durMs).put("w", wave).put("local", f.getPath()).put("ct", "audio/mpeg"));
+        } catch (Exception ignored) { }
+        m.q = quoteOf(quote);
+        transmit(c, m);
+        return m;
+    }
+
+    private static JSONObject quoteOf(Msg quote) {
+        if (quote == null || quote.id.length() == 0) return null;
+        try { return new JSONObject().put("s", quote.s).put("text", quote.preview()).put("id", quote.id).put("t", quote.time).put("th", quote.th); }
+        catch (Exception e) { return null; }
+    }
+
+    private static String b64(java.io.File f) throws java.io.IOException {
+        byte[] b = new byte[(int) f.length()];
+        if (b.length == 0) throw new java.io.FileNotFoundException();
+        try (java.io.RandomAccessFile in = new java.io.RandomAccessFile(f, "r")) { in.readFully(b); }
+        return android.util.Base64.encodeToString(b, android.util.Base64.NO_WRAP);
+    }
+
+    /** שולח הודעה שכבר נמצאת ברשימה, מכל סוג. בלי חיבור היא מחכה, ונשלחת לבד כשהמחשב מתחבר. */
+    private static void transmit(Context c, Msg m) {
+        Store st = Store.get(c);
+        if (!ready(c, m.gid)) { st.state(m, Msg.QUEUED, ""); return; }
+        st.state(m, Msg.SENDING, "");
+        String line;
+        try {
+            JSONObject o = new JSONObject().put("g", m.gid).put("text", m.text).put("th", m.in ? m.th : "").put("lid", m.lid);
+            o.put("qid", m.q == null ? "" : m.q.optString("id")).put("qth", m.q == null ? "" : m.q.optString("th")).put("qt", m.q == null ? 0 : m.q.optLong("t"));
+            o.put("f", m.f == null ? new JSONArray() : m.f);
+            if (m.mn != null) o.put("mn", m.mn);
+            JSONObject voice = m.au == null ? null : m.au.optJSONObject(0), file = m.fs == null ? null : m.fs.optJSONObject(0);
+            if (file != null) {
+                Uploads.start(c, m, o.put("t", "upload").put("name", file.optString("n")).put("ct", file.optString("ct")));
+                return;
+            }
+            if (voice != null) o.put("t", "upload").put("name", "UserRecording_" + System.currentTimeMillis() + ".m4a").put("ct", "audio/mpeg")
+                    .put("voice", new JSONObject().put("d", voice.optLong("d")).put("w", voice.optJSONArray("w"))).put("data", b64(new java.io.File(voice.optString("local"))));
+            else if (m.local.length() > 0) o.put("t", "upload").put("name", "image.jpg").put("ct", "image/jpeg").put("data", b64(new java.io.File(m.local)));
+            else o.put("t", "send");
+            line = o.toString();
+        } catch (Exception e) {
+            st.sent(m.gid, m.lid, false, null, "לא ניתן לקרוא את הקובץ");
+            return;
+        }
+        if (!send(line)) st.state(m, Msg.QUEUED, "");
+    }
+
     /** עריכת הודעה שלי. מעדכן מיד בטלפון, והמחשב מחזיר את הגרסה הסופית. */
-    static boolean edit(Context c, Msg m, String text, JSONArray fmt) {
-        if (!send(json("t", "edit", "g", m.gid, "th", m.th, "id", m.id, "text", text, "f", fmt == null ? new JSONArray() : fmt))) return false;
+    static boolean edit(Context c, Msg m, String text, JSONArray fmt, JSONArray mn) {
+        if (!send(json("t", "edit", "g", m.gid, "th", m.th, "id", m.id, "text", text, "f", fmt == null ? new JSONArray() : fmt, "mn", mn == null ? new JSONArray() : mn))) return false;
         m.text = text;
         m.f = fmt != null && fmt.length() > 0 ? fmt : null;
+        m.mn = mn != null && mn.length() > 0 ? mn : null;
         m.ed = true;
         Store.get(c).touched(m.gid);
         return true;
@@ -272,18 +342,8 @@ final class ChatLink implements BridgeChannel.Listener, BridgeLink.Listener, Bri
         return send(json("t", "del", "g", m.gid, "th", m.th, "id", m.id));
     }
 
-    static void resend(Context c, Msg m) {
-        Store st = Store.get(c);
-        st.removeMsg(m.gid, m);
-        Msg q = null;
-        if (m.q != null && m.q.optString("id").length() > 0) {
-            q = new Msg();
-            q.id = m.q.optString("id"); q.th = m.q.optString("th"); q.s = m.q.optString("s");
-            q.text = m.q.optString("text"); q.time = m.q.optLong("t");
-        }
-        java.io.File img = m.local.length() > 0 ? new java.io.File(m.local) : null;
-        sendMessage(c, m.gid, m.text, m.in ? m.th : null, q, m.f, img != null && img.exists() ? img : null);
-    }
+    /** שליחה חוזרת, של אותה הודעה ובאותו מזהה. */
+    static void resend(Context c, Msg m) { transmit(c, m); }
 
     static boolean react(String gid, Msg m, String emoji, boolean remove) {
         return send(json("t", "react", "g", gid, "th", m.th, "id", m.id, "e", emoji, "rm", remove));
@@ -291,6 +351,23 @@ final class ChatLink implements BridgeChannel.Listener, BridgeLink.Listener, Bri
 
     static boolean read(String gid, long ts) {
         return send(json("t", "read", "g", gid, "ts", ts));
+    }
+
+    static boolean unread(String gid, long ts) {
+        return pcVersion >= 2 && send(json("t", "unread", "g", gid, "ts", ts));
+    }
+
+    /** מי קרא, בצ'אט שפתוח על המסך. המחשב עונה רק כשמשהו השתנה. */
+    static boolean readers(String gid) {
+        return pcVersion >= 2 && send(json("t", "rr", "g", gid));
+    }
+
+    /** מי מהאנשים האלה פעיל עכשיו. */
+    static void presence(String gid, java.util.Collection<String> users) {
+        if (pcVersion < 2 || users.isEmpty() || !Store.googleOk) return;
+        JSONArray u = new JSONArray();
+        for (String x : users) u.put(x);
+        send(json("t", "pres", "g", gid, "u", u));
     }
 
     static boolean requestImage(Msg m, int i) {
@@ -318,36 +395,6 @@ final class ChatLink implements BridgeChannel.Listener, BridgeLink.Listener, Bri
         return true;
     }
 
-    /** שליחת הודעה קולית שהוקלטה בטלפון (קובץ m4a). */
-    static Msg sendVoice(Context c, String gid, java.io.File f, long durMs, JSONArray wave, String thread, Msg quote) {
-        Msg m = Store.get(c).addPending(gid, "", thread);
-        try {
-            m.au = new JSONArray().put(new JSONObject().put("d", durMs).put("w", wave).put("local", f.getPath()).put("ct", "audio/mpeg"));
-        } catch (Exception ignored) { }
-        String qid = "", qth = "";
-        long qt = 0;
-        if (quote != null && quote.id.length() > 0) {
-            qid = quote.id; qth = quote.th; qt = quote.time;
-            try { m.q = new JSONObject().put("s", quote.s).put("text", quote.preview()).put("id", quote.id).put("t", quote.time).put("th", quote.th); } catch (Exception ignored) { }
-        }
-        Store.get(c).touched(gid);
-        String data;
-        try {
-            byte[] b = new byte[(int) f.length()];
-            try (java.io.FileInputStream in = new java.io.FileInputStream(f)) { int n = 0; while (n < b.length) { int r = in.read(b, n, b.length - n); if (r < 0) break; n += r; } }
-            data = android.util.Base64.encodeToString(b, android.util.Base64.NO_WRAP);
-        } catch (Exception e) {
-            Store.get(c).sent(gid, m.lid, false, null, "לא ניתן לקרוא את ההקלטה");
-            return m;
-        }
-        JSONObject voice = new JSONObject();
-        try { voice.put("d", durMs).put("w", wave); } catch (Exception ignored) { }
-        boolean ok = send(json("t", "upload", "g", gid, "text", "", "th", thread == null ? "" : thread, "lid", m.lid, "qid", qid, "qth", qth, "qt", qt,
-                "f", new JSONArray(), "name", "UserRecording_" + System.currentTimeMillis() + ".m4a", "ct", "audio/mpeg", "voice", voice, "data", data));
-        if (!ok) Store.get(c).sent(gid, m.lid, false, null, "אין חיבור למחשב");
-        return m;
-    }
-
     static void requestAvatar(String url) {
         if (!connected() || url.length() == 0) return;
         String key = "av:" + url;
@@ -366,7 +413,7 @@ final class ChatLink implements BridgeChannel.Listener, BridgeLink.Listener, Bri
         }
     }
 
-    private static boolean send(String line) {
+    static boolean send(String line) {
         ChatLink s = self;
         return s != null && s.channel.send(line);
     }
@@ -408,6 +455,7 @@ final class ChatLink implements BridgeChannel.Listener, BridgeLink.Listener, Bri
                 });
                 break;
             case "status":
+                pcVersion = Math.max(1, o.optInt("v"));
                 Store.googleOk = o.optBoolean("ok");
                 Store.googleMsg = o.optString("msg");
                 JSONArray accs = o.optJSONArray("accounts");
@@ -425,6 +473,8 @@ final class ChatLink implements BridgeChannel.Listener, BridgeLink.Listener, Bri
                 linkChanged();
                 Store.Listener sl = Store.listener;
                 if (sl != null) main.post(() -> sl.changed(null));
+                // מה שנכתב בלי חיבור יוצא עכשיו, לפי הסדר
+                if (Store.googleOk) for (Msg m : st.queued()) if (ready(app, m.gid)) transmit(app, m);
                 break;
             case "users": {
                 JSONArray a = o.optJSONArray("items");
@@ -447,6 +497,7 @@ final class ChatLink implements BridgeChannel.Listener, BridgeLink.Listener, Bri
                 boolean older = o.optBoolean("older"), open = o.optBoolean("open");
                 String err = o.has("err") ? o.optString("err") : null;
                 List<Msg> added = a != null && a.length() > 0 ? st.merge(gid, a, older, !o.optBoolean("more", true)) : new ArrayList<Msg>();
+                if (o.optJSONArray("rr") != null) st.setReaders(gid, o.optJSONArray("rr"));
                 if (older || open) {
                     boolean more = o.optBoolean("more");
                     main.post(() -> {
@@ -535,6 +586,30 @@ final class ChatLink implements BridgeChannel.Listener, BridgeLink.Listener, Bri
                 });
                 break;
             }
+            case "rr":
+                st.setReaders(o.optString("g"), o.optJSONArray("rr"));
+                break;
+            case "blocked":
+                st.setBlocked(o.optString("g"));
+                break;
+            case "pres":
+                if (o.optJSONArray("items") != null) st.setPresence(o.optJSONArray("items"));
+                break;
+            case "part":
+                Uploads.onPart(app, o);
+                break;
+            case "newdm":
+                if (o.optJSONObject("row") != null) st.updateChats(new JSONArray().put(o.optJSONObject("row")));
+                answer(o);
+                break;
+            case "hidden":
+                if (o.optBoolean("ok")) st.removeChat(o.optString("g"));
+                answer(o);
+                break;
+            case "me":
+            case "members":
+                answer(o);
+                break;
             case "vinfo":
                 Vid.onInfo(app, o.optString("id"), o.optInt("i"), o.optLong("size"), o.optString("err"));
                 break;
@@ -544,6 +619,11 @@ final class ChatLink implements BridgeChannel.Listener, BridgeLink.Listener, Bri
             default:
                 break;
         }
+    }
+
+    private void answer(JSONObject o) {
+        Reply r = waiting.remove(o.optString("t"));
+        if (r != null) main.post(() -> r.got(o));
     }
 
     private final Runnable imagesTick = () -> {

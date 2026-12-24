@@ -96,11 +96,12 @@ public final class SettingsActivity extends Activity implements ChatLink.Listene
         toggle("להציג גם במחשב", "ליד השעון, ואפשר לענות משם. אם כל התראות הטלפון כבר מוצגות במחשב, ההתראה לא תופיע שם פעמיים.", "onPc", Prefs.onPc(this));
         toggle("תוכן ההודעה בהתראה", "כשכבוי, ההתראה מציגה רק \"הודעה חדשה\"", "preview", Prefs.preview(this));
         if (Build.VERSION.SDK_INT >= 24) toggle("תשובה מתוך ההתראה", null, "reply", Prefs.replyFromNotif(this));
-        TextView hint = Th.text(this, "להשתקת צ'אט מסוים: לחיצה ארוכה עליו ברשימה, או על הפעמון בתוך הצ'אט.", 13, Th.SUB, false);
+        TextView hint = Th.text(this, "להשתקת צ'אט מסוים: לחיצה ארוכה עליו ברשימה, או בתפריט שבתוך הצ'אט.", 13, Th.SUB, false);
         hint.setPadding(Th.dp(this, 24), Th.dp(this, 4), Th.dp(this, 24), Th.dp(this, 8));
         body.addView(hint);
 
         section("גוגל צ'אט");
+        toggle("סימון כנקרא כשפותחים צ'אט", "כשזה כבוי, מסמנים ביד: בלחיצה ארוכה על הצ'אט, או בתפריט שבתוכו", "autoRead", Prefs.autoRead(this));
         toggle("סימון כנקרא גם בגוגל צ'אט", "כשפותחים צ'אט כאן, הוא מסומן כנקרא בכל המכשירים", "syncRead", Prefs.syncRead(this));
         toggle("מקש Enter שולח הודעה", "במקום מעבר שורה", "enterSends", Prefs.enterSends(this));
 

@@ -39,16 +39,16 @@ public final class ReplyReceiver extends BroadcastReceiver {
 
     /** תשובה מתוך ההתראה, בטלפון או במחשב. */
     static void reply(Context c, String gid, String text) {
-        if (!ChatLink.connected()) {
-            Toast.makeText(c, "אין חיבור למחשב — ההודעה לא נשלחה", Toast.LENGTH_LONG).show();
-            return;
-        }
+        if (!ChatLink.ready(c, gid)) Toast.makeText(c, "אין חיבור למחשב. ההודעה תישלח לבד כשהוא יתחבר", Toast.LENGTH_LONG).show();
         ChatLink.sendMessage(c, gid, text, null);
         markRead(c, gid);
         Notifier.replied(c, gid);
     }
 
-    static void markRead(Context c, String gid) {
+    static void markRead(Context c, String gid) { markRead(c, gid, false); }
+
+    /** @param asked המשתמש ביקש במפורש, ולכן הסימון עובר גם לגוגל צ'אט כשהסימון האוטומטי לא עובר. */
+    static void markRead(Context c, String gid, boolean asked) {
         Store st = Store.get(c);
         Chat ch = st.chat(gid);
         if (ch == null) return;
@@ -56,6 +56,24 @@ public final class ReplyReceiver extends BroadcastReceiver {
         List<Msg> l = st.snapshot(gid);
         for (Msg m : l) if (m.state == Msg.OK && m.time > t) t = m.time;
         st.markReadLocal(gid, t);
-        if (Prefs.syncRead(c)) ChatLink.read(gid, t);
+        if (asked || Prefs.syncRead(c)) ChatLink.read(gid, t);
+    }
+
+    /** לא נקרא מההודעה הזו והלאה. בלי הודעה: מההודעה האחרונה שכתב מישהו אחר. */
+    static void markUnread(Context c, String gid, Msg from) {
+        Store st = Store.get(c);
+        Chat ch = st.chat(gid);
+        if (ch == null) return;
+        long t = from != null ? from.time : 0;
+        if (from == null) {
+            long any = ch.sort;
+            for (Msg m : st.snapshot(gid)) if (m.state == Msg.OK && !m.in && !m.sys && !m.del) {
+                any = Math.max(any, m.time);
+                if (!m.me && m.time > t) t = m.time;
+            }
+            if (t == 0) t = any;
+        }
+        st.markUnreadLocal(gid, t);
+        ChatLink.unread(gid, t);
     }
 }

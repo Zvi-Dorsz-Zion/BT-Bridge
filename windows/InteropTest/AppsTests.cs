@@ -231,6 +231,18 @@ static class AppsTests
             JsonObject? Status() => Find(got, m => m["t"]?.GetValue<string>() == "status");
             bool asks = await Until(() => Status()?["login"]?.GetValue<string>().StartsWith("https://chat.google.com/") == true, 60);
             Check("CHAT-ASKS-FOR-LOGIN", asks, Status()?.ToJsonString() ?? "no status");
+            // Without an account: a part of a file is kept, and whoever asks for something gets an answer and doesn't wait.
+            c.Send(new JsonObject { ["t"] = "part", ["lid"] = "x1", ["off"] = 0, ["data"] = Convert.ToBase64String(new byte[1000]) });
+            c.Send(new JsonObject { ["t"] = "part", ["lid"] = "x1", ["off"] = 1000, ["data"] = Convert.ToBase64String(new byte[500]) });
+            c.Send(new JsonObject { ["t"] = "part", ["lid"] = "x1", ["off"] = 9999, ["data"] = Convert.ToBase64String(new byte[5]) });
+            Check("CHAT-PARTS", await Until(() => Find(got, m => m["t"]?.GetValue<string>() == "part" && m["got"]?.GetValue<long>() == 1500) != null
+                && Find(got, m => m["t"]?.GetValue<string>() == "part" && m["err"] != null) != null, 10));
+            c.Send(new JsonObject { ["t"] = "me-set", ["g"] = "nobody|", ["mode"] = "auto" });
+            c.Send(new JsonObject { ["t"] = "hide", ["g"] = "nobody|space/x" });
+            c.Send(new JsonObject { ["t"] = "open", ["g"] = "nobody|space/x" });
+            foreach (var t in new[] { "me", "hidden", "msgs" })
+                Check("CHAT-TOLD-" + t, await Until(() => Find(got, m => m["t"]?.GetValue<string>() == t && m["err"] != null) != null, 10));
+            Check("CHAT-VERSION", Status()?["v"]?.GetValue<int>() == 2);
             c.Send(new JsonObject { ["t"] = "acc-add" });
             Check("CHAT-SECOND-ACCOUNT", await Until(() => Find(got, m => m["t"]?.GetValue<string>() == "login") != null && (Status()?["pending"] as JsonArray)?.Count == 2, 60), Status()?.ToJsonString() ?? "");
             c.Send(new JsonObject { ["t"] = "acc-del", ["i"] = 1 });

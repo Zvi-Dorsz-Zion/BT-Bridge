@@ -20,7 +20,35 @@ final class AvatarView extends View {
     private final Paint p = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.FILTER_BITMAP_FLAG);
     private final Matrix m = new Matrix();
 
+    private int presence, ring;
+
     AvatarView(Context c) { super(c); }
+
+    /** נקודה בפינה: 0 = בלי, 1 = פעיל, 2 = לא להפריע. ring = הצבע שמאחורי התמונה. */
+    void setPresence(int p, int ring) {
+        if (presence == p && this.ring == ring) return;
+        presence = p;
+        this.ring = ring;
+        invalidate();
+    }
+
+    @Override
+    public void draw(Canvas c) {
+        super.draw(c);
+        if (presence == 0) return;
+        float r = Math.min(getWidth(), getHeight()) * 0.15f, x = r * 1.1f, y = getHeight() - r * 1.1f;
+        p.setShader(null);
+        p.setStyle(Paint.Style.FILL);
+        p.setColor(ring);
+        c.drawCircle(x, y, r * 1.35f, p);
+        p.setColor(presence == 1 ? 0xFF1E8E3E : 0xFFD93025);
+        c.drawCircle(x, y, r, p);
+        if (presence == 2) {
+            // לא להפריע: עיגול עם קו
+            p.setColor(0xFFFFFFFF);
+            c.drawRect(x - r * 0.55f, y - r * 0.16f, x + r * 0.55f, y + r * 0.16f, p);
+        }
+    }
 
     void set(String name, String url, boolean group) { set(name, url, group, ""); }
 
