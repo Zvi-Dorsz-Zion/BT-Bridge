@@ -40,6 +40,14 @@
     <EmbeddedResource Include="..\..\maker\dist\edit.html" LogicalName="edit.html" />
   </ItemGroup>
 
+  <!-- The shared list of sites, and the key for sending offers to it (Core\SharedSites.cs). Without the key nothing is sent. -->
+  <ItemGroup>
+    <EmbeddedResource Include="..\..\lists\sites.json" LogicalName="sites.json" />
+  </ItemGroup>
+  <ItemGroup Condition="Exists('..\..\android\signing\sites.key')">
+    <EmbeddedResource Include="..\..\android\signing\sites.key" LogicalName="sites.key" />
+  </ItemGroup>
+
   <!-- What runs inside the page for the live copy of it (Core\LivePage.cs). -->
   <ItemGroup>
     <EmbeddedResource Include="Live\record.js" LogicalName="live.record.js" />

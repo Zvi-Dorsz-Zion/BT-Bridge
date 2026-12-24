@@ -175,6 +175,41 @@ public sealed class AppSettings
         SaveQuietly();
     }
 
+    /// <summary>The shared list of sites (<see cref="SharedSites"/>): "auto" looks for a newer one every day, "manual" only when asked, "off": phones don't get any.</summary>
+    public string SiteListMode { get; set; } = "auto";
+    public DateTime SiteListChecked { get; set; }
+    /// <summary>What users of phones agreed to offer for that list, until it is sent: the site and its way.</summary>
+    public Dictionary<string, string> SiteOffers { get; set; } = new();
+    public DateTime SiteOffersSent { get; set; }
+
+    /// <summary>Null takes it back. Doesn't save.</summary>
+    public bool SetSiteOffer(string site, string? way, int most)
+    {
+        lock (Gate)
+        {
+            if (way == null) return SiteOffers.Remove(site);
+            if (SiteOffers.TryGetValue(site, out var now) ? now == way : SiteOffers.Count >= most) return false;
+            SiteOffers[site] = way;
+            return true;
+        }
+    }
+
+    public Dictionary<string, string> SiteOffersNow()
+    {
+        lock (Gate) return new Dictionary<string, string>(SiteOffers);
+    }
+
+    /// <summary>These were sent. One that was changed meanwhile stays for the next time.</summary>
+    public void SiteOffersDone(Dictionary<string, string> sent)
+    {
+        lock (Gate)
+        {
+            foreach (var (site, way) in sent) if (SiteOffers.TryGetValue(site, out var now) && now == way) SiteOffers.Remove(site);
+            SiteOffersSent = DateTime.UtcNow;
+        }
+        SaveQuietly();
+    }
+
     /// <summary>The Google accounts of "גשר צ'אט", by their number in the separate browser (u/0, u/1...).</summary>
     public List<int> ChatAccounts { get; set; } = new() { 0 };
 
@@ -347,7 +382,7 @@ public sealed class AppSettings
     }
 
     /// <summary>Save for background threads (connecting): a failed write is logged and must not fail the connection.</summary>
-    private void SaveQuietly()
+    internal void SaveQuietly()
     {
         try { Save(); }
         catch (Exception ex) { Log.Write("settings save: " + ex.Message); }

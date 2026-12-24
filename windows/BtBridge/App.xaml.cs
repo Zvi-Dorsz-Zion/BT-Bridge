@@ -56,6 +56,7 @@ public partial class App : Application
                 "גשר בלוטוס", MessageBoxButton.OK, MessageBoxImage.Warning, MessageBoxResult.OK,
                 MessageBoxOptions.RtlReading | MessageBoxOptions.RightAlign);
         Core.Start();
+        Core.Shared.Start();
         try { _clipboard = new ClipboardWatcher(Core); }
         catch (Exception ex) { Log.Write("clipboard watcher: " + ex.Message); }
 

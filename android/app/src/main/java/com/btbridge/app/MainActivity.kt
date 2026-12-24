@@ -1144,6 +1144,16 @@ private fun SettingsScreen(resumed: Int, start: SettingsPage?, onBack: () -> Uni
                         Text((when (sites) { 0 -> "עוד אין."; 1 -> "אתר אחד."; else -> "$sites אתרים." }) +
                             " אתר מתווסף בתפריט של הדפדפן, ב\"פתח את האתר הזה תמיד ב…\", או כשמעבירים אותו לדפדפן שבמחשב.", style = MaterialTheme.typography.bodySmall)
                         if (sites > 0) OutlinedButton(onClick = { siteList = true }) { Text("הצג ושנה…") }
+                        if (way == BrowserWay.AUTO && b.store.sharedSites.isNotEmpty())
+                            Text("באתרים שלא בחרת להם דרך משתמשים גם ברשימה משותפת. אפשר לכבות אותה בהגדרות של התוכנה במחשב, בדף \"דפדפן\".", style = MaterialTheme.typography.bodySmall)
+                        if (b.store.offersWork) {
+                            Text("הצעת הבחירות שלך לרשימה המשותפת", Modifier.padding(top = 8.dp), fontWeight = FontWeight.SemiBold)
+                            Text("נשלחים רק שם האתר והדרך שנבחרה.", style = MaterialTheme.typography.bodySmall)
+                            val offer = b.store.offerSites
+                            WayChoice("לשאול כל פעם", "אחרי כל בחירה חדשה לאתר.", offer == "ask") { b.store.offerSites = "ask" }
+                            WayChoice("לשלוח אוטומטית", "בלי לשאול, פעם ביום לכל היותר.", offer == "auto") { b.store.offerSites = "auto" }
+                            WayChoice("לא לשלוח", "שום בחירה לא תישלח.", offer == "never") { b.store.offerSites = "never" }
+                        }
 
                         HorizontalDivider()
                         PhoneSpaceRow()

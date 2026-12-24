@@ -135,7 +135,25 @@ class AndroidStore(val ctx: Context) : Store {
     )) { prefs.edit().putString("sites", it).apply(); version.value++ }
 
     /** The ways that others chose, for sites that this user chose nothing for. */
-    @Volatile var sharedSites: Map<String, BrowserWay> = emptyMap()
+    @Volatile var sharedSites: Map<String, BrowserWay> = SiteWays.shared(prefs.getString("sharedSites", null))
+        private set
+    val sharedSitesTag: String get() = prefs.getString("sharedSitesTag", "") ?: ""
+
+    fun setSharedSites(tag: String, list: String) {
+        prefs.edit().putString("sharedSites", list).putString("sharedSitesTag", tag).apply()
+        sharedSites = SiteWays.shared(list)
+        version.value++
+    }
+
+    /** Whether a choice for a site is also offered for that list: "ask", "auto" or "never". */
+    var offerSites: String
+        get() = prefs.getString("offerSites", "ask") ?: "ask"
+        set(v) { prefs.edit().putString("offerSites", v).apply(); version.value++ }
+
+    /** The last computer could send such offers. One that was built without the key for it can't. */
+    var offersWork: Boolean
+        get() = prefs.getBoolean("offersWork", false)
+        set(v) { if (v != offersWork) { prefs.edit().putBoolean("offersWork", v).apply(); version.value++ } }
 
     /** How the page of an address opens. */
     val siteRules = SiteRules(sites, { sharedSites }) { browserWay }

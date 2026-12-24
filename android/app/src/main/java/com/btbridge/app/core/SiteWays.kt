@@ -95,6 +95,22 @@ class SiteWays(text: String?, private val keep: (String) -> Unit) {
         private val name = Regex("[\\p{L}\\p{N}._:-]{1,253}")
         fun valid(site: String) = name.matches(site)
 
+        private val inside = setOf("local", "localhost", "localdomain", "lan", "internal", "intranet", "home", "corp", "private", "arpa", "test", "example", "invalid", "onion")
+
+        /** A site on the internet, and not an address inside someone's network: only such a one may be offered to others. The computer checks the same (SharedSites.cs). */
+        fun isPublic(site: String): Boolean {
+            val parts = site.split('.')
+            return valid(site) && ':' !in site && parts.size >= 2 && parts.none { it.isEmpty() } && !parts.last().all { it in '0'..'9' } && parts.last() !in inside
+        }
+
+        /** The shared list as it came from the computer: the site and its way. */
+        fun shared(text: String?): Map<String, BrowserWay> = runCatching {
+            val o = JSONObject(text ?: return emptyMap())
+            val all = HashMap<String, BrowserWay>()
+            for (site in o.keys()) BrowserWay.entries.firstOrNull { it.id == o.optString(site) && it != BrowserWay.AUTO }?.let { if (valid(site)) all[site] = it }
+            all
+        }.getOrDefault(emptyMap())
+
         /** The last change wins. Two of the same moment: the same one on both sides. */
         fun newer(site: String, a: SiteWay, b: SiteWay) = if (a.at != b.at) a.at > b.at else a.line(site) > b.line(site)
 

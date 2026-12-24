@@ -210,6 +210,9 @@ public sealed class SettingsWindow : DialogBase
     };
     private readonly Dictionary<NoticeKind, CheckBox> _notices = new();
     private readonly CheckBox _sendTo = Check("\"גשר בלוטוס\" בתפריט \"שלח אל\" של ווינדוס");
+    private readonly ComboBox _siteList = new() { MinWidth = 220, HorizontalAlignment = HorizontalAlignment.Left, Margin = new Thickness(0, 8, 0, 0) };
+    private static readonly (string Value, string Label)[] SiteListChoices =
+        { ("auto", "להתעדכן לבד, פעם ביום"), ("manual", "להתעדכן רק כשלוחצים כאן"), ("off", "לא להשתמש ברשימה") };
     private readonly ListBox _trusted = new() { Height = 150, DisplayMemberPath = "Label" };
 
     private readonly ListBox _pages = new() { Width = 170, BorderThickness = new Thickness(0), Padding = new Thickness(8) };
@@ -388,6 +391,28 @@ public sealed class SettingsWindow : DialogBase
         var everyday = new Button { Content = "הוספת התוסף…", HorizontalAlignment = HorizontalAlignment.Left, Margin = new Thickness(0, 8, 0, 0) };
         everyday.Click += (_, _) => new EverydayBrowserWindow { Owner = this }.ShowDialog();
         p.Children.Add(everyday);
+
+        p.Children.Add(Text("רשימת האתרים המשותפת", bold: true, top: 18));
+        p.Children.Add(Look.Note("איך כדאי לפתוח אתרים מסוימים בטלפון, לפי מה שמשתמשים אחרים בחרו. מה שבחרת בעצמך לאתר תמיד קודם לה.", 0));
+        foreach (var c in SiteListChoices) _siteList.Items.Add(c.Label);
+        _siteList.SelectedIndex = Math.Max(0, Array.FindIndex(SiteListChoices, c => c.Value == App.Core.Settings.SiteListMode));
+        p.Children.Add(_siteList);
+        var shared = App.Core.Shared;
+        string Now() => (shared.Count switch { 0 => "אין עדיין אתרים ברשימה", 1 => "אתר אחד ברשימה", var n => $"{n} אתרים ברשימה" })
+            + (DateTime.TryParse(shared.Date, System.Globalization.CultureInfo.InvariantCulture, out var d) ? $", מתאריך {d:dd/MM/yyyy}." : ".");
+        var about = Look.Note(Now());
+        var update = new Button { Content = "עדכן עכשיו", HorizontalAlignment = HorizontalAlignment.Left, Margin = new Thickness(0, 8, 0, 0) };
+        update.Click += async (_, _) =>
+        {
+            update.IsEnabled = false;
+            about.Text = "בודק…";
+            try { about.Text = (await shared.UpdateAsync() ? "הרשימה עודכנה. " : "אין רשימה חדשה יותר. ") + Now(); }
+            catch (Exception ex) when (ex is System.Net.Http.HttpRequestException or OperationCanceledException) { about.Text = "אין גישה לרשימה כרגע. " + Now(); }
+            catch (Exception ex) { about.Text = Heb.Of(ex); }
+            update.IsEnabled = true;
+        };
+        p.Children.Add(update);
+        p.Children.Add(about);
         return p;
     }
 
@@ -450,10 +475,14 @@ public sealed class SettingsWindow : DialogBase
         foreach (var (kind, c) in _notices) st.SetShows(kind, c.IsChecked == true);
         bool sendToChanged = st.SendToMenu != (_sendTo.IsChecked == true);
         st.SendToMenu = _sendTo.IsChecked == true;
+        var siteList = SiteListChoices[Math.Max(0, _siteList.SelectedIndex)].Value;
+        bool siteListChanged = st.SiteListMode != siteList;
+        st.SiteListMode = siteList;
         st.Theme = LookChoices[Math.Max(0, _look.SelectedIndex)].Value;
         st.Save();
         Look.Apply(st.Theme);
         App.Core.ApplyWifiOnly();
+        if (siteListChanged) App.Core.Shared.Refresh();
         if (sendToChanged) ShellSend.Sync(st.SendToMenu);
         if (!st.AllowControl)
         {

@@ -94,13 +94,16 @@ public static class SiteWays
 
     /// <summary>
     /// "sites". With "tag": the phone asks whether both copies are the same, and gets all of this one if not. With "items": what it has newer.
+    /// With "list": the tag of the shared list that it has. With "offer": what its user agreed to send for that list.
     /// </summary>
-    public static JsonObject Handle(AppSettings st, string fp, JsonObject req)
+    public static JsonObject Handle(AppSettings st, SharedSites shared, string fp, JsonObject req)
     {
         // A device that isn't remembered leaves nothing here.
         if (st.FindByFp(fp) == null) throw new RemoteException("denied", "המכשיר הזה לא שמור במחשב");
         if (req["items"] is JsonArray items) st.MergeSiteWays(fp, items);
+        if (req["offer"] is JsonArray offer) shared.Offer(offer);
         var res = new JsonObject { ["ok"] = true };
+        if (req["list"]?.GetValue<string>() is { } have) shared.Tell(res, have);
         if (req["tag"]?.GetValue<string>() is { } tag)
         {
             var mine = st.SiteWaysFor(fp);

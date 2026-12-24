@@ -724,7 +724,10 @@ class Bridge(private val ctx: Context) : RequestHandler {
     private fun syncSites(s: Session) {
         if (!s.has("sites")) return
         runCatching {
-            val theirs = s.request(JSONObject().put("op", "sites").put("tag", store.sites.tag())).optJSONArray("items") ?: return
+            val res = s.request(JSONObject().put("op", "sites").put("tag", store.sites.tag()).put("list", store.sharedSitesTag))
+            store.offersWork = res.optBoolean("send")
+            res.optJSONObject("list")?.let { l -> l.optJSONObject("sites")?.let { store.setSharedSites(l.optString("tag"), it.toString()) } }
+            val theirs = res.optJSONArray("items") ?: return
             val needs = store.sites.merge(theirs)
             if (needs.isNotEmpty()) s.request(JSONObject().put("op", "sites").put("items", store.sites.json(needs)), bulk = true)
         }.onFailure { Log.w("sites: ${it.message}") }
@@ -734,6 +737,15 @@ class Bridge(private val ctx: Context) : RequestHandler {
     private fun sendSite(site: String) = bg.execute {
         for (s in sessions.value) if (s.has("sites"))
             runCatching { s.request(JSONObject().put("op", "sites").put("items", store.sites.json(listOf(site)))) }.onFailure { Log.w("sites: ${it.message}") }
+    }
+
+    /** The user agreed to offer this for the shared list. Null: took it back; it may not have been sent yet. */
+    fun offerSite(site: String, way: com.btbridge.app.core.BrowserWay?) = bg.execute {
+        val o = JSONObject().put("s", site).apply { way?.let { put("w", it.id) } }
+        // Any one of them sends it.
+        sessions.value.firstOrNull { it.has("sites") }?.let { s ->
+            runCatching { s.request(JSONObject().put("op", "sites").put("offer", org.json.JSONArray().put(o))) }.onFailure { Log.w("sites: ${it.message}") }
+        }
     }
 
     private fun publish() {
@@ -787,6 +799,8 @@ class Bridge(private val ctx: Context) : RequestHandler {
                 if (ev.str("why") == "user") held += s.peerFp
                 s.close()
             }
+            // The shared list there is another one now.
+            "sites" -> bg.execute { syncSites(s) }
             // The computer took a file from the transfer folder (PROTOCOL.md section 10).
             "usb-free" -> Usb.stage?.remove(ev.str("name") ?: "")
             else -> {

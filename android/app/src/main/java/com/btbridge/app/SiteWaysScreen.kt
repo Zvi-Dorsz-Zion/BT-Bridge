@@ -18,6 +18,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -48,6 +49,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.btbridge.app.core.BrowserWay
 import com.btbridge.app.core.SiteWay
+import com.btbridge.app.core.SiteWays
 import com.btbridge.app.core.WebAddress
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -83,10 +85,29 @@ private fun about(w: SiteWay): String = listOfNotNull(
     w.film?.let { "בדף עם וידאו או ציור: " + wayName(it) },
 ).joinToString("\n")
 
-/** How all the pages of [site] open from now on. The choice is saved here, and [onPick] shows this page that way now. */
+/**
+ * How all the pages of [site] open from now on. The choice is saved here, and [onPick] shows this page that way now. Between the two,
+ * if the user wants that, it is offered for the shared list.
+ */
 @Composable
 fun SiteWayDialog(site: String, onDismiss: () -> Unit, onPick: (BrowserWay) -> Unit) {
     val store = App.bridge.store
+    var asking by remember { mutableStateOf<BrowserWay?>(null) }
+    fun chosen(way: BrowserWay) {
+        val before = store.sites.of(site)?.takeIf { it.own }?.way ?: BrowserWay.AUTO
+        store.setSiteWay(site, way)
+        val can = way != before && store.offersWork && store.offerSites != "never" && SiteWays.isPublic(site) && !WebAddress.isGoogleAccount("https://$site/")
+        when {
+            !can -> onPick(way)
+            way == BrowserWay.AUTO -> { App.bridge.offerSite(site, null); onPick(way) }
+            store.offerSites == "auto" -> { App.bridge.offerSite(site, way); onPick(way) }
+            else -> asking = way
+        }
+    }
+    asking?.let { way ->
+        OfferDialog(site, way) { yes -> if (yes) App.bridge.offerSite(site, way); onPick(way) }
+        return
+    }
     val now = store.sites.of(site)?.takeIf { it.own }?.way ?: BrowserWay.AUTO
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -98,7 +119,7 @@ fun SiteWayDialog(site: String, onDismiss: () -> Unit, onPick: (BrowserWay) -> U
 
                 @Composable
                 fun choice(way: BrowserWay, detail: String) = Row(
-                    Modifier.fillMaxWidth().clickable { store.setSiteWay(site, way); onPick(way) }.padding(vertical = 8.dp),
+                    Modifier.fillMaxWidth().clickable { chosen(way) }.padding(vertical = 8.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     RadioButton(way == now, null, Modifier.padding(end = 12.dp))
@@ -114,6 +135,35 @@ fun SiteWayDialog(site: String, onDismiss: () -> Unit, onPick: (BrowserWay) -> U
             }
         },
         confirmButton = { TextButton(onClick = onDismiss) { Text("ביטול") } },
+    )
+}
+
+/** May this choice be sent for the shared list? Closing the question in any other way is a no. */
+@Composable
+private fun OfferDialog(site: String, way: BrowserWay, onAnswer: (Boolean) -> Unit) {
+    val store = App.bridge.store
+    var always by remember { mutableStateOf(false) }
+    fun answer(yes: Boolean) {
+        if (always) store.offerSites = if (yes) "auto" else "never"
+        onAnswer(yes)
+    }
+    AlertDialog(
+        onDismissRequest = { onAnswer(false) },
+        title = { Text("לשתף את הבחירה?") },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("אפשר להציע אותה לרשימה המשותפת, כדי שהאתר ייפתח כך גם אצל אחרים. ההצעה נבדקת לפני שהיא נכנסת.")
+                Text("יישלחו רק שם האתר והדרך שבחרת, בלי כתובת הדף ובלי פרטים עליך:", style = MaterialTheme.typography.bodySmall)
+                Text(site, fontWeight = FontWeight.SemiBold, style = MaterialTheme.typography.bodyMedium.copy(textDirection = TextDirection.Ltr))
+                Text(wayName(way), style = MaterialTheme.typography.bodyMedium)
+                Row(Modifier.fillMaxWidth().clickable { always = !always }, verticalAlignment = Alignment.CenterVertically) {
+                    Checkbox(always, null, Modifier.padding(end = 12.dp))
+                    Text("לענות כך תמיד, בלי לשאול", Modifier.weight(1f))
+                }
+            }
+        },
+        confirmButton = { TextButton(onClick = { answer(true) }) { Text("שתף") } },
+        dismissButton = { TextButton(onClick = { answer(false) }) { Text("לא") } },
     )
 }
 
@@ -157,7 +207,11 @@ fun SiteWaysScreen(onBack: () -> Unit) {
             onDismissRequest = { removing = null },
             title = { Text("הסרה מהרשימה") },
             text = { Text("האתר $site ייפתח כמו שאר האתרים, לפי ההגדרות.") },
-            confirmButton = { TextButton(onClick = { store.removeSite(site); removing = null }) { Text("הסר") } },
+            confirmButton = { TextButton(onClick = {
+                store.removeSite(site)
+                if (store.offersWork) App.bridge.offerSite(site, null)
+                removing = null
+            }) { Text("הסר") } },
             dismissButton = { TextButton(onClick = { removing = null }) { Text("ביטול") } },
         )
     }

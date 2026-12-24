@@ -643,6 +643,11 @@ class InteropTest {
             sites { put("items", org.json.JSONArray("[{\"s\":\"example.com\",\"at\":1,\"w\":\"fast\"},{\"s\":\"a b\",\"at\":9,\"w\":\"fast\"}]")) }
             assertTrue("older and bad ones are refused", sites { put("tag", mine.tag()) }.optBoolean("same"))
 
+            // The shared list comes only when this side has another one.
+            val list = sites { put("list", "") }.getJSONObject("list")
+            assertTrue(list.getString("tag").isNotEmpty() && list.has("sites"))
+            assertTrue(!sites { put("list", list.getString("tag")) }.has("list"))
+
             // Session still healthy after all that.
             assertTrue(RemoteFs.list(s, dir.path).items.isNotEmpty())
             // "Disconnect": the computer closes as soon as it hears, long before this side gives up waiting for it.

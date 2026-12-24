@@ -29,6 +29,8 @@ public sealed class Bridge : IRequestHandler
 
     public AppSettings Settings { get; }
     public Identity Me { get; }
+    /// <summary>The list of sites that everyone shares.</summary>
+    public SharedSites Shared { get; }
     public FileService Files { get; }
     public WifiLinks Wifi { get; }
     public string ListenStatus { get; private set; } = "מתחיל…";
@@ -72,6 +74,13 @@ public sealed class Bridge : IRequestHandler
     {
         Settings = AppSettings.Load();
         Me = Identity.LoadOrCreate();
+        Shared = new SharedSites(Settings);
+        // The phones ask again, and get the new one.
+        Shared.Changed += () =>
+        {
+            foreach (var s in Sessions)
+                try { s.SendEvent(new JsonObject { ["ev"] = "sites" }); } catch { }
+        };
         Files = new FileService(() => Settings.DeviceName, () => Settings.DownloadDir, (s, p) => Received?.Invoke(s, p),
             (s, p, size) => Receiving?.Invoke(s, p, size));
         Wifi = new WifiLinks(this);
@@ -643,7 +652,7 @@ public sealed class Bridge : IRequestHandler
                 return new JsonObject { ["ok"] = true };
             }
             case "sites":
-                return SiteWays.Handle(Settings, s.PeerFp, req);
+                return SiteWays.Handle(Settings, Shared, s.PeerFp, req);
             case "direct":
                 throw new RemoteException("unsupported", "רשת ישירה נפתחת רק בטלפון");
             case "ring":

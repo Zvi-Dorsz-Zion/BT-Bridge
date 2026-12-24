@@ -71,6 +71,17 @@ class SiteWaysTest {
         assertEquals(expected, w.tag())
     }
 
+    @Test fun onlySitesOfTheInternetAreOffered() {
+        for (s in listOf("example.com", "news.bank.co.il", "xn--4dbrk0ce.com")) assertTrue(s, SiteWays.isPublic(s))
+        for (s in listOf("", "localhost", "server", "192.168.1.5", "10.0.0.1", "::1", "nas.local", "router.lan", "a..com", "app.internal", "a b.com")) assertFalse(s, SiteWays.isPublic(s))
+    }
+
+    @Test fun sharedList() {
+        val l = SiteWays.shared("""{"a.com":"live","b.com":"fast","c.com":"auto","d.com":"other","a b":"live"}""")
+        assertEquals(mapOf("a.com" to BrowserWay.LIVE, "b.com" to BrowserWay.FAST), l)
+        assertTrue(SiteWays.shared(null).isEmpty() && SiteWays.shared("[").isEmpty())
+    }
+
     @Test fun rules() {
         val mine = new()
         var general = BrowserWay.AUTO
