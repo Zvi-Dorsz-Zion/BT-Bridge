@@ -73,7 +73,9 @@ public static class Handshake
         "outline",
         // 0.10: apps on the phone that work through the bridge ("app-open", "app-fetch", the APP record), and signing in to the
         // account in a window that is opened from the phone ("account", "account-window").
-        "app" };
+        "app",
+        // 0.15: a connection that is closed on purpose says so first ("bye").
+        "bye" };
 
     /// <summary>PBKDF2 rounds a peer may ask for: fewer would make a captured proof easy to crack, more would freeze us.</summary>
     public const int MinIter = 10_000, MaxIter = 5_000_000;

@@ -273,6 +273,11 @@ class AndroidStore(val ctx: Context) : Store {
         version.value++
     }
 
+    /** The fingerprint of the device that was connected last, to go back to it after an update of the app. */
+    var lastDevice: String
+        get() = prefs.getString("lastDevice", "") ?: ""
+        set(v) { if (v != lastDevice) prefs.edit().putString("lastDevice", v).apply() }
+
     override fun findByFp(fp: String) = trusted().firstOrNull { it.fp == fp }
     override fun findByAddress(address: String) =
         if (address.isEmpty()) null else trusted().firstOrNull { it.address == address }

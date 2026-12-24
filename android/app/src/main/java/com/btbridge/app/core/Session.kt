@@ -175,6 +175,19 @@ class Session(hr: HandshakeResult, val peerAddress: String, val initiator: Boole
         onClosed?.invoke(this)
     }
 
+    /**
+     * Closes on purpose, and says so first (PROTOCOL.md section 5, "bye"): "user" when the user disconnected.
+     * Waits up to a second and a half, so not for the main thread.
+     */
+    fun leave(why: String) {
+        if (!closed && has("bye")) {
+            runCatching { sendEvent(JSONObject().put("ev", "bye").put("why", why)) }
+            // The other side closes when it reads this, and that closes this side too.
+            repeat(30) { if (!closed) Thread.sleep(50) }
+        }
+        close()
+    }
+
     // ------------------------------------------------------------------ outgoing
 
     fun newId(): Int = nextId.addAndGet(2).toInt()

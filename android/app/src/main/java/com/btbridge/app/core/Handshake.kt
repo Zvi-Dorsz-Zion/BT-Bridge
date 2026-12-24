@@ -102,7 +102,9 @@ object Handshake {
         // 0.6: big answers may come over Wi-Fi, and a request may be asked again.
         "bulk",
         // The contents of files may go over a USB cable (PROTOCOL.md section 10).
-        "usb")
+        "usb",
+        // 0.15: a connection that is closed on purpose says so first ("bye").
+        "bye")
 
     /** PBKDF2 rounds a peer may ask for: fewer would make a captured proof easy to crack, more would freeze us. */
     const val MIN_ITER = 10_000

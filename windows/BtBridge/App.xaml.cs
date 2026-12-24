@@ -140,7 +140,8 @@ public partial class App : Application
         Exiting = true;
         if (_tray != null) _tray.Visible = false;
         _tray?.Dispose();
-        foreach (var s in Core.Sessions) s.Close();
+        try { Task.WaitAll(Core.Sessions.Select(s => Task.Run(() => s.Leave("exit"))).ToArray(), 3000); }
+        catch (Exception ex) { Log.Write("exit: " + ex.Message); }
         // The separate browser writes its logins as it closes: give it the time before this program ends.
         _main?.Hide();
         BrowserHost.CloseAll(TimeSpan.FromSeconds(12));

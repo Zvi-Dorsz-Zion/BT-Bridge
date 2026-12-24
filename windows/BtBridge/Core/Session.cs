@@ -81,6 +81,8 @@ public sealed class Session
     public SemaphoreSlim UsbGate { get; } = new(1, 1);
     public long UsbRetryAt { get; set; }
     public bool UsbHinted { get; set; }
+    /// <summary>The phone got a new version of the app from here. Installing it will close this connection for a moment.</summary>
+    public bool UpdateSent { get; set; }
 
     /// <summary>The cable didn't work: the next minute goes without it.</summary>
     public void DropUsb()
@@ -125,6 +127,12 @@ public sealed class Session
         _nextId = initiator ? -1 : 0;
         _watchdog = new Timer(_ => Watchdog(), null, 15_000, 15_000);
     }
+
+    /// <summary>
+    /// Nothing can go through any more. True a moment before <see cref="Closed"/>: a link that just died fails the requests
+    /// on it before the session has finished closing.
+    /// </summary>
+    public bool Down { get { lock (_gate) return Closed || (_bt is not { Alive: true } && _wifi is not { Alive: true }); } }
 
     public bool HasWifi { get { lock (_gate) return _wifi is { Alive: true }; } }
     public string LinkText
@@ -228,6 +236,21 @@ public sealed class Session
         DropUsb();
         Log.Write($"session {PeerName} closed");
         OnClosed?.Invoke(this);
+    }
+
+    /// <summary>
+    /// Closes on purpose, and says so first (PROTOCOL.md section 5, "bye"): "user" when the user disconnected, "exit" when
+    /// the program closes. Waits up to a second and a half, so not for the window's thread.
+    /// </summary>
+    public void Leave(string why)
+    {
+        if (!Closed && Has("bye"))
+        {
+            try { SendEvent(new JsonObject { ["ev"] = "bye", ["why"] = why }); } catch { }
+            // The other side closes when it reads this, and that closes this side too.
+            for (int i = 0; i < 30 && !Closed; i++) Thread.Sleep(50);
+        }
+        Close();
     }
 
     private void Watchdog()

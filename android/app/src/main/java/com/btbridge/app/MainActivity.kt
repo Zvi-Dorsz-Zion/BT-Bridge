@@ -503,7 +503,7 @@ private fun HomeScreen(resumed: Int, onOpen: (Session) -> Unit, onTransfers: () 
             text = {
                 Column {
                     if (r.session == null && (r.device != null || r.fp.isNotEmpty())) TextButton(onClick = { menuFor = null; connect(r) }) { Text("התחבר") }
-                    if (r.session != null) TextButton(onClick = { r.session.close(); menuFor = null }) { Text("נתק") }
+                    if (r.session != null) TextButton(onClick = { b.disconnect(r.session); menuFor = null }) { Text("נתק") }
                     TextButton(onClick = { renaming = r; menuFor = null }) { Text("שנה כינוי") }
                     if (r.trusted) TextButton(onClick = { forgetting = ForgetTarget(r.fp, r.name); menuFor = null }) { Text("שכח מכשיר (בפעם הבאה תידרש סיסמה)") }
                     TextButton(onClick = {

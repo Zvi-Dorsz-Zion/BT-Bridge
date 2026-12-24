@@ -102,7 +102,7 @@ fun DeviceScreen(
                     IconButton(onClick = { menu = true }) { Icon(Icons.Filled.MoreVert, "עוד") }
                     DropdownMenu(menu, { menu = false }) {
                         DropdownMenuItem(text = { Text("נתק") }, leadingIcon = { Icon(Icons.Filled.LinkOff, null) },
-                            onClick = { menu = false; b.runInBackground { runCatching { s.close() } } })
+                            onClick = { menu = false; b.disconnect(s) })
                     }
                 }
             },

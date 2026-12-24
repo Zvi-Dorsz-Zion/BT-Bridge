@@ -153,6 +153,16 @@ public partial class MainWindow : Window
         NameColumn.Width = Math.Max(150, Main.ActualWidth - others - 54);
     }
 
+    /// <summary>
+    /// When the connection just dropped there is no message: the window itself says so, and the folder loads again by itself
+    /// when the device is back. A message would stay there also after that.
+    /// </summary>
+    private static void Err(Exception ex, Session s, string? prefix = null)
+    {
+        if (s.Down) Log.Write("disconnected in the middle: " + ex.Message);
+        else Err(ex, prefix);
+    }
+
     private void ShowTransfers()
     {
         bool any = _transfers.Count > 0;
@@ -226,11 +236,20 @@ public partial class MainWindow : Window
         }
 
         var selectedKey = Selected?.Key;
-        DeviceList.ItemsSource = list;
-        DeviceList.SelectedItem = list.OfType<DeviceItem>().FirstOrDefault(d => d.Key == selectedKey)
-            ?? (selectedKey == null ? mine.FirstOrDefault(d => d.Session != null) : null);
+        // Replacing the list clears the choice for a moment. That isn't the user leaving the device: its folder stays as it is.
+        _filling = true;
+        try
+        {
+            DeviceList.ItemsSource = list;
+            DeviceList.SelectedItem = list.OfType<DeviceItem>().FirstOrDefault(d => d.Key == selectedKey)
+                ?? (selectedKey == null ? mine.FirstOrDefault(d => d.Session != null) : null);
+        }
+        finally { _filling = false; }
         ShowSelected();
     }
+
+    /// <summary>The list of devices is being replaced now.</summary>
+    private bool _filling;
 
     private void HeaderAction_Click(object sender, RoutedEventArgs e)
     {
@@ -242,6 +261,7 @@ public partial class MainWindow : Window
 
     private void DeviceList_SelectionChanged(object sender, SelectionChangedEventArgs e)
     {
+        if (_filling) return;
         if (DeviceList.SelectedItem is DeviceHeader)
         {
             DeviceList.SelectedItem = e.RemovedItems.OfType<DeviceItem>().FirstOrDefault();
@@ -279,7 +299,11 @@ public partial class MainWindow : Window
             HeaderText.Text = d?.Name ?? "";
             HeaderSub.Text = "";
             EmptyTitle.Text = d == null ? "בחר מכשיר מהרשימה" : d.Name;
+            // Its files were shown a moment ago, so this is a connection that ended and not a device that was just chosen.
+            bool lost = d is { Trusted: true } && d.Fp == _shownFp;
             EmptyText.Text = d == null ? "אם הטלפון לא מופיע, לחץ \"הוסף מכשיר\"."
+                : lost && !d.Connecting && _b.IsHeld(d.Fp) ? "החיבור נותק. כדי לחזור, לחץ \"התחבר\"."
+                : lost && _b.Settings.AutoReconnect ? "החיבור נותק. מתחבר שוב…"
                 : d.Connecting ? "מתחבר…" : "המכשיר לא מחובר. ודא שגשר בלוטוס פועל גם בו.";
             EmptyConnectBtn.Visibility = d?.CanConnect == true ? Visibility.Visible : Visibility.Collapsed;
             return;
@@ -328,7 +352,10 @@ public partial class MainWindow : Window
         RenderDevices();
     }
 
-    private void Disconnect_Click(object sender, RoutedEventArgs e) => Selected?.Session?.Close();
+    private void Disconnect_Click(object sender, RoutedEventArgs e)
+    {
+        if (Selected?.Session is { } s) _b.Disconnect(s);
+    }
 
     private void Rename_Device_Click(object sender, RoutedEventArgs e)
     {
@@ -482,7 +509,11 @@ public partial class MainWindow : Window
         t = new Transfer
         {
             Name = name, Upload = true, LocalPath = file, PeerFp = s.PeerFp,
-            Work = (ss, ct) => RemoteFs.UploadAsync(ss, file, name, t, ct, inbox: true, update: true),
+            Work = async (ss, ct) =>
+            {
+                await RemoteFs.UploadAsync(ss, file, name, t, ct, inbox: true, update: true);
+                ss.UpdateSent = true;
+            },
         };
         if (await Queue(t))
             ((App)Application.Current).Balloon("העדכון נשלח. בטלפון: הקש על ההתראה \"התקבל עדכון\" כדי להתקין.");
@@ -617,7 +648,12 @@ public partial class MainWindow : Window
             Placeholder.Text = items.Count == 0 ? "התיקייה ריקה. אפשר לגרור לכאן קבצים." : "";
             Placeholder.Visibility = items.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
         }
-        catch (Exception) when (quiet && s == _current && path.Length > 0)
+        catch (Exception ex) when (s.Down || s != _current)
+        {
+            // The connection ended, or the user moved on to another device: what is shown now is not for this folder.
+            Log.Write("folder not loaded: " + ex.Message);
+        }
+        catch (Exception) when (quiet && path.Length > 0)
         {
             // The folder is gone (or can't be read now): the list of places instead of an error.
             _history.Clear();
@@ -769,8 +805,8 @@ public partial class MainWindow : Window
         catch (Exception ex)
         {
             Placeholder.Text = "";
-            Err(ex, "החיפוש נכשל.");
-            await Navigate(_path, remember: false);
+            Err(ex, s, "החיפוש נכשל.");
+            if (s == _current && !s.Down) await Navigate(_path, remember: false);
         }
     }
 

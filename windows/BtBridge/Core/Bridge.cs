@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Net;
 using System.Net.NetworkInformation;
 using System.Net.Sockets;
@@ -96,6 +97,21 @@ public sealed class Bridge : IRequestHandler
 
     private Timer? _cleanup;
 
+    /// <summary>Devices (by fingerprint) that the user disconnected, here or there: not connected by themselves until the next connection.</summary>
+    private readonly ConcurrentDictionary<string, bool> _held = new();
+    /// <summary>Phones that are installing an update now, and until when (Environment.TickCount64): tried every few seconds.</summary>
+    private readonly ConcurrentDictionary<string, long> _soon = new();
+    private readonly AutoResetEvent _tryNow = new(false);
+
+    public bool IsHeld(string fp) => _held.ContainsKey(fp);
+
+    /// <summary>The user pressed "disconnect": closes, and stays closed until someone connects again.</summary>
+    public void Disconnect(Session s)
+    {
+        _held[s.PeerFp] = true;
+        _ = Task.Run(() => s.Leave("user"));
+    }
+
     /// <summary>
     /// Keeps known devices connected: tries each one that is paired and not connected, backing off
     /// from 30 seconds to 5 minutes so an absent phone doesn't keep the Bluetooth radio busy.
@@ -108,6 +124,8 @@ public sealed class Bridge : IRequestHandler
         {
             try
             {
+                foreach (var (fp, until) in _soon)
+                    if (Environment.TickCount64 >= until) _soon.TryRemove(fp, out _);
                 if (Settings.AutoReconnect)
                 {
                     var paired = new List<InTheHand.Net.Sockets.BluetoothDeviceInfo>();
@@ -119,9 +137,11 @@ public sealed class Bridge : IRequestHandler
                     {
                         bool connected = Sessions.Any(s => s.PeerFp == t.Fp || (t.Address.Length > 0 && s.PeerAddress == t.Address));
                         if (connected || IsConnecting(t.Address) || IsConnecting(t.Fp)) { next.Remove(t.Fp); continue; }
+                        if (_held.ContainsKey(t.Fp)) continue;
+                        bool soon = _soon.ContainsKey(t.Fp);
                         var dev = t.Address.Length == 0 ? null : paired.FirstOrDefault(d => KeyOf(d.DeviceAddress) == t.Address);
                         if (dev == null && t.Wifi.Length == 0) continue;
-                        if (next.TryGetValue(t.Fp, out var n) && DateTime.UtcNow < n.At) continue;
+                        if (!soon && next.TryGetValue(t.Fp, out var n) && DateTime.UtcNow < n.At) continue;
                         try
                         {
                             ConnectKnownAsync(dev?.DeviceAddress, t.Fp, interactive: false).GetAwaiter().GetResult();
@@ -129,6 +149,7 @@ public sealed class Bridge : IRequestHandler
                         }
                         catch
                         {
+                            if (soon) continue;
                             int delay = Math.Min(300, next.TryGetValue(t.Fp, out var p) ? p.Delay * 2 : 30);
                             next[t.Fp] = (DateTime.UtcNow.AddSeconds(delay), delay);
                         }
@@ -136,7 +157,7 @@ public sealed class Bridge : IRequestHandler
                 }
             }
             catch (Exception ex) { Log.Write("reconnect: " + ex.Message); }
-            Thread.Sleep(10_000);
+            _tryNow.WaitOne(_soon.IsEmpty ? 10_000 : 5_000);
         }
     }
 
@@ -201,9 +222,8 @@ public sealed class Bridge : IRequestHandler
         using var guard = new Timer(_ => { if (!done) try { c.Close(); } catch { } }, null, 180_000, Timeout.Infinite);
         try
         {
-            var s = Serve(c.GetStream(), c, addr);
+            Serve(c.GetStream(), c, addr, tell: true);
             done = true;
-            Notice?.Invoke($"{s.PeerName} התחבר");
         }
         catch (Exception ex)
         {
@@ -226,8 +246,7 @@ public sealed class Bridge : IRequestHandler
         stream.ReadTimeout = Timeout.Infinite;
         var hr = Handshake.Server(stream, Me, Settings, "", _lockout, first, AcceptNewOverWifi);
         Volatile.Write(ref done, true);
-        AddSession(hr, KnownAddress(hr.PeerFp), false, new Link(true, stream, c, hr.Codec), ip);
-        Notice?.Invoke($"{hr.PeerName} התחבר בוויפי");
+        AddSession(hr, KnownAddress(hr.PeerFp), false, new Link(true, stream, c, hr.Codec), ip, tell: true);
     }
 
     /// <summary>The Bluetooth address of a known device, or "": over Wi-Fi the connection itself doesn't tell it.</summary>
@@ -301,6 +320,7 @@ public sealed class Bridge : IRequestHandler
     /// </summary>
     public async Task<Session> ConnectKnownAsync(BluetoothAddress? address, string fp, bool interactive = true)
     {
+        if (interactive) _held.TryRemove(fp, out _);
         var at = Settings.FindByFp(fp)?.Wifi ?? "";
         if (address != null && !Settings.WifiOnly)
         {
@@ -401,10 +421,11 @@ public sealed class Bridge : IRequestHandler
     }
 
     /// <summary>Runs the server handshake on a connected stream (Bluetooth, or TCP in tests).</summary>
-    public Session Serve(Stream stream, IDisposable owner, string addr)
+    /// <param name="tell">Says next to the clock that the device connected.</param>
+    public Session Serve(Stream stream, IDisposable owner, string addr, bool tell = false)
     {
         var hr = Handshake.Server(stream, Me, Settings, addr, _lockout);
-        return AddSession(hr, addr, false, new Link(false, stream, owner, hr.Codec));
+        return AddSession(hr, addr, false, new Link(false, stream, owner, hr.Codec), tell: tell);
     }
 
     /// <summary>Runs the client handshake on a connected stream (Bluetooth, or TCP in tests).</summary>
@@ -429,7 +450,8 @@ public sealed class Bridge : IRequestHandler
         return string.CompareOrdinal(olderOpener, newOpener) < 0;
     }
 
-    private Session AddSession(HandshakeResult hr, string addr, bool initiator, Link link, string? wifiAddress = null)
+    /// <param name="tell">Says next to the clock that the device connected; not when the connection turned out to be a second one.</param>
+    private Session AddSession(HandshakeResult hr, string addr, bool initiator, Link link, string? wifiAddress = null, bool tell = false)
     {
         lock (_sessions)
         {
@@ -452,9 +474,16 @@ public sealed class Bridge : IRequestHandler
             _sessions.Add(s);
         }
         foreach (var o in older) o.Close();
+        _held.TryRemove(s.PeerFp, out _);
+        _soon.TryRemove(s.PeerFp, out _);
         s.OnClosed += _ =>
         {
             lock (_sessions) _sessions.Remove(s);
+            if (s.UpdateSent)
+            {
+                _soon[s.PeerFp] = Environment.TickCount64 + 180_000;
+                _tryNow.Set();
+            }
             SessionsChanged?.Invoke();
         };
         s.Changed += _ => SessionsChanged?.Invoke();
@@ -471,6 +500,7 @@ public sealed class Bridge : IRequestHandler
         s.Attach(link);
         Wifi.Announce(s);
         SessionsChanged?.Invoke();
+        if (tell) Notice?.Invoke(link.IsWifi ? $"{s.PeerName} התחבר בוויפי" : $"{s.PeerName} התחבר");
         return s;
     }
 
@@ -636,6 +666,11 @@ public sealed class Bridge : IRequestHandler
                 break;
             case "direct-end":
                 Direct.Leave();
+                break;
+            case "bye":
+                // Closed on purpose there. After "user" it isn't connected again by itself.
+                if (ev["why"]?.GetValue<string>() == "user") _held[s.PeerFp] = true;
+                s.Close();
                 break;
             case "clip":
                 if (Settings.ShareClipboard && ev["text"]?.GetValue<string>() is { Length: > 0 and <= MaxClip } text)

@@ -450,13 +450,12 @@ class Bridge(private val ctx: Context) : RequestHandler {
         sock.soTimeout = 20_000
         val hr = Handshake.server(sock.getInputStream(), sock.getOutputStream(), me, store, "android", "", lockout, first, wifiOpen = false)
         addWifiSession(hr, false, sock)
-        notices.tryEmit("${hr.peerName} התחבר בוויפי")
     }
 
     private fun addWifiSession(hr: HandshakeResult, initiator: Boolean, sock: Socket): Session {
         sock.soTimeout = 0
         return addSession(hr, store.findByFp(hr.peerFp)?.address ?: "", initiator,
-            Link(true, sock.getInputStream(), sock.getOutputStream(), sock, hr.codec), sock.inetAddress?.hostAddress)
+            Link(true, sock.getInputStream(), sock.getOutputStream(), sock, hr.codec), sock.inetAddress?.hostAddress, tell = !initiator)
     }
 
     private fun incoming(sock: BluetoothSocket) {
@@ -469,8 +468,7 @@ class Bridge(private val ctx: Context) : RequestHandler {
         try {
             val hr = Handshake.server(sock.inputStream, sock.outputStream, me, store, "android", addr, lockout)
             done.set(true)
-            addSession(hr, addr, false, Link(false, sock.inputStream, sock.outputStream, sock, hr.codec))
-            notices.tryEmit("${hr.peerName} התחבר")
+            addSession(hr, addr, false, Link(false, sock.inputStream, sock.outputStream, sock, hr.codec), tell = true)
         } catch (e: Exception) {
             done.set(true)
             Log.w("incoming from $addr failed: ${e.message}")
@@ -482,9 +480,30 @@ class Bridge(private val ctx: Context) : RequestHandler {
 
     fun sessionForAddress(address: String): Session? = sessions.value.firstOrNull { it.peerAddress == address }
 
-    /** Blocking; call from a background thread. */
+    /** Devices (by fingerprint) that the user disconnected, here or there: not connected by themselves until the next connection. */
+    private val held: MutableSet<String> = java.util.Collections.synchronizedSet(HashSet())
+
+    /** The user pressed "disconnect": closes, and stays closed until someone connects again. */
+    fun disconnect(s: Session) {
+        held += s.peerFp
+        bg.execute { runCatching { s.leave("user") } }
+    }
+
+    /** The app was just updated, which closed its connection: goes back to it by itself, once, and asks nothing. */
     @SuppressLint("MissingPermission")
-    fun connect(device: BluetoothDevice): Session {
+    fun reconnectLast() = bg.execute {
+        val t = store.findByFp(store.lastDevice) ?: store.trusted().singleOrNull() ?: return@execute
+        // Bluetooth and the network need a moment, and the computer is trying too.
+        Thread.sleep(3000)
+        if (sessionFor(t.fp) != null) return@execute
+        val dev = if (!hasBtPermission()) null
+            else runCatching { adapter()?.bondedDevices?.firstOrNull { key(it.address) == t.address } }.getOrNull()
+        runCatching { connectTo(dev, t.fp, interactive = false) }.onFailure { Log.w("reconnect after the update: ${it.message}") }
+    }
+
+    /** Blocking; call from a background thread. Not [interactive]: never asks for a password. */
+    @SuppressLint("MissingPermission")
+    fun connect(device: BluetoothDevice, interactive: Boolean = true): Session {
         val addr = key(device.address)
         sessionForAddress(addr)?.let { return it }
         runCatching { adapter()?.cancelDiscovery() }
@@ -492,7 +511,7 @@ class Bridge(private val ctx: Context) : RequestHandler {
         try {
             sock.connect()
             val hr = Handshake.client(sock.inputStream, sock.outputStream, me, store, "android", addr,
-                AskPassword { name, wrong -> askPassword(name, wrong) })
+                AskPassword { name, wrong -> if (interactive) askPassword(name, wrong) else null })
             return addSession(hr, addr, true, Link(false, sock.inputStream, sock.outputStream, sock, hr.codec))
         } catch (e: Exception) {
             runCatching { sock.close() }
@@ -504,21 +523,21 @@ class Bridge(private val ctx: Context) : RequestHandler {
      * Connects to a device from the list: over Bluetooth, and when that isn't possible, over Wi-Fi. [fp] is empty for a
      * paired device that never connected. Blocking.
      */
-    fun connectTo(device: BluetoothDevice?, fp: String): Session {
+    fun connectTo(device: BluetoothDevice?, fp: String, interactive: Boolean = true): Session {
         if (fp.isNotEmpty()) sessionFor(fp)?.let { return it }
         if (device != null && !store.wifiOnly && hasBtPermission() && adapter()?.isEnabled == true) {
-            try { return connect(device) } catch (e: Exception) {
+            try { return connect(device, interactive) } catch (e: Exception) {
                 // The other side answered and refused, or the user cancelled: Wi-Fi wouldn't change that.
                 if (fp.isEmpty() || e is AuthException || e is CancellationException) throw e
                 Log.w("bluetooth connect: ${e.message}, trying Wi-Fi")
-                return try { connectWifiKnown(fp) } catch (w: Exception) {
+                return try { connectWifiKnown(fp, interactive) } catch (w: Exception) {
                     Log.w("wifi connect: ${w.message}")
                     throw if (w is AuthException || w is CancellationException) w else e
                 }
             }
         }
         if (fp.isEmpty()) throw IOException("הבלוטוס כבוי או שאין לו הרשאה. אפשר להתחבר גם דרך \"התחבר בוויפי\".")
-        return connectWifiKnown(fp)
+        return connectWifiKnown(fp, interactive)
     }
 
     /** Over Wi-Fi, to a device we know: where it was last time, and if it isn't there, wherever the search finds it. Blocking. */
@@ -595,7 +614,7 @@ class Bridge(private val ctx: Context) : RequestHandler {
             override fun onAvailable(network: Network) {
                 bg.execute {
                     Thread.sleep(if (store.wifiOnly) 2000 else 15_000)
-                    for (t in store.trusted()) if (t.wifi.isNotEmpty() && sessionFor(t.fp) == null)
+                    for (t in store.trusted()) if (t.wifi.isNotEmpty() && t.fp !in held && sessionFor(t.fp) == null)
                         runCatching { connectWifiKnown(t.fp, interactive = false) }.onFailure { Log.w("wifi reconnect: ${it.message}") }
                 }
             }
@@ -617,7 +636,9 @@ class Bridge(private val ctx: Context) : RequestHandler {
         return try { f.get(3, TimeUnit.MINUTES) } catch (e: Exception) { null } finally { passwordRequest.value = null }
     }
 
-    private fun addSession(hr: HandshakeResult, addr: String, initiator: Boolean, link: Link, wifiAddress: String? = null): Session {
+    /** [tell]: says that the device connected; not when the connection turned out to be a second one. */
+    private fun addSession(hr: HandshakeResult, addr: String, initiator: Boolean, link: Link, wifiAddress: String? = null,
+                           tell: Boolean = false): Session {
         val s = Session(hr, addr, initiator, this, wifiAddress)
         val older = synchronized(list) {
             // Both sides connected at the same moment: keep the same connection the other side keeps (Session.keepOlder).
@@ -635,6 +656,8 @@ class Bridge(private val ctx: Context) : RequestHandler {
             }
         }
         older.forEach { it.close() }
+        held -= s.peerFp
+        store.lastDevice = s.peerFp
         s.onClosed = { list.remove(it); publish() }
         s.onChanged = { publish() }
         // A dropped Wi-Fi link comes back by itself within seconds, not only on the 30-second announcement.
@@ -650,6 +673,7 @@ class Bridge(private val ctx: Context) : RequestHandler {
         s.attach(link)
         wifi.announce(s)
         publish()
+        if (tell) notices.tryEmit(if (link.isWifi) "${s.peerName} התחבר בוויפי" else "${s.peerName} התחבר")
         bg.execute {
             sendBattery(s)
             resumeInterrupted(s.peerFp)
@@ -702,6 +726,11 @@ class Bridge(private val ctx: Context) : RequestHandler {
         if (com.btbridge.app.core.ScreenClient.onEvent(s, ev)) return
         when (ev.str("ev")) {
             "clip" -> receiveClipboard(ev.str("text") ?: "")
+            // Closed on purpose there. After "user" it isn't connected again by itself.
+            "bye" -> {
+                if (ev.str("why") == "user") held += s.peerFp
+                s.close()
+            }
             // The computer took a file from the transfer folder (PROTOCOL.md section 10).
             "usb-free" -> Usb.stage?.remove(ev.str("name") ?: "")
             else -> {

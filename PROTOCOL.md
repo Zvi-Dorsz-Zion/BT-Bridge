@@ -20,7 +20,7 @@
 
 1. **לקוח → שרת** (מסגרת גלויה, JSON בקידוד UTF-8):
    `{"v":2,"name":"...","os":"windows|android","app":"0.3.0","caps":["clip",...],"id":"<b64 זהות>","eph":"<b64 זמני>","nonce":"<b64 32 בתים>"}`
-   `app` היא גרסת התוכנה. `caps` היא רשימת היכולות הנוספות שהצד הזה מכיר: `clip`, `notif`, `resume`, `ring`, `battery`, `update`, `log`, `search`, `bulk`, `usb`, ובמחשב גם `window`, `browser`, `moved`, `pages`, `web`, `net`, `live`, `pcweb`, `outline` ו-`app`, ובטלפון גם `launch` ו-`notif-act`.
+   `app` היא גרסת התוכנה. `caps` היא רשימת היכולות הנוספות שהצד הזה מכיר: `clip`, `notif`, `resume`, `ring`, `battery`, `update`, `log`, `search`, `bulk`, `usb`, `bye`, ובמחשב גם `window`, `browser`, `moved`, `pages`, `web`, `net`, `live`, `pcweb`, `outline` ו-`app`, ובטלפון גם `launch` ו-`notif-act`.
    משתמשים ביכולת רק אם היא מופיעה ב-`caps` של הצד השני.
 2. **שרת → לקוח** (גלוי, JSON):
    `{"v":2,"name":"...","os":"...","app":"...","caps":[...],"id":"...","eph":"...","nonce":"...","pw":{"salt":"<b64>","iter":N,"set":bool},"trusted":bool}`
@@ -127,6 +127,7 @@
 - `{"ev":"screen-info","id",["url"],["title"],["mode"]}`: מהמשתף לצופה, על זרם מסך: הכתובת והכותרת של הדף בדפדפן הנפרד, ואיך ההקשות מגיעות לתוכנה (סעיף 7).
 - `{"ev":"usb","id","done"}` / `{"ev":"usb-free","name"}` (יכולת `usb`): העברה בכבל (סעיף 10).
 - `{"ev":"battery","level":0-100,"charging":bool}` (יכולת `battery`): הסוללה של הטלפון. נשלחת בתחילת החיבור ובכל שינוי.
+- `{"ev":"bye","why":"user"|"exit"}` (0.15, יכולת `bye`): הצד השולח סוגר את החיבור בכוונה. `user`: המשתמש לחץ "נתק". `exit`: התוכנה נסגרת. מי שמקבל סוגר את החיבור מיד, והשולח מחכה לזה עד שנייה וחצי וסוגר גם הוא. אחרי `user` אף צד לא מתחבר לבד, עד החיבור הבא או עד הפעלה מחדש. ערך לא מוכר: כמו `exit`. בלי `bye` זה ניתוק רגיל.
 
 ## 6. קישור Wi-Fi
 1. הצד המתחבר שולח מסגרת גלויה: `linkId(16 בתים אקראיים) || HMAC(k_link, "btb-wifi" || linkId)`.

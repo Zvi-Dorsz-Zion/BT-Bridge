@@ -586,7 +586,11 @@ class InteropTest {
 
             // Session still healthy after all that.
             assertTrue(RemoteFs.list(s, dir.path).items.isNotEmpty())
-            s.close()
+            // "Disconnect": the computer closes as soon as it hears, long before this side gives up waiting for it.
+            assertTrue("caps ${s.peerCaps}", s.has("bye"))
+            val left = System.currentTimeMillis()
+            s.leave("user")
+            assertTrue("the computer closed after bye", s.closed && System.currentTimeMillis() - left < 1200)
             Thread.sleep(300)
 
             // Second connection: trusted both ways, no password.
