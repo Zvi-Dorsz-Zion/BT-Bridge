@@ -158,6 +158,8 @@ private sealed interface Screen {
     data class Transfers(val back: Screen) : Screen
     /** [page]: opened straight at this subject. */
     data class Settings(val page: SettingsPage? = null) : Screen
+    /** A code that the camera sees: a link in it opens with this computer. */
+    data class ScanCode(val fp: String) : Screen
     data object Scan : Screen
     data object WifiConnect : Screen
     data object NoAppSend : Screen
@@ -183,7 +185,7 @@ private fun AppRoot(resumed: Int) {
     // A link from another app: the separate browser opens (or stays, when it is already open), and takes the link itself.
     val link by Links.pending.collectAsState()
     LaunchedEffect(link) {
-        link?.let { screen = Screen.Remote(it.fp, RemoteTarget("דפדפן נפרד", browser = true), fromLink = true) }
+        link?.let { screen = Screen.Remote(it.fp, RemoteTarget("דפדפן נפרד", browser = true), fromLink = !it.inside) }
     }
 
     when (val s = screen) {
@@ -197,8 +199,11 @@ private fun AppRoot(resumed: Int) {
             else DeviceScreen(session, onBack = { screen = Screen.Home }, onTransfers = { screen = Screen.Transfers(s) },
                 onFiles = { screen = Screen.Explorer(s.fp) }, onApps = { screen = Screen.Apps(s.fp) },
                 onBrowse = { screen = Screen.Remote(s.fp, RemoteTarget("דפדפן נפרד", browser = true)) },
-                onScreen = { screen = Screen.Remote(s.fp) }, onEveryday = { screen = Screen.Everyday(s.fp) })
+                onScreen = { screen = Screen.Remote(s.fp) }, onEveryday = { screen = Screen.Everyday(s.fp) },
+                onScanCode = { screen = Screen.ScanCode(s.fp) })
         }
+        is Screen.ScanCode -> CodeScanScreen(onBack = { screen = Screen.Device(s.fp) },
+            onOpen = { url -> Links.pending.value = PendingLink(s.fp, url, inside = true) }, onConnected = { screen = device(it) })
         is Screen.Explorer -> {
             val session = sessions.firstOrNull { it.peerFp == s.fp }
             if (session == null) LaunchedEffect(Unit) { screen = Screen.Home }

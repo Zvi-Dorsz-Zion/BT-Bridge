@@ -187,6 +187,8 @@ fun RemoteScreen(s: Session, target: RemoteTarget?, start: String? = null, sides
     var info by remember { mutableStateOf(false) }
     /** The page (address and name) that an icon of the home screen is being made for. */
     var homeSite by remember { mutableStateOf<Pair<String, String>?>(null) }
+    /** The camera looks for a code with a link. */
+    var scanning by remember { mutableStateOf(false) }
     /** The page for whose site a way is being chosen. */
     var always by remember { mutableStateOf<String?>(null) }
     val shown = sides?.phoneShown != true
@@ -534,7 +536,7 @@ fun RemoteScreen(s: Session, target: RemoteTarget?, start: String? = null, sides
         if (l == null || !isBrowser || target?.pc != null || !shown || l.fp != s.peerFp) return@LaunchedEffect
         // The browser that opened for this link stays with it, also when a faster connection came meanwhile.
         val other = sides != null && l !== sides.firstLink
-        if (other && l.home) { tabsOpen = false; pages = null; menu = ""; info = false; editing = false; keyboard = false }
+        if (other && l.home) { tabsOpen = false; scanning = false; pages = null; menu = ""; info = false; editing = false; keyboard = false }
         if (sides != null && other && over !== client && sides.pickHome(l)) {
             Links.pending.compareAndSet(l, null)
             return@LaunchedEffect
@@ -570,7 +572,7 @@ fun RemoteScreen(s: Session, target: RemoteTarget?, start: String? = null, sides
     }
 
     // The phone turned, its keyboard opened, or the bar was hidden: the page gets the new size. Not for what only covers it.
-    val covered = editing || tabsOpen || pages != null || !shown
+    val covered = editing || scanning || tabsOpen || pages != null || !shown
 
     // What the other half of the browser may ask for.
     if (sides != null) SideEffect {
@@ -591,6 +593,7 @@ fun RemoteScreen(s: Session, target: RemoteTarget?, start: String? = null, sides
             keepPicture(tabs.firstOrNull { it.active }?.id)
             keyboard = false
             tabsOpen = false
+            scanning = false
             editing = false
             menu = ""
         }
@@ -951,7 +954,7 @@ fun RemoteScreen(s: Session, target: RemoteTarget?, start: String? = null, sides
             else if (isBrowser && bar && !bare) BrowserBar(
                 pageUrl, page, if (s.has("tabs")) maxOf(sides?.tabs?.size ?: tabs.size, 1) else null, editing, { editing = it },
                 onGo = { if (over === client) openAgain(it) else if (opensHere(it)) client.input("navigate", extra = { put("url", it) }) },
-                onInfo = { info = true },
+                onScan = if (hasCamera(ctx)) ({ scanning = true }) else null, onInfo = { info = true },
                 onTabs = { keyboard = false; keepPicture(tabs.firstOrNull { it.active }?.id); tabsOpen = true },
                 onMenu = { menu = "browser" },
                 menu = {
@@ -1268,6 +1271,10 @@ fun RemoteScreen(s: Session, target: RemoteTarget?, start: String? = null, sides
                 else if (opensHere(url)) client.input(if (newTab && s.has("tabs") && tabs.size < BrowserTab.MOST) "tab-new" else "navigate", extra = { put("url", url) })
             }, onClose = { pages = null })
         }
+        if (scanning) CodeScanScreen(onBack = { scanning = false }, onOpen = { url ->
+            scanning = false
+            if (over === client) openAgain(url) else if (opensHere(url)) client.input("navigate", extra = { put("url", url) })
+        })
         if (tabsOpen) BrowserTabs(
             sides?.tabs ?: tabs, sides?.pictures ?: pictures, canAdd = sides?.canAdd() ?: (tabs.size < BrowserTab.MOST),
             onPick = { t -> tabsOpen = false; sides?.pick(t) }, onCloseTab = { t -> sides?.close(t) },

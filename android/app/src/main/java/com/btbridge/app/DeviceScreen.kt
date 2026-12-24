@@ -27,6 +27,7 @@ import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.Language
 import androidx.compose.material.icons.filled.LinkOff
 import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.filled.QrCodeScanner
 import androidx.compose.material.icons.filled.SwapVert
 import androidx.compose.material.icons.filled.Tab
 import androidx.compose.material3.Card
@@ -68,7 +69,7 @@ private class Tile(val icon: ImageVector, val title: String, val detail: String,
 @Composable
 fun DeviceScreen(
     s: Session, onBack: () -> Unit, onTransfers: () -> Unit, onFiles: () -> Unit, onBrowse: () -> Unit,
-    onApps: () -> Unit, onScreen: () -> Unit, onEveryday: () -> Unit,
+    onApps: () -> Unit, onScreen: () -> Unit, onEveryday: () -> Unit, onScanCode: () -> Unit,
 ) {
     val b = App.bridge
     val sessions by b.sessions.collectAsState()
@@ -129,6 +130,15 @@ fun DeviceScreen(
                 leadingContent = { Icon(Icons.AutoMirrored.Filled.Send, null) },
                 modifier = Modifier.clickable(onClick = sendFiles),
             )
+            if ((s.has("browser") || FastWeb.offered(s)) && hasCamera(LocalContext.current)) {
+                HorizontalDivider()
+                ListItem(
+                    headlineContent = { Text("סרוק קוד") },
+                    supportingContent = { Text("קישור בקוד QR נפתח דרך המחשב") },
+                    leadingContent = { Icon(Icons.Filled.QrCodeScanner, null) },
+                    modifier = Modifier.clickable(onClick = onScanCode),
+                )
+            }
             if (s.has("pcweb")) {
                 HorizontalDivider()
                 ListItem(

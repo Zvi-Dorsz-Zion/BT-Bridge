@@ -45,9 +45,10 @@ import kotlinx.coroutines.withContext
  * A link from another app, on its way to the separate browser of the computer [fp].
  * [picture]: always as a picture, because a sign-in to Google works only like that.
  * [home]: from an icon of the home screen, so it is seen like an app, without the bar. [there]: that icon was made in the computer's
- * browser, and opens there also when other pages open in the phone's own.
+ * browser, and opens there also when other pages open in the phone's own. [inside]: asked for in this app, and closing goes back in it.
  */
-class PendingLink(val fp: String, val url: String, val picture: Boolean = false, val home: Boolean = false, val there: Boolean = false)
+class PendingLink(val fp: String, val url: String, val picture: Boolean = false, val home: Boolean = false, val there: Boolean = false,
+                  val inside: Boolean = false)
 
 object Links {
     /** Set by [LinkActivity]; the main screen opens the browser, and the browser screen takes the link. */

@@ -169,7 +169,7 @@ fun WifiConnectScreen(onBack: () -> Unit, onConnected: (Session) -> Unit) {
     message?.let { MessageDialog(it) { message = null } }
 }
 
-private fun hasCamera(ctx: Context) = ctx.packageManager.hasSystemFeature(PackageManager.FEATURE_CAMERA_ANY)
+fun hasCamera(ctx: Context) = ctx.packageManager.hasSystemFeature(PackageManager.FEATURE_CAMERA_ANY)
 
 /** A first connection to an address or a search result: nothing vouches for the computer except the user's comparison. */
 @Composable

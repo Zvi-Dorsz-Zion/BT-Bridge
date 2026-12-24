@@ -63,6 +63,7 @@ import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.PhoneAndroid
 import androidx.compose.material.icons.filled.PushPin
+import androidx.compose.material.icons.filled.QrCodeScanner
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Share
@@ -103,6 +104,7 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -133,15 +135,15 @@ private val barHeight = 56.dp
 /**
  * The bar above the page: the address with its lock, the number of tabs and the menu. A tap on the address opens it for
  * typing ([editing]), over the whole bar. [tabs]: how many there are, or null when the computer has no tabs.
- * [extra]: more buttons, before the menu.
+ * [extra]: more buttons, before the menu. [onScan]: scans a code instead of typing.
  */
 @Composable
 fun BrowserBar(
     url: String, page: PageState, tabs: Int?, editing: Boolean, onEditing: (Boolean) -> Unit, onGo: (String) -> Unit,
-    onInfo: () -> Unit, onTabs: () -> Unit, onMenu: () -> Unit, menu: @Composable () -> Unit, extra: @Composable () -> Unit = {},
+    onInfo: () -> Unit, onTabs: () -> Unit, onMenu: () -> Unit, menu: @Composable () -> Unit, extra: @Composable () -> Unit = {}, onScan: (() -> Unit)? = null,
 ) = Surface(color = MaterialTheme.colorScheme.surface) {
     Box(Modifier.fillMaxWidth().height(barHeight)) {
-        if (editing) AddressField(url, onCancel = { onEditing(false) }, onGo = { onEditing(false); onGo(it) })
+        if (editing) AddressField(url, onCancel = { onEditing(false) }, onGo = { onEditing(false); onGo(it) }, onScan = onScan?.let { { onEditing(false); it() } })
         else Row(Modifier.fillMaxSize().padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
             Row(
                 Modifier.weight(1f).padding(horizontal = 4.dp).height(40.dp).clip(RoundedCornerShape(20.dp))
@@ -176,10 +178,14 @@ fun BrowserBar(
 
 /** An address, or words to search. It starts with the whole address marked, so typing replaces it. */
 @Composable
-private fun AddressField(url: String, onCancel: () -> Unit, onGo: (String) -> Unit) {
+private fun AddressField(url: String, onCancel: () -> Unit, onGo: (String) -> Unit, onScan: (() -> Unit)?) {
     var text by remember { mutableStateOf(TextFieldValue(url, TextRange(0, url.length))) }
     TypingRow(text, { text = it }, "חיפוש או הקלדת כתובת", ImeAction.Go, onDone = { if (text.text.isNotBlank()) onGo(text.text) else onCancel() }, onCancel) {
-        if (text.text.isNotEmpty()) IconButton(onClick = { text = TextFieldValue("") }) { Icon(Icons.Filled.Close, "נקה") }
+        // As long as nothing was typed. On a narrow phone it takes the place of the other button: typing replaces the address anyway.
+        val scan = onScan != null && text.text.let { it.isEmpty() || it == url }
+        val wide = LocalConfiguration.current.screenWidthDp >= 360
+        if (text.text.isNotEmpty() && (wide || !scan)) IconButton(onClick = { text = TextFieldValue("") }) { Icon(Icons.Filled.Close, "נקה") }
+        if (scan) IconButton(onClick = { onScan?.invoke() }) { Icon(Icons.Filled.QrCodeScanner, "סרוק קוד") }
     }
 }
 

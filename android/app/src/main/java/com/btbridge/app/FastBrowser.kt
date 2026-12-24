@@ -164,6 +164,8 @@ fun FastBrowserScreen(fp: String, s: Session?, sides: Browsers, onClose: () -> U
     var info by remember { mutableStateOf(false) }
     /** The page (address and name) that an icon of the home screen is being made for. */
     var homeSite by remember { mutableStateOf<Pair<String, String>?>(null) }
+    /** The camera looks for a code with a link. */
+    var scanning by remember { mutableStateOf(false) }
     /** The page for whose site a way is being chosen. */
     var always by remember { mutableStateOf<String?>(null) }
     var menu by remember { mutableStateOf(false) }
@@ -499,7 +501,7 @@ fun FastBrowserScreen(fp: String, s: Session?, sides: Browsers, onClose: () -> U
         val l = link ?: return@LaunchedEffect
         val t = shown
         if (proxy == null || t == null || !seen || l.fp != fp || !Links.pending.compareAndSet(l, null)) return@LaunchedEffect
-        if (l.home) { tabsOpen = false; pages = null; menu = false; info = false }
+        if (l.home) { tabsOpen = false; scanning = false; pages = null; menu = false; info = false }
         if (sides.pickHome(l)) return@LaunchedEffect
         if (now != null && (l.picture || l.there || !sides.opensFast(l.url))) {
             sides.opening(l, sides.computer)
@@ -523,6 +525,7 @@ fun FastBrowserScreen(fp: String, s: Session?, sides: Browsers, onClose: () -> U
         side.leaving = {
             keepPicture(shown)
             tabsOpen = false
+            scanning = false
             editing = false
             menu = false
             // A film goes on there, and nobody sees how to stop it.
@@ -616,7 +619,8 @@ fun FastBrowserScreen(fp: String, s: Session?, sides: Browsers, onClose: () -> U
             }, onClose = { closeFind() })
             else if (bar && !sides.bare) BrowserBar(
                 url.ifEmpty { t?.problem?.url ?: "" }, page, if (t != null) sides.tabs.size else null, editing, { editing = it && shown != null },
-                onGo = { typed -> t?.let { val to = WebAddress.of(typed); if (!opensThere(it, to)) go(it, to) } }, onInfo = { info = true },
+                onGo = { typed -> t?.let { val to = WebAddress.of(typed); if (!opensThere(it, to)) go(it, to) } },
+                onScan = if (hasCamera(ctx)) ({ scanning = true }) else null, onInfo = { info = true },
                 onTabs = { keepPicture(shown); tabsOpen = true }, onMenu = { menu = true },
                 menu = {
                     BrowserMenu(menu, { menu = false }, url, page, web = true, pages = now?.has("pages") == true, tabs = true, newTab = t != null && sides.canAdd(),
@@ -679,6 +683,10 @@ fun FastBrowserScreen(fp: String, s: Session?, sides: Browsers, onClose: () -> U
                 }, onClose = { pages = null })
             }
         }
+        if (scanning) CodeScanScreen(onBack = { scanning = false }, onOpen = { url ->
+            scanning = false
+            shown?.let { if (!opensThere(it, url)) go(it, url) }
+        })
         if (tabsOpen) BrowserTabs(
             sides.tabs, sides.pictures, canAdd = sides.canAdd(),
             onPick = { tabsOpen = false; sides.pick(it) }, onCloseTab = { sides.close(it) },
