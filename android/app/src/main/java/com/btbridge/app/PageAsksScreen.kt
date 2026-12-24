@@ -3,8 +3,11 @@ package com.btbridge.app
 import android.app.AlertDialog as SystemDialog
 import android.app.DatePickerDialog
 import android.app.TimePickerDialog
+import android.content.Context
 import android.content.DialogInterface
+import android.content.res.Configuration
 import android.net.Uri
+import android.view.ContextThemeWrapper
 import android.webkit.MimeTypeMap
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
@@ -69,6 +72,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.util.Calendar
+import java.util.Locale
 
 // A page in the computer's browser asks for a file or a date, and the phone asks its user (core/PageAsks.kt).
 
@@ -225,23 +229,23 @@ fun DateAskDialog(ask: DateAsk, onDone: (String?) -> Unit) {
         var open: SystemDialog? = null
         var over = false
         fun end(v: String?) { if (!over) { over = true; done(v) } }
+        val win = inHebrew(ctx)
         val today = Calendar.getInstance().run {
             PageDate(get(Calendar.YEAR), get(Calendar.MONTH) + 1, get(Calendar.DAY_OF_MONTH), get(Calendar.HOUR_OF_DAY), get(Calendar.MINUTE))
         }
         val start = PageDate.of(ask.kind, ask.value, today) ?: PageDate.of(ask.kind, ask.min, today)?.takeIf { it.text(ask.kind) > today.text(ask.kind) } ?: today
 
         /** In Hebrew, whatever the phone's language is. */
-        fun show(d: SystemDialog, click: DialogInterface.OnClickListener, title: String?) {
+        fun show(d: SystemDialog, click: DialogInterface.OnClickListener) {
             d.setButton(DialogInterface.BUTTON_POSITIVE, "אישור", click)
             d.setButton(DialogInterface.BUTTON_NEGATIVE, "ביטול") { x, _ -> x.cancel() }
             if (!ask.need && ask.value.isNotEmpty()) d.setButton(DialogInterface.BUTTON_NEUTRAL, "נקה") { _, _ -> end("") }
-            if (title != null) d.setTitle(title)
             d.setOnCancelListener { end(null) }
             open = d
             d.show()
         }
-        fun time(day: PageDate) = TimePickerDialog(ctx, { _, h, m -> end(day.copy(hour = h, minute = m).text(ask.kind)) }, day.hour, day.minute, true).let { show(it, it, null) }
-        fun date() = DatePickerDialog(ctx, { _, y, m, d ->
+        fun time(day: PageDate) = TimePickerDialog(win, { _, h, m -> end(day.copy(hour = h, minute = m).text(ask.kind)) }, day.hour, day.minute, true).let { show(it, it) }
+        fun date() = DatePickerDialog(win, { _, y, m, d ->
             val day = PageDate(y, m + 1, d, start.hour, start.minute)
             if (ask.kind == "datetime-local") time(day) else end(day.text(ask.kind))
         }, start.year, start.month - 1, start.day).let { d ->
@@ -253,7 +257,9 @@ fun DateAskDialog(ask: DateAsk, onDone: (String?) -> Unit) {
                 if (ask.kind == "week") last.add(Calendar.DAY_OF_MONTH, 6)
                 if (last.timeInMillis > d.datePicker.minDate) d.datePicker.maxDate = last.timeInMillis
             }
-            show(d, d, when (ask.kind) { "month" -> "בחר יום כלשהו בחודש"; "week" -> "בחר יום כלשהו בשבוע"; else -> null })
+            show(d, d)
+            // The window itself doesn't show a title next to its calendar.
+            when (ask.kind) { "month" -> "בחר יום כלשהו בחודש"; "week" -> "בחר יום כלשהו בשבוע"; else -> null }?.let { Toast.makeText(ctx, it, Toast.LENGTH_SHORT).show() }
         }
         if (ask.kind == "time") time(start) else date()
         onDispose {
@@ -261,6 +267,11 @@ fun DateAskDialog(ask: DateAsk, onDone: (String?) -> Unit) {
             runCatching { open?.dismiss() }
         }
     }
+}
+
+/** For Android's own windows: names of days and months in Hebrew, from right to left, also on a phone in another language, and the app's color. */
+private fun inHebrew(ctx: Context): Context = ContextThemeWrapper(ctx, R.style.SystemWindows).apply {
+    applyOverrideConfiguration(Configuration(ctx.resources.configuration).apply { setLocale(Locale("he")); setLayoutDirection(Locale("he")) })
 }
 
 /** The beginning of that day here. */

@@ -753,7 +753,7 @@ public sealed class RemoteBrowser : IScreenGrabber, IInputSink, IDisposable
                         var files = (ev["files"] as JsonArray)?.Select(x => x?.GetValue<string>() ?? "").Where(x => x.Length > 0).ToList() ?? new();
                         BrowserConn[] all;
                         lock (_tabs) all = _tabs.ToArray();
-                        foreach (var x in all) if (x.Page.Watch is { } w) await w.GiveFiles(ev["id"]?.GetValue<int>() ?? 0, files).ConfigureAwait(false);
+                        foreach (var x in all) if (x.Page.Watch is { } w) await w.GiveFiles(ev["ask"]?.GetValue<int>() ?? 0, files).ConfigureAwait(false);
                         break;
                     }
                     case "mobile":

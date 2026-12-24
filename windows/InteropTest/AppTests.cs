@@ -483,13 +483,13 @@ static class AppTests
             if (to.Length > 0)
             {
                 File.WriteAllText(Path.Combine(to, "קובץ.txt"), "12345");
-                Send("file-pick", o => { o["id"] = asked!["id"]!.GetValue<int>(); o["files"] = new JsonArray(Path.Combine(to, "קובץ.txt")); });
+                Send("file-pick", o => { o["ask"] = asked!["id"]!.GetValue<int>(); o["files"] = new JsonArray(Path.Combine(to, "קובץ.txt")); });
             }
             Check("WEB-FILE-GIVEN", Wait(() => Title() == "files קובץ.txt5"), Title());
             Forget();
             Touch("click", 50, 30);
             Wait(() => Last("file") != null);
-            Send("file-pick", o => o["id"] = Last("file")?["file"]?["id"]?.GetValue<int>() ?? 0);
+            Send("file-pick", o => o["ask"] = Last("file")?["file"]?["id"]?.GetValue<int>() ?? 0);
             Check("WEB-FILE-CANCELLED", Wait(() => Title() == "gave up"), Title());
             Touch("click", 50, 80);
             Wait(() => Last("date") != null);

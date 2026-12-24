@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Android's own windows (a date, a time), in the app's color: the same as "primary" in Look.kt. -->
+    <style name="SystemWindows" parent="android:Theme.Material.NoActionBar">
+        <item name="android:colorAccent">#8AB8FF</item>
+    </style>
+</resources>

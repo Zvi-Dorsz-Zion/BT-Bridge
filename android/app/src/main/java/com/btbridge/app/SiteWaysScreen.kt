@@ -181,7 +181,7 @@ fun SiteWaysScreen(onBack: () -> Unit) {
     val q = look.trim()
     val shown = if (q.isEmpty()) all else all.filter { it.first.contains(q, ignoreCase = true) }
     Scaffold(topBar = {
-        TopAppBar(title = { Text("אתרים עם דרך קבועה", maxLines = 1, overflow = TextOverflow.Ellipsis) },
+        TopAppBar(title = { Text("אתרים קבועים", maxLines = 1, overflow = TextOverflow.Ellipsis) },
             navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "חזור") } })
     }) { pad ->
         Column(Modifier.padding(pad).fillMaxSize()) {

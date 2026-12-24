@@ -1310,7 +1310,7 @@ fun RemoteScreen(s: Session, target: RemoteTarget?, start: String? = null, sides
             key(ask.id) {
                 FileAskDialog(s, ask) { files ->
                     if (fileAsk === ask) fileAsk = null
-                    client.input("file-pick", extra = { put("id", ask.id).put("files", JSONArray(files)) })
+                    client.input("file-pick", extra = { put("ask", ask.id).put("files", JSONArray(files)) })
                 }
             }
         }
