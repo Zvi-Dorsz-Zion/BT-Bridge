@@ -290,6 +290,7 @@
                                 <MenuItem Header="פתח" local:Ui.Icon="&#xE8E5;" Click="TransferOpen_Click" />
                                 <MenuItem Header="הצג בתיקייה" local:Ui.Icon="&#xE8B7;" Click="TransferShow_Click" />
                                 <MenuItem Header="העתק נתיב" local:Ui.Icon="&#xE8C8;" Click="TransferCopy_Click" />
+                                <MenuItem x:Name="MenuRemoveTransfer" Header="הסר מהרשימה" local:Ui.Icon="&#xE711;" Click="TransferRemove_Click" />
                             </ContextMenu>
                         </ListBox.ContextMenu>
                         <ListBox.ItemTemplate>

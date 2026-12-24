@@ -1571,12 +1571,20 @@ public partial class MainWindow : Window
 
     private void ClearTransfers_Click(object sender, RoutedEventArgs e)
     {
-        foreach (var t in _transfers.Where(t => !t.Active).ToList())
-        {
-            // A download that will not go on: what arrived of it isn't needed any more.
-            if (!t.Upload && t.CanResume && t.LocalPath is { } p) try { File.Delete(p + ".btpart"); } catch { }
-            _transfers.Remove(t);
-        }
+        // One that was interrupted goes on by itself later, so it isn't finished.
+        foreach (var t in _transfers.Where(t => !t.Active && !t.Interrupted).ToList()) RemoveTransfer(t);
+    }
+
+    private void TransferRemove_Click(object sender, RoutedEventArgs e)
+    {
+        if (SelectedTransfer is { Active: false } t) RemoveTransfer(t);
+    }
+
+    private void RemoveTransfer(Transfer t)
+    {
+        // A download that will not go on: what arrived of it isn't needed any more.
+        if (!t.Upload && t.CanResume && t.LocalPath is { } p) try { File.Delete(p + ".btpart"); } catch { }
+        _transfers.Remove(t);
     }
 
     private void OpenDownloads_Click(object sender, RoutedEventArgs e)
@@ -1617,5 +1625,6 @@ public partial class MainWindow : Window
     private void TransferList_ContextMenuOpening(object sender, ContextMenuEventArgs e)
     {
         MenuResume.IsEnabled = SelectedTransfer?.CanResume == true;
+        MenuRemoveTransfer.IsEnabled = SelectedTransfer is { Active: false };
     }
 }
