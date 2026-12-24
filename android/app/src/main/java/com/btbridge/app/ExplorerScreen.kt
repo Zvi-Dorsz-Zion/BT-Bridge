@@ -752,6 +752,8 @@ internal fun fetch(peerFp: String, i: RemoteItem, local: File): Transfer =
             if (i.mtime > 0) local.setLastModified(i.mtime)
             t.resultPath = local.path
         } else {
+            // What an unknown earlier download left under this name. From here on, a partial file is always of this one.
+            if (t.attempts == 0) File(local.path + ".btpart").delete()
             if (i.size > BIG) App.bridge.ensureFastFiles(ss)
             RemoteFs.download(ss, i.path, local, t, i.size, i.mtime)
         }

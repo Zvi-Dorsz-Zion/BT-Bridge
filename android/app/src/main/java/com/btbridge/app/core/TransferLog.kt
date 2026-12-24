@@ -41,7 +41,7 @@ object TransferLog {
             if (if (unfinished) waiting++ >= KEEP_UNFINISHED else finished++ >= KEEP) continue
             val o = JSONObject().put("name", t.name).put("upload", t.upload).put("fp", t.peerFp).put("total", t.total)
                 .put("done", t.done.get()).put("status", t.status).put("ok", t.succeeded).put("unfinished", unfinished)
-                .put("started", t.attempts > 0).put("at", t.at)
+                .put("started", t.attempts > 0 || t.running).put("at", t.at)
             t.resultPath?.let { o.put("path", it) }
             t.incoming?.let { o.put("incoming", it) }
             t.job?.let {

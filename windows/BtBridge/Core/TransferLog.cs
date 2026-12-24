@@ -49,7 +49,7 @@ public static class TransferLog
             res.Add(new SavedTransfer
             {
                 Name = t.Name, Upload = t.Upload, PeerFp = t.PeerFp, LocalPath = t.LocalPath, Total = t.Total, Done = t.Done,
-                Status = t.Status, Completed = t.Completed, Unfinished = unfinished, Started = t.Attempts > 0, At = t.At, Job = t.Job, Incoming = t.Incoming,
+                Status = t.Status, Completed = t.Completed, Unfinished = unfinished, Started = t.Started, At = t.At, Job = t.Job, Incoming = t.Incoming,
             });
         }
         return res;

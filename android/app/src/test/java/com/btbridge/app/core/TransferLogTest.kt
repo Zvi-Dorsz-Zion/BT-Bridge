@@ -28,6 +28,13 @@ class TransferLogTest {
     }
 
     @Test
+    fun aTransferThatStillLooksForAFastLinkHasStarted() {
+        val t = Transfer("א", upload = false).apply { status = "מעביר…" }
+        val waiting = Transfer("ב", upload = false)
+        assertEquals(listOf(true, false), TransferLog.read(TransferLog.write(listOf(t, waiting))).map { it.started })
+    }
+
+    @Test
     fun onlyTheNewestFinishedOnesAreKept() {
         // One that was interrupted long ago isn't pushed out by those that finished after it.
         val old = Transfer("ישן", upload = false).apply { active = false; interrupted = true }

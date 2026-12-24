@@ -310,6 +310,8 @@ public sealed class Transfer : INotifyPropertyChanged
 
     /// <summary>How many times this transfer started. A retry (more than 0) resumes from the partial file.</summary>
     public int Attempts { get; set; }
+    /// <summary>Its turn came at least once. Before the first byte it may still look for the cable, and then <see cref="Attempts"/> is 0.</summary>
+    public bool Started => Attempts > 0 || (_active && _status == "מעביר…");
 
     /// <summary>The device this transfer is with, and the work itself: a retry runs it again on that device's current connection.</summary>
     public string PeerFp { get; init; } = "";

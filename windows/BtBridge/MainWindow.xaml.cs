@@ -245,9 +245,17 @@ public partial class MainWindow : Window
     private static bool CanGoOn(Transfer t, TransferJob job, string local)
     {
         // Only to look at it, or for the clipboard: whoever waited for it is gone.
-        if (!t.Upload) return !local.StartsWith(TempFiles.Root, StringComparison.OrdinalIgnoreCase);
+        if (!t.Upload && local.StartsWith(TempFiles.Root, StringComparison.OrdinalIgnoreCase)) return false;
         try
         {
+            if (!t.Upload)
+            {
+                // How much is really here, and not how much there was when the list was written.
+                var part = new FileInfo(local + ".btpart");
+                t.Total = job.Size;
+                t.SetDone(t.Attempts > 0 && part.Exists ? part.Length : 0);
+                return true;
+            }
             var f = new FileInfo(local);
             if (!f.Exists) return false;
             // Another version of the file: what the other side has of it is no use.
@@ -281,6 +289,8 @@ public partial class MainWindow : Window
                 t.SetDone(i.Size);
                 return;
             }
+            // What an unknown earlier download left under this name. From here on, a partial file is always of this one.
+            if (t.Attempts == 0) File.Delete(local + ".btpart");
             await RemoteFs.DownloadAsync(ss, i.Path, local, t, ct, i.Size, i.Mtime);
         };
 

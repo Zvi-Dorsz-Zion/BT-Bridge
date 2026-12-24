@@ -897,6 +897,11 @@ class Bridge(private val ctx: Context) : RequestHandler {
         t.total = r.total
         t.setDone(r.done)
         t.attempts = if (r.started) 1 else 0
+        // How much is really here, and not how much there was when the list was written.
+        if (t.work != null && !r.upload && j != null) {
+            t.total = j.size
+            t.setDone(if (r.started) File(j.local + ".btpart").length() else 0L)
+        }
         t.succeeded = r.succeeded
         t.resultPath = r.resultPath
         t.status = r.status
