@@ -15,8 +15,8 @@ android {
         minSdk = 19
         targetSdk = 34
         // בכל גרסה חדשה להגדיל את versionCode, אחרת הטלפון לא יתקין עדכון
-        versionCode = 2
-        versionName = "0.2.0"
+        versionCode = 3
+        versionName = "0.3.0"
     }
 
     // אותה חתימה כמו של גשר בלוטוס
