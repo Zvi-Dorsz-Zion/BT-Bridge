@@ -97,7 +97,7 @@ class BridgeService : Service() {
         }
         scope.launch {
             var n = 100
-            b.notices.collect { msg -> runCatching { nm.notify(n++, event(msg, openApp())) } }
+            b.notices.collect { m -> runCatching { nm.notify(n++, event(m.channel, m.text, openApp())) } }
         }
         scope.launch {
             var n = 1000
@@ -111,7 +111,7 @@ class BridgeService : Service() {
                         PI_IMMUTABLE)
                 }.getOrNull() ?: openApp()
                 val msg = if (r.update) "התקבל עדכון לגשר בלוטוס מ-${r.from}. הקש כדי להתקין." else "התקבל ${file.name} מ-${r.from}"
-                runCatching { nm.notify(n++, event(msg, open)) }
+                runCatching { nm.notify(n++, event(if (r.update) App.CHANNEL_UPDATES else App.CHANNEL_FILES, msg, open)) }
             }
         }
     }
@@ -128,8 +128,8 @@ class BridgeService : Service() {
     private fun openApp(): PendingIntent = PendingIntent.getActivity(
         this, 0, Intent(this, MainActivity::class.java), PI_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
 
-    private fun event(msg: String, intent: PendingIntent): Notification =
-        notificationBuilder(this, App.CHANNEL_EVENTS)
+    private fun event(channel: String, msg: String, intent: PendingIntent): Notification =
+        notificationBuilder(this, channel)
             .setSmallIcon(android.R.drawable.stat_sys_data_bluetooth)
             .setContentTitle("גשר בלוטוס")
             .setContentText(msg)

@@ -16,6 +16,12 @@ public sealed record PhoneNote(Session S, string Key, string App, string Title, 
     public string When => At.ToString("HH:mm");
 }
 
+/// <summary>
+/// What a message next to the clock is about. The user chooses which kinds are shown; Always is for what went wrong and for what
+/// must be known now. The names are kept in the settings file.
+/// </summary>
+public enum NoticeKind { Always, Connection, Control, Files, Updates, Tips }
+
 /// <summary>The app's core: Bluetooth listener, outgoing connections, sessions.</summary>
 public sealed class Bridge : IRequestHandler
 {
@@ -31,7 +37,7 @@ public sealed class Bridge : IRequestHandler
     public AskPassword? AskPassword { get; set; }
 
     public event Action? SessionsChanged;
-    public event Action<string>? Notice;
+    public event Action<NoticeKind, string>? Notice;
     /// <summary>A file arrived in the downloads folder through "send to device".</summary>
     public event Action<Session, string>? Received;
 
@@ -65,7 +71,7 @@ public sealed class Bridge : IRequestHandler
         Files = new FileService(() => Settings.DeviceName, () => Settings.DownloadDir, (s, p) => Received?.Invoke(s, p));
         Wifi = new WifiLinks(this);
         Web = new AppWeb(Settings, a => MayReach(a));
-        UsbPhone.Hint = msg => Notice?.Invoke(msg);
+        UsbPhone.Hint = msg => Notice?.Invoke(NoticeKind.Tips, msg);
         UsbPhone.BeforeFallback = EnsureFastLinkAsync;
     }
 
@@ -74,8 +80,8 @@ public sealed class Bridge : IRequestHandler
         lock (_connecting) return _connecting.Contains(address);
     }
 
-    /// <summary>A short message next to the clock.</summary>
-    internal void Tell(string msg) => Notice?.Invoke(msg);
+    /// <summary>A short message next to the clock, that is always shown.</summary>
+    internal void Tell(string msg) => Notice?.Invoke(NoticeKind.Always, msg);
 
     public string DisplayName(Session s) => Settings.NameFor(s.PeerFp, s.PeerName);
 
@@ -397,7 +403,7 @@ public sealed class Bridge : IRequestHandler
         catch (Exception ex)
         {
             Log.Write("direct request: " + ex.Message);
-            Notice?.Invoke("רשת ישירה לא נפתחה: " + Heb.Of(ex) + "\nממשיך בבלוטוס.");
+            Notice?.Invoke(NoticeKind.Always, "רשת ישירה לא נפתחה: " + Heb.Of(ex) + "\nממשיך בבלוטוס.");
         }
     }
 
@@ -500,7 +506,7 @@ public sealed class Bridge : IRequestHandler
         s.Attach(link);
         Wifi.Announce(s);
         SessionsChanged?.Invoke();
-        if (tell) Notice?.Invoke(link.IsWifi ? $"{s.PeerName} התחבר בוויפי" : $"{s.PeerName} התחבר");
+        if (tell) Notice?.Invoke(NoticeKind.Connection, link.IsWifi ? $"{s.PeerName} התחבר בוויפי" : $"{s.PeerName} התחבר");
         return s;
     }
 
@@ -579,7 +585,7 @@ public sealed class Bridge : IRequestHandler
                     rb.PushPage(force: true);
                     rb.PushLive(force: true);
                 }
-                Notice?.Invoke(src.IsFullScreen ? $"{DisplayName(s)} צופה במסך ושולט בו" : $"{DisplayName(s)} שולט ב: {src.Program}");
+                Notice?.Invoke(NoticeKind.Control, src.IsFullScreen ? $"{DisplayName(s)} צופה במסך ושולט בו" : $"{DisplayName(s)} שולט ב: {src.Program}");
                 return null;
             }
             case "windows":

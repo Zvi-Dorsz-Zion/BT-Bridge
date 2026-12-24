@@ -78,7 +78,7 @@ object Ring {
         }
         val stopIntent = PendingIntent.getBroadcast(ctx, 9, Intent(ctx, RingStopReceiver::class.java).setAction(STOP),
             PI_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
-        val n = notificationBuilder(ctx, App.CHANNEL_EVENTS)
+        val n = notificationBuilder(ctx, App.CHANNEL_ASK)
             .setSmallIcon(android.R.drawable.ic_lock_silent_mode_off)
             .setContentTitle("$from מצלצל לטלפון")
             .setContentText("הקש כדי להפסיק")

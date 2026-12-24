@@ -172,7 +172,7 @@ public sealed class NoAppSendWindow : Window
         try
         {
             _share = new WebShare(_files, App.Core.Settings.DownloadDir) { AllowUpload = _allowUp.IsChecked == true };
-            _share.Uploaded += path => Dispatcher.BeginInvoke(() => ((App)Application.Current).Balloon("התקבל קובץ: " + Path.GetFileName(path)));
+            _share.Uploaded += path => Dispatcher.BeginInvoke(() => ((App)Application.Current).Balloon(NoticeKind.Files, "התקבל קובץ: " + Path.GetFileName(path)));
             _share.IdleStopped += () => Dispatcher.BeginInvoke(() =>
             {
                 StopShare();

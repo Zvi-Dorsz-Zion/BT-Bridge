@@ -72,11 +72,12 @@ public partial class App : Application
         _tray.ContextMenuStrip.Opening += (_, _) => stopControl.Visible = ScreenSource.Count > 0;
         _tray.ContextMenuStrip.Items.Add("יציאה", null, (_, _) => ExitApp());
         _tray.DoubleClick += (_, _) => ShowMain();
-        Core.Notice += msg => Dispatcher.BeginInvoke(() => Balloon(msg));
+        Core.Notice += (kind, msg) => Dispatcher.BeginInvoke(() => Balloon(kind, msg));
         // The phone's notifications, next to the clock.
         Core.PhoneNotification += n => Dispatcher.BeginInvoke(() =>
         {
-            Balloon(string.IsNullOrWhiteSpace(n.Text) ? n.Title : (string.IsNullOrWhiteSpace(n.Title) ? n.Text : n.Title + "\n" + n.Text),
+            // Whether these are shown was already decided, by the settings here and by the app that sent it (Bridge.OnEvent).
+            Balloon(NoticeKind.Always, string.IsNullOrWhiteSpace(n.Text) ? n.Title : (string.IsNullOrWhiteSpace(n.Title) ? n.Text : n.Title + "\n" + n.Text),
                 $"{Core.DisplayName(n.S)} · {n.App}");
             _noteBalloon = true;
             _notes?.Refresh();
@@ -118,10 +119,11 @@ public partial class App : Application
         _notes.Activate();
     }
 
-    public void Balloon(string msg, string title = "גשר בלוטוס")
+    /// <summary>A message next to the clock, if the user wants messages of this kind.</summary>
+    public void Balloon(NoticeKind kind, string msg, string title = "גשר בלוטוס")
     {
+        if (_tray == null || msg.Length == 0 || !Core.Settings.Shows(kind)) return;
         _noteBalloon = false;
-        if (_tray == null || msg.Length == 0) return;
         _tray.BalloonTipTitle = title.Length > 60 ? title[..60] : title;
         _tray.BalloonTipText = msg.Length > 250 ? msg[..250] + "…" : msg;
         _tray.ShowBalloonTip(3000);

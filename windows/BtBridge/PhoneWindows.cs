@@ -105,7 +105,7 @@ public sealed class NotesWindow : Window
         try
         {
             await n.S.RequestAsync(new JsonObject { ["op"] = "notif-reply", ["key"] = n.Key, ["text"] = w.Value });
-            ((App)Application.Current).Balloon("התשובה נשלחה מהטלפון.");
+            ((App)Application.Current).Balloon(NoticeKind.Tips, "התשובה נשלחה מהטלפון.");
         }
         catch (Exception ex) { MainWindow.Err(ex, "התשובה לא נשלחה."); }
     }

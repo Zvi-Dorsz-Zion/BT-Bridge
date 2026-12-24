@@ -104,7 +104,7 @@ class Bridge(private val ctx: Context) : RequestHandler {
             // From Android 9 the computer sees the folder itself; before it, only what the media index knows.
             if (Build.VERSION.SDK_INT < 28) mediaScan(changed)
         }
-        Usb.hint = { notices.tryEmit(it) }
+        Usb.hint = { say(App.CHANNEL_TIPS, it) }
         Usb.beforeFallback = ::ensureFastLink
     }
 
@@ -131,7 +131,10 @@ class Bridge(private val ctx: Context) : RequestHandler {
     val transfers = MutableStateFlow<List<Transfer>>(emptyList())
     /** Bumped while transfers run, so the UI redraws progress. */
     val tick = MutableStateFlow(0L)
-    val notices = MutableSharedFlow<String>(extraBufferCapacity = 8)
+    /** A message for the user. [channel] is one of the channels in [App]. */
+    class Notice(val channel: String, val text: String)
+    val notices = MutableSharedFlow<Notice>(extraBufferCapacity = 8)
+    private fun say(channel: String, text: String) { notices.tryEmit(Notice(channel, text)) }
     /** How many are waiting right now for a faster link ([ensureFastLink]); it can take half a minute. */
     val findingFastLink = MutableStateFlow(0)
 
@@ -209,7 +212,7 @@ class Bridge(private val ctx: Context) : RequestHandler {
     fun ensureInternet(s: Session) {
         if (hotspot.active && s.hasWifi && s.needsPeerWifi && !hotspotKeptOpen) {
             if (transfers.value.any { it.active }) {
-                notices.tryEmit("המחשב מחובר עכשיו לרשת הישירה של הטלפון בשביל ההעברה, ולכן אין בו אינטרנט. הגלישה תחזור אחרי שההעברה תסתיים.")
+                say(App.CHANNEL_EVENTS, "המחשב מחובר עכשיו לרשת הישירה של הטלפון בשביל ההעברה, ולכן אין בו אינטרנט. הגלישה תחזור אחרי שההעברה תסתיים.")
                 return
             }
             closeHotspot()
@@ -235,7 +238,7 @@ class Bridge(private val ctx: Context) : RequestHandler {
             repeat(50) { if (!s.hasWifi && !s.closed) Thread.sleep(500) }
         } catch (e: Exception) {
             Log.w("direct: ${e.message}")
-            notices.tryEmit("רשת ישירה לא נפתחה: ${com.btbridge.app.core.Heb.of(e)}. ממשיך בבלוטוס.")
+            say(App.CHANNEL_EVENTS, "רשת ישירה לא נפתחה: ${com.btbridge.app.core.Heb.of(e)}. ממשיך בבלוטוס.")
         }
     }
 
@@ -385,7 +388,7 @@ class Bridge(private val ctx: Context) : RequestHandler {
         s.reply(id, JSONObject().put("ok", true).put("kind", "android").put("monitors", org.json.JSONArray())
             .put("input", BridgeAccessibility.instance != null && BridgeAccessibility.gesturesSupported))
         src.start()
-        notices.tryEmit("${displayName(s)} צופה במסך הטלפון")
+        say(App.CHANNEL_CONTROL, "${displayName(s)} צופה במסך הטלפון")
         return null
     }
 
@@ -673,7 +676,7 @@ class Bridge(private val ctx: Context) : RequestHandler {
         s.attach(link)
         wifi.announce(s)
         publish()
-        if (tell) notices.tryEmit(if (link.isWifi) "${s.peerName} התחבר בוויפי" else "${s.peerName} התחבר")
+        if (tell) say(App.CHANNEL_EVENTS, if (link.isWifi) "${s.peerName} התחבר בוויפי" else "${s.peerName} התחבר")
         bg.execute {
             sendBattery(s)
             resumeInterrupted(s.peerFp)

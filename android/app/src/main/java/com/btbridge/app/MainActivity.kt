@@ -932,7 +932,7 @@ fun friendlyPath(p: String): String {
 
 /** The subjects of the settings, in the order they are listed. */
 enum class SettingsPage(val title: String, val detail: String, val icon: ImageVector) {
-    GENERAL("כללי", "שם הטלפון, הורדות וניקוי", Icons.Filled.Tune),
+    GENERAL("כללי", "שם הטלפון, הורדות, ניקוי והודעות", Icons.Filled.Tune),
     CONNECTION("חיבור", "וויפי בלבד, רשת ישירה", Icons.Filled.Wifi),
     PRIVACY("פרטיות ושליטה", "סיסמה, שליטה מהמחשב, לוח הדבקה והתראות", Icons.Filled.Lock),
     BROWSER("דפדפן וקישורים", "איך דפים מוצגים, ופתיחת קישורים דרך המחשב", Icons.Filled.Language),
@@ -1066,6 +1066,15 @@ private fun SettingsScreen(resumed: Int, start: SettingsPage?, onBack: () -> Uni
                             }
                         }
                         Text("תיקיית הורדות: " + if (allFilesGranted()) "הורדות ← גשר בלוטוס" else "תיקייה פנימית של האפליקציה (אשר \"גישה לכל הקבצים\" כדי לשמור בהורדות)", style = MaterialTheme.typography.bodySmall)
+                        // Android itself has a switch for each kind (the channels in App.kt); older versions have no kinds.
+                        if (Build.VERSION.SDK_INT >= 26) {
+                            HorizontalDivider()
+                            Text("הודעות", fontWeight = FontWeight.SemiBold)
+                            Text("חיבורים, קבצים שהתקבלו, עדכונים ועוד: אפשר לכבות כל סוג בנפרד, בהגדרות של אנדרואיד.", style = MaterialTheme.typography.bodySmall)
+                            OutlinedButton(onClick = {
+                                ctx.startActivity(Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, ctx.packageName))
+                            }) { Text("בחירת הודעות…") }
+                        }
                     }
                     SettingsPage.CONNECTION -> {
                         Toggle("וויפי בלבד", "לא להשתמש בבלוטוס. הטלפון והמחשב צריכים להיות באותה רשת. מחשב חדש מוסיפים במסך הראשי, ב\"התחבר בוויפי\".",

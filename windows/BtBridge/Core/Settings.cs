@@ -113,6 +113,24 @@ public sealed class AppSettings
     public bool ShareClipboard { get; set; } = true;
     /// <summary>Notifications that appear on the phone show up next to the clock here too.</summary>
     public bool ShowPhoneNotifications { get; set; } = true;
+    /// <summary>The kinds of messages next to the clock that the user turned off (names of <see cref="NoticeKind"/>).</summary>
+    public List<string> HiddenNotices { get; set; } = new();
+
+    public bool Shows(NoticeKind kind)
+    {
+        lock (Gate) return kind == NoticeKind.Always || !HiddenNotices.Contains(kind.ToString());
+    }
+
+    /// <summary>Doesn't save: the settings window saves everything together.</summary>
+    public void SetShows(NoticeKind kind, bool on)
+    {
+        lock (Gate)
+        {
+            HiddenNotices.Remove(kind.ToString());
+            if (!on) HiddenNotices.Add(kind.ToString());
+        }
+    }
+
     /// <summary>"Send to → גשר בלוטוס" in File Explorer's right-click menu.</summary>
     public bool SendToMenu { get; set; } = true;
     /// <summary>Which browser the other device controls as "a separate browser": "edge" or "chrome" (the other one if it is missing). Google's account sync exists only in Chrome.</summary>

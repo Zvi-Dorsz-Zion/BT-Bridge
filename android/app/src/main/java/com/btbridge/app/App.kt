@@ -19,7 +19,15 @@ class App : Application() {
         lateinit var bridge: Bridge
             private set
         const val CHANNEL_SERVICE = "service"
+        // One channel for each kind of message, so each can be turned off by itself in Android's settings.
+        /** Connections. The name of the only channel there was before 0.15: who turned that one off keeps it off. */
         const val CHANNEL_EVENTS = "events"
+        const val CHANNEL_CONTROL = "control"
+        const val CHANNEL_FILES = "files"
+        const val CHANNEL_UPDATES = "updates"
+        const val CHANNEL_TIPS = "tips"
+        /** What waits for the user: approving screen sharing, stopping the ring. */
+        const val CHANNEL_ASK = "ask"
     }
 
     override fun onCreate() {
@@ -51,7 +59,9 @@ class App : Application() {
         if (Build.VERSION.SDK_INT >= 26) {
             val nm = getSystemService(NotificationManager::class.java)
             nm.createNotificationChannel(NotificationChannel(CHANNEL_SERVICE, "פועל ברקע", NotificationManager.IMPORTANCE_LOW))
-            nm.createNotificationChannel(NotificationChannel(CHANNEL_EVENTS, "חיבורים", NotificationManager.IMPORTANCE_DEFAULT))
+            for ((id, name) in listOf(CHANNEL_EVENTS to "חיבורים", CHANNEL_CONTROL to "צפייה במסך הטלפון ושליטה בו", CHANNEL_FILES to "קבצים שהתקבלו",
+                CHANNEL_UPDATES to "עדכונים", CHANNEL_TIPS to "טיפים והסברים", CHANNEL_ASK to "בקשות אישור וצלצול (כדאי להשאיר)"))
+                nm.createNotificationChannel(NotificationChannel(id, name, NotificationManager.IMPORTANCE_DEFAULT))
         }
         bridge = Bridge(this)
         AppLinks.start(this)

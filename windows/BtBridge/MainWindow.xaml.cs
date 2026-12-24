@@ -89,7 +89,7 @@ public partial class MainWindow : Window
         _b.Received += (s, path) => Dispatcher.BeginInvoke(() =>
         {
             _transfers.Insert(0, Transfer.Finished(Path.GetFileName(path), path, "התקבל מ-" + _b.DisplayName(s)));
-            ((App)Application.Current).Balloon($"התקבל {Path.GetFileName(path)} מ-{_b.DisplayName(s)}");
+            ((App)Application.Current).Balloon(NoticeKind.Files, $"התקבל {Path.GetFileName(path)} מ-{_b.DisplayName(s)}");
         });
 
         var timer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(300) };
@@ -116,7 +116,7 @@ public partial class MainWindow : Window
         if (_b.Settings.CloseToTray)
         {
             Hide();
-            if (!_trayHintShown) app.Balloon("גשר בלוטוס ממשיך לפעול ליד השעון ומוכן לחיבורים.");
+            if (!_trayHintShown) app.Balloon(NoticeKind.Tips, "גשר בלוטוס ממשיך לפעול ליד השעון ומוכן לחיבורים.");
             _trayHintShown = true;
         }
         else app.ExitApp();
@@ -470,7 +470,7 @@ public partial class MainWindow : Window
         try
         {
             await s.RequestAsync(new System.Text.Json.Nodes.JsonObject { ["op"] = "ring" });
-            ((App)Application.Current).Balloon($"{_b.DisplayName(s)} מצלצל עכשיו. אפשר להפסיק מההתראה בטלפון.");
+            ((App)Application.Current).Balloon(NoticeKind.Tips, $"{_b.DisplayName(s)} מצלצל עכשיו. אפשר להפסיק מההתראה בטלפון.");
         }
         catch (Exception ex) { Err(ex, "הצלצול לא התחיל."); }
     }
@@ -516,7 +516,7 @@ public partial class MainWindow : Window
             },
         };
         if (await Queue(t))
-            ((App)Application.Current).Balloon("העדכון נשלח. בטלפון: הקש על ההתראה \"התקבל עדכון\" כדי להתקין.");
+            ((App)Application.Current).Balloon(NoticeKind.Updates, "העדכון נשלח. בטלפון: הקש על ההתראה \"התקבל עדכון\" כדי להתקין.");
     }
 
     private async void DeviceLog_Click(object sender, RoutedEventArgs e)
@@ -553,7 +553,7 @@ public partial class MainWindow : Window
             var sessions = _b.Sessions.ToList();
             if (sessions.Count == 0)
             {
-                app.Balloon("מחכה לחיבור לטלפון כדי לשלוח…");
+                app.Balloon(NoticeKind.Files, "מחכה לחיבור לטלפון כדי לשלוח…");
                 for (int i = 0; i < 40 && sessions.Count == 0; i++)
                 {
                     await Task.Delay(500);
@@ -573,7 +573,7 @@ public partial class MainWindow : Window
                 if (w.ShowDialog() != true || w.Chosen is not { } chosen) return;
                 s = chosen;
             }
-            app.Balloon(files.Count == 1
+            app.Balloon(NoticeKind.Files, files.Count == 1
                 ? $"שולח את \"{Path.GetFileName(files[0])}\" ל-{_b.DisplayName(s)}…"
                 : $"שולח {files.Count} פריטים ל-{_b.DisplayName(s)}…");
             await SendToInbox(s, files);
@@ -747,7 +747,7 @@ public partial class MainWindow : Window
             return;
         }
         Clipboard.SetFileDropList(top);
-        ((App)Application.Current).Balloon(sel.Count == 1
+        ((App)Application.Current).Balloon(NoticeKind.Files, sel.Count == 1
             ? $"\"{sel[0].Name}\" הועתק. אפשר להדביק אותו בסייר הקבצים או על שולחן העבודה."
             : $"{sel.Count} פריטים הועתקו. אפשר להדביק אותם בסייר הקבצים או על שולחן העבודה.");
     }
@@ -1012,7 +1012,7 @@ public partial class MainWindow : Window
         if (_current is not { } s) return;
         foreach (var i in SelectedItems().Where(i => !i.Saved))
             _b.Settings.AddSaved(s.PeerFp, new SavedPlace { Name = i.Name, Path = i.Path, IsDir = i.IsDir });
-        ((App)Application.Current).Balloon("נשמר. אפשר לחזור אליו מהכפתור \"שמורים\" או מרשימת המקומות.");
+        ((App)Application.Current).Balloon(NoticeKind.Tips, "נשמר. אפשר לחזור אליו מהכפתור \"שמורים\" או מרשימת המקומות.");
     }
 
     private async void UnsaveItems_Click(object sender, RoutedEventArgs e)

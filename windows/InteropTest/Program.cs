@@ -63,7 +63,7 @@ if (mode == "server")
     l.Start();
     Console.WriteLine("PORT " + ((IPEndPoint)l.LocalEndpoint).Port);
     Console.WriteLine($"WIFI-PORT {bridge.Wifi.Port} {bridge.Me.Fp}");
-    bridge.Notice += n => Console.WriteLine("NOTICE " + n);
+    bridge.Notice += (_, n) => Console.WriteLine("NOTICE " + n);
     _ = Task.Run(async () =>
     {
         while (true)

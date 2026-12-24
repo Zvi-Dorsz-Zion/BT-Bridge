@@ -68,7 +68,7 @@ object Projection {
         // From the background Android shows this as a notification; when the app is open it starts right away.
         runCatching { ctx.startActivity(open) }
         val pi = PendingIntent.getActivity(ctx, 3, open, PI_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
-        val n = notificationBuilder(ctx, App.CHANNEL_EVENTS)
+        val n = notificationBuilder(ctx, App.CHANNEL_ASK)
             .setSmallIcon(android.R.drawable.ic_menu_view)
             .setContentTitle("המחשב מבקש לראות את המסך")
             .setContentText("הקש כדי לאשר שיתוף מסך")

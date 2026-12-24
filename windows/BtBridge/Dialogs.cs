@@ -198,7 +198,17 @@ public sealed class SettingsWindow : DialogBase
     private readonly CheckBox _control = Check("לאפשר למכשירים מוכרים לצפות במסך המחשב ולשלוט בו");
     private readonly CheckBox _direct = Check("רשת ישירה, כשאין רשת משותפת");
     private readonly CheckBox _clip = Check("לוח הדבקה משותף");
-    private readonly CheckBox _notif = Check("להציג ליד השעון התראות שמופיעות בטלפון");
+    private readonly CheckBox _notif = Check("התראות שמופיעות בטלפון");
+    /// <summary>The kinds of messages that can be turned off.</summary>
+    private static readonly (NoticeKind Kind, string Label, string Detail)[] NoticeChoices =
+    {
+        (NoticeKind.Connection, "חיבור", "כשמכשיר התחבר למחשב."),
+        (NoticeKind.Control, "שליטה במחשב", "כשהטלפון מתחיל לצפות במסך או לשלוט בתוכנה. גם בלי ההודעה, אפשר לעצור מהתפריט של הסמל ליד השעון."),
+        (NoticeKind.Files, "קבצים", "קבצים שהתקבלו, נשלחים או הועתקו."),
+        (NoticeKind.Updates, "עדכונים", "כשהעדכון של הטלפון נשלח."),
+        (NoticeKind.Tips, "טיפים והסברים", "למשל איך להעביר קבצים בכבל, או שהתוכנה ממשיכה לפעול ליד השעון."),
+    };
+    private readonly Dictionary<NoticeKind, CheckBox> _notices = new();
     private readonly CheckBox _sendTo = Check("\"גשר בלוטוס\" בתפריט \"שלח אל\" של ווינדוס");
     private readonly ListBox _trusted = new() { Height = 150, DisplayMemberPath = "Label" };
 
@@ -223,6 +233,7 @@ public sealed class SettingsWindow : DialogBase
         Page("כללי", "\uE713", General());
         Page("חיבור", "\uE702", Connection());
         Page("פרטיות ושליטה", "\uE72E", Privacy());
+        Page("הודעות", "\uEA8F", Notices());
         Page("דפדפן", "\uE774", Browser());
         Page("מכשירים מוכרים", "\uE8EA", Devices());
         Page("אודות", "\uE946", About());
@@ -341,8 +352,25 @@ public sealed class SettingsWindow : DialogBase
         _clip.IsChecked = st.ShareClipboard;
         p.Children.Add(_clip);
         p.Children.Add(Under("טקסט שמעתיקים באחד המכשירים אפשר להדביק בשני."));
+        return p;
+    }
+
+    private StackPanel Notices()
+    {
+        var st = App.Core.Settings;
+        var p = NewPage("הודעות");
+        p.Children.Add(Look.Note("מה להציג ליד השעון. הודעות על תקלות ובקשות סיסמה מוצגות תמיד.", 0));
+        foreach (var (kind, label, detail) in NoticeChoices)
+        {
+            var c = Check(label);
+            c.IsChecked = st.Shows(kind);
+            _notices[kind] = c;
+            p.Children.Add(c);
+            p.Children.Add(Under(detail));
+        }
         _notif.IsChecked = st.ShowPhoneNotifications;
         p.Children.Add(_notif);
+        p.Children.Add(Under("כשזה כבוי, הן גם לא נשמרות בחלון \"התראות מהטלפון\". לגשר צ'אט ולגשר מייל יש בחירה משלהם, בהגדרות שלהם בטלפון."));
         return p;
     }
 
@@ -419,6 +447,7 @@ public sealed class SettingsWindow : DialogBase
         st.DirectMode = _direct.IsChecked == true ? "auto" : "off";
         st.ShareClipboard = _clip.IsChecked == true;
         st.ShowPhoneNotifications = _notif.IsChecked == true;
+        foreach (var (kind, c) in _notices) st.SetShows(kind, c.IsChecked == true);
         bool sendToChanged = st.SendToMenu != (_sendTo.IsChecked == true);
         st.SendToMenu = _sendTo.IsChecked == true;
         st.Theme = LookChoices[Math.Max(0, _look.SelectedIndex)].Value;
