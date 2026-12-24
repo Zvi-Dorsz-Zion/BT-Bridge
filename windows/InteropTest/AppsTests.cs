@@ -242,7 +242,10 @@ static class AppsTests
             c.Send(new JsonObject { ["t"] = "open", ["g"] = "nobody|space/x" });
             foreach (var t in new[] { "me", "hidden", "msgs" })
                 Check("CHAT-TOLD-" + t, await Until(() => Find(got, m => m["t"]?.GetValue<string>() == t && m["err"] != null) != null, 10));
-            Check("CHAT-VERSION", Status()?["v"]?.GetValue<int>() == 2);
+            Check("CHAT-VERSION", Status()?["v"]?.GetValue<int>() == 3);
+            // Written without a connection to Google: the phone keeps it, and doesn't call it a failure.
+            c.Send(new JsonObject { ["t"] = "send", ["g"] = "nobody|space/x", ["lid"] = "w1", ["text"] = "x" });
+            Check("CHAT-SEND-WAITS", await Until(() => Find(got, m => m["t"]?.GetValue<string>() == "sent" && m["lid"]?.GetValue<string>() == "w1" && m["wait"]?.GetValue<int>() == 1) != null, 10));
             c.Send(new JsonObject { ["t"] = "acc-add" });
             Check("CHAT-SECOND-ACCOUNT", await Until(() => Find(got, m => m["t"]?.GetValue<string>() == "login") != null && (Status()?["pending"] as JsonArray)?.Count == 2, 60), Status()?.ToJsonString() ?? "");
             c.Send(new JsonObject { ["t"] = "acc-del", ["i"] = 1 });

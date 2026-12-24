@@ -325,19 +325,40 @@ namespace BtBridge.Core.GoogleChat
 
         const long UploadMax = 30L * 1024 * 1024;
         readonly Dictionary<string, MemoryStream> uploads = new();
+        /// <summary>קבצים שהגיעו שלמים מהטלפון, ועוד לא נשלחו כי אין אינטרנט: בניסיון הבא הם לא עוברים שוב.</summary>
+        readonly Dictionary<string, byte[]> kept = new();
+        static SentBook Sent => SentBook.Of("chat");
+
+        /// <summary>
+        /// כישלון שיעבור לבד: 1 = אין אינטרנט במחשב, 2 = הדפדפן או ההתחברות באמצע התאוששות (הטלפון מנסה כמה פעמים). 0 = לא.
+        /// </summary>
+        static int WillPass(Exception e) => e switch
+        {
+            GChatException { Offline: true } => 1,
+            ChatPageException or GChatException { Filtered: false, Status: 401 or 502 or 503 or 504 } => 2,
+            _ => 0,
+        };
 
         /// <summary>חלק של קובץ. הטלפון שולח את הבא רק אחרי התשובה, ולכן הודעות ממשיכות לעבור באמצע.</summary>
         void OnPart(Dictionary<string, object> d)
         {
             string lid = Json.Str(d, "lid");
             long off = Json.Long(d, "off");
+            string g = Json.Str(d, "g");
+            if (off == 0 && g.Length > 0 && Sent.Done(lid) is { } was)
+            {
+                // נשלח כבר, ורק התשובה הלכה לאיבוד: אין צורך בקובץ
+                SendLine(Json.Ser(Json.New("t", "sent", "lid", lid, "g", g, "ok", true, "id", was)));
+                return;
+            }
             var data = B64(Json.Str(d, "data"));
             string err = null;
             long got = 0;
             lock (uploads)
             {
                 if (off == 0) uploads[lid] = new MemoryStream();
-                if (data == null || !uploads.TryGetValue(lid, out var all) || all.Length != off) err = "הקובץ לא הגיע שלם מהטלפון";
+                if (off == 0 && kept.Remove(lid, out var whole)) { uploads[lid].Write(whole, 0, whole.Length); got = whole.Length; }
+                else if (data == null || !uploads.TryGetValue(lid, out var all) || all.Length != off) err = "הקובץ לא הגיע שלם מהטלפון";
                 else if (off + data.Length > UploadMax) err = "הקובץ גדול מדי";
                 else { all.Write(data, 0, data.Length); got = all.Length; }
                 if (err != null) uploads.Remove(lid);
@@ -475,7 +496,7 @@ namespace BtBridge.Core.GoogleChat
             {
                 const string err = "הדפדפן שבמחשב לא מחובר לגוגל צ'אט";
                 string lid = Json.Str(d, "lid");
-                if (t == "send" || t == "upload") SendLine(Json.Ser(Json.New("t", "sent", "lid", lid, "g", g, "ok", false, "err", err)));
+                if (t == "send" || t == "upload") SendLine(Json.Ser(Json.New("t", "sent", "lid", lid, "g", g, "ok", false, "err", err, "wait", 1)));
                 if (t == "img") SendLine(Json.Ser(Json.New("t", "img", "id", Json.Str(d, "id"), "i", Json.Long(d, "i"), "err", err)));
                 if (t == "aud") SendLine(Json.Ser(Json.New("t", "aud", "id", Json.Str(d, "id"), "i", Json.Long(d, "i"), "err", err)));
                 if (t == "av") SendLine(Json.Ser(Json.New("t", "av", "url", Json.Str(d, "url"), "err", err)));
@@ -635,13 +656,38 @@ namespace BtBridge.Core.GoogleChat
                         var ann = GChat.FormatAnnotations(d.ContainsKey("f") ? d["f"] : null);
                         ann.AddRange(GChat.MentionAnnotations(d.ContainsKey("mn") ? d["mn"] : null));
                         // קובץ ארוך כבר הגיע קודם בחלקים (part), ואז אין כאן data
-                        byte[] img = t != "upload" ? null : d.ContainsKey("data") ? B64(Json.Str(d, "data")) : TakeUpload(lid);
+                        bool parts = t == "upload" && !d.ContainsKey("data");
+                        byte[] img = t != "upload" ? null : parts ? TakeUpload(lid) : B64(Json.Str(d, "data"));
                         string name = Json.Str(d, "name"), ct = Json.Str(d, "ct");
                         jobs.Add(() =>
                         {
                             Dictionary<string, object> m = null;
-                            string err = null;
+                            string err = null, id = "", local = "btbridge%" + lid;
+                            int wait = 0;
+                            // אולי החיבור הקודם של הטלפון עוד מחכה לגוגל עם אותה הודעה
+                            using var held = Sent.HoldAsync(lid).GetAwaiter().GetResult();
+                            if (Sent.Done(lid) is { } was)
+                            {
+                                SendLine(Json.Ser(Json.New("t", "sent", "lid", lid, "g", Comp(a, gid), "ok", true, "id", was)));
+                                return;
+                            }
                             try
+                            {
+                                id = Sent.Once(lid,
+                                    since => (m = a.Gc.FindSent(gid, th, local, text, (since - 60_000) * 1000)) == null ? null : Json.Str(m, "id"),
+                                    () => { Go(); return m == null ? "" : Json.Str(m, "id"); },
+                                    // גוגל ענתה שלא קיבלה אותה. בלי תשובה לא יודעים, ולכן בפעם הבאה קודם בודקים
+                                    e => e is GChatException { Status: >= 400 and < 500 });
+                            }
+                            catch (Exception e)
+                            {
+                                err = Heb.Of(e);
+                                wait = WillPass(e);
+                                if (wait > 0 && parts && img is { Length: > 0 }) lock (uploads) kept[lid] = img;
+                                if (e is ChatPageException or GChatException { Status: 401, Filtered: false }) GoogleFailed(a, e);
+                            }
+
+                            void Go()
                             {
                                 if (t == "upload")
                                 {
@@ -656,12 +702,13 @@ namespace BtBridge.Core.GoogleChat
                                     }
                                     else ann.Insert(0, a.Gc.Upload(gid, img, name.Length > 0 ? name : "image.jpg", ct.Length > 0 ? ct : "image/jpeg"));
                                 }
-                                m = a.Gc.Send(gid, text, th, "btbridge%" + lid, qid, qth, qt, ann);
+                                m = a.Gc.Send(gid, text, th, local, qid, qth, qt, ann);
                             }
-                            catch (Exception e) { err = Heb.Of(e); if (e is ChatPageException) GoogleFailed(a, e); }
                             var r = Json.New("t", "sent", "lid", lid, "g", Comp(a, gid), "ok", err == null);
                             if (m != null) { m["g"] = Comp(a, gid); r["msg"] = m; }
+                            if (id.Length > 0) r["id"] = id;
                             if (err != null) r["err"] = err;
+                            if (wait > 0) r["wait"] = wait;
                             SendLine(Json.Ser(r));
                             if (err == null) { Log((t == "upload" ? "נשלחה תמונה מהטלפון" : "נשלחה הודעה מהטלפון") + (m == null ? " (בלי פרטי ההודעה בתשובה)" : "")); lastPoll = DateTime.MinValue; }
                             else Log("השליחה נכשלה: " + err);

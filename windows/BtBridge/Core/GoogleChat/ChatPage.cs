@@ -149,7 +149,7 @@ namespace BtBridge.Core.GoogleChat
             {
                 // The page is fine, and what it was asked to do failed. Mostly there is no internet for a moment.
                 Log.Write("chat " + ex.Message);
-                throw new GChatException(0, "גוגל צ'אט לא ענה. בדוק שיש אינטרנט במחשב");
+                throw new GChatException(0, "גוגל צ'אט לא ענה. בדוק שיש אינטרנט במחשב") { Offline = true };
             }
             catch (Exception ex) when (ex is IOException or InvalidOperationException or OperationCanceledException)
             {

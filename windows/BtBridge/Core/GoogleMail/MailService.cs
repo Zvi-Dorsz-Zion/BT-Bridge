@@ -1,4 +1,3 @@
-using System.Collections.Concurrent;
 using System.Text.Json.Nodes;
 using System.Threading.Channels;
 
@@ -51,8 +50,9 @@ public sealed class MailService : IAppService
     /// <summary>Files on their way from the phone, and those that Gmail already has.</summary>
     private readonly Dictionary<string, MemoryStream> _coming = new();
     private readonly Dictionary<string, MailFile> _files = new();
-    /// <summary>What was sent, by the phone's name for it: when the answer got lost and the phone asks again, it isn't sent twice.</summary>
-    private static readonly ConcurrentDictionary<string, (string Thread, string Id)> Done = new();
+    /// <summary>Files that came whole, while Gmail didn't answer: they don't pass from the phone again.</summary>
+    private readonly Dictionary<string, byte[]> _whole = new();
+    private static SentBook Sent => SentBook.Of("mail");
 
     public MailService(AppChannel channel, Bridge bridge)
     {
@@ -378,14 +378,30 @@ public sealed class MailService : IAppService
     private async Task<JsonObject> Up(Account a, JsonObject m, CancellationToken ct)
     {
         var key = m["key"].Str();
-        if (m["off"].Long() == 0) _coming[key] = new MemoryStream();
+        if (m["off"].Long() == 0)
+        {
+            // "have": a phone that knows it stops here. An older one goes on sending, and that is fine too.
+            if (_whole.TryGetValue(key, out var whole))
+            {
+                _files[key] = await a.Source!.UploadAsync(m["name"].Str(), TypeOf(m["ty"].Str()), whole, ct);
+                _whole.Remove(key);
+            }
+            if (_files.ContainsKey(key) && m["end"]?.GetValue<bool>() != true)
+            {
+                _coming[key] = new MemoryStream();
+                _coming[key].Write(Convert.FromBase64String(m["data"].Str()));
+                return new JsonObject { ["have"] = true };
+            }
+            _coming[key] = new MemoryStream();
+        }
         if (!_coming.TryGetValue(key, out var s) || s.Length != m["off"].Long()) throw new RemoteException("bad", "העברת הקובץ נקטעה");
         s.Write(Convert.FromBase64String(m["data"].Str()));
         if (s.Length > MaxFile) { _coming.Remove(key); throw new RemoteException("big", "אפשר לצרף עד 25 מ״ב"); }
         if (m["end"]?.GetValue<bool>() == true)
         {
             _coming.Remove(key);
-            _files[key] = await a.Source!.UploadAsync(m["name"].Str(), TypeOf(m["ty"].Str()), s.ToArray(), ct);
+            try { _files[key] = await a.Source!.UploadAsync(m["name"].Str(), TypeOf(m["ty"].Str()), s.ToArray(), ct); }
+            catch (RemoteException ex) when (ex.Code is "offline" or "slow") { _whole[key] = s.ToArray(); throw; }
         }
         return new JsonObject();
     }
@@ -404,7 +420,9 @@ public sealed class MailService : IAppService
         };
         if (o.Key.Length == 0) throw new RemoteException("bad", "הודעה בלי מזהה");
         var name = a.User!.Email + "\n" + o.Key;
-        if (!draft && Done.TryGetValue(name, out var was)) return new JsonObject { ["th"] = was.Thread, ["msg"] = was.Id };
+        // An older connection of the same phone may still be in the middle of the same message.
+        using var held = await Sent.HoldAsync(name, ct);
+        if (!draft && Sent.Done(name)?.Split('\n') is { Length: 2 } was) return new JsonObject { ["th"] = was[0], ["msg"] = was[1] };
         if (!draft)
         {
             if (o.To.Count + o.Cc.Count + o.Bcc.Count == 0) throw new RemoteException("bad", "אין נמענים");
@@ -434,7 +452,7 @@ public sealed class MailService : IAppService
         }
         if (size > MaxFile) throw new RemoteException("big", "אפשר לצרף עד 25 מ״ב בהודעה אחת");
         var (thread, id) = await a.Source!.SendAsync(o, draft, ct);
-        if (!draft) Done[name] = (thread, id);
+        if (!draft) Sent.End(name, thread + "\n" + id);
         a.PolledAt = long.MinValue / 2;
         Wake();
         return new JsonObject { ["th"] = thread, ["msg"] = id };

@@ -193,7 +193,8 @@ internal sealed class GmailPage : IDisposable
         if (o["e"] != null)
         {
             Log.Write("mail: " + o["e"]);
-            throw new RemoteException("io", "ג'ימייל לא ענה. בדוק שיש אינטרנט במחשב");
+            // The one that took too long may be a file that is too large for a slow connection, so it isn't tried without end.
+            throw new RemoteException(o["e"].Str().Contains("timed out", StringComparison.OrdinalIgnoreCase) ? "slow" : "offline", "ג'ימייל לא ענה. בדוק שיש אינטרנט במחשב");
         }
         int status = o["s"]!.GetValue<int>();
         // Next: where the answer says to send a file on to.
@@ -207,13 +208,13 @@ internal sealed class GmailPage : IDisposable
 
     private async Task<string> Run(string js, int seconds, CancellationToken ct)
     {
-        var tab = _tab ?? throw new RemoteException("io", "הדפדפן שבמחשב נסגר");
+        var tab = _tab ?? throw new RemoteException("slow", "הדפדפן שבמחשב נסגר");
         try { return await tab.RunAsync(js, seconds).WaitAsync(ct); }
-        catch (TimeoutException) { throw new RemoteException("io", "הדפדפן שבמחשב לא ענה בזמן"); }
+        catch (TimeoutException) { throw new RemoteException("slow", "הדפדפן שבמחשב לא ענה בזמן"); }
         catch (Exception ex) when (ex is IOException or InvalidOperationException)
         {
             Log.Write("mail page: " + ex.Message);
-            throw new RemoteException("io", "הדפדפן שבמחשב הפסיק לענות. מנסה שוב");
+            throw new RemoteException("slow", "הדפדפן שבמחשב הפסיק לענות. מנסה שוב");
         }
     }
 

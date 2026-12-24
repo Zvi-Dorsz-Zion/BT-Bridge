@@ -80,9 +80,10 @@ namespace BtBridge.Core.GoogleChat
 
         /// <summary>
         /// What this side knows to do, told to the phone. 2: who has read, files, mentions, presence and status, hiding a chat, a new
-        /// chat, members, marking as unread, and a long upload in parts.
+        /// chat, members, marking as unread, and a long upload in parts. 3: the same message asked for again (the same "lid") isn't sent
+        /// twice, and a failure that will pass is told apart ("wait").
         /// </summary>
-        const int Version = 2;
+        const int Version = 3;
 
         public ChatService(AppChannel channel, Bridge bridge)
         {

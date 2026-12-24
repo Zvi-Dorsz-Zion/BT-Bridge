@@ -11,6 +11,8 @@ namespace BtBridge.Core.GoogleChat
         public readonly int Status;
         /// <summary>הסינון (נטפרי) חסם את הבקשה, ולא גוגל.</summary>
         public readonly bool Filtered;
+        /// <summary>הבקשה לא קיבלה תשובה בכלל. בדרך כלל אין לרגע אינטרנט במחשב.</summary>
+        public bool Offline;
         public GChatException(int status, string m, bool filtered = false) : base(m) { Status = status; Filtered = filtered; }
     }
 
@@ -433,6 +435,29 @@ namespace BtBridge.Core.GoogleChat
             }
             m = Call("create_message", WithHeader(Pb.M(1, Pb.M(4, Pb.TopicId(gid, thread)), 2, text, 3, ann, 4, localId, 7, info)));
             return ParseMessage(gid, Pb.F(m, 1), true, null);
+        }
+
+        /// <summary>
+        /// הודעה שניסינו לשלוח בלי לדעת איך זה נגמר: אם היא בכל זאת הגיעה לגוגל, מחזיר אותה. אחרת null.
+        /// גוגל מחזירה בכל הודעה את המזהה ששלחנו איתה (14). אם הוא חסר: לפי הטקסט, מהזמן since (מיליוניות שנייה).
+        /// </summary>
+        public Dictionary<string, object> FindSent(string gid, string thread, string localId, string text, long since)
+        {
+            var m = Call("list_topics", WithHeader(Pb.M(8, Pb.GroupId(gid), 2, 30, 5, new object[] { 3, 4 }, 6, 1000, 7, 30, 11, 2)));
+            bool reply = !string.IsNullOrEmpty(thread);
+            foreach (var tp in Pb.A(m, 1))
+            {
+                var reps = Pb.A(tp, 7);
+                for (int i = 0; i < reps.Length; i++)
+                {
+                    if (Pb.S(reps[i], 2, 1, 1) != SelfId) continue;
+                    string own = Pb.S(reps[i], 14), says = Pb.S(reps[i], 10).Trim();
+                    bool same = own.Length > 0 ? own == localId
+                        : reply == i > 0 && Pb.L(reps[i], 3) >= since && says == text.Trim() && (says.Length > 0 || Pb.A(reps[i], 11).Length > 0);
+                    if (same) return ParseMessage(gid, reps[i], i > 0, null);
+                }
+            }
+            return null;
         }
 
         public Dictionary<string, object> Edit(string gid, string thread, string msgId, string text, List<object> annotations)
