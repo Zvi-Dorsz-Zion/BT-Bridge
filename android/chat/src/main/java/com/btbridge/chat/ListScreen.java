@@ -144,6 +144,8 @@ abstract class ListScreen extends Activity {
                 name.setEllipsize(TextUtils.TruncateAt.END);
                 text.setMaxLines(2);
                 text.setEllipsize(TextUtils.TruncateAt.END);
+                time.setPadding(Th.dp(a, 8), 0, Th.dp(a, 8), 0);
+                Th.autoDir(text);   // כתובת מייל נקראת משמאל לימין
                 top.addView(name, Th.lp(0, -2, 1));
                 top.addView(time);
                 col.addView(top);

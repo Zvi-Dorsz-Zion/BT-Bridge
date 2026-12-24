@@ -291,7 +291,13 @@ public final class ChatActivity extends Activity implements Store.Listener, Chat
         inRow.addView(input, Th.lp(0, -2, 1));
         fmtBtn = smallIcon(Glyph.FORMAT, v -> setFmtOpen(!fmtOpen));
         inRow.addView(fmtBtn);
-        inRow.addView(smallIcon(Glyph.EMOJI, v -> emojiPicker()));
+        Glyph emoji = smallIcon(Glyph.EMOJI, v -> emojiPicker());
+        inRow.addView(emoji);
+        if (narrow()) {
+            // במסך של הג'לי (240) נשאר לטקסט מקום לשלוש אותיות. שם שני אלה נמצאים בתפריט של "+"
+            fmtBtn.setVisibility(View.GONE);
+            emoji.setVisibility(View.GONE);
+        }
         pill.addView(inRow, Th.lp(-1, -2));
         this.inRow = inRow;
         recRow = Th.row(this);
@@ -343,6 +349,8 @@ public final class ChatActivity extends Activity implements Store.Listener, Chat
         bindHeader();
         begin(b == null);
     }
+
+    private boolean narrow() { return getResources().getConfiguration().screenWidthDp < 320; }
 
     private String draftKey() { return thread == null ? gid : gid + "#" + thread; }
 
@@ -465,6 +473,7 @@ public final class ChatActivity extends Activity implements Store.Listener, Chat
         Sheet s = Sheet.create(this, null);
         s.item(Glyph.IMAGE, "תמונה", this::pickImage);
         s.item(Glyph.FILE, "קובץ", this::pickFile);
+        if (narrow()) s.item(Glyph.EMOJI, "אימוג'י", this::emojiPicker);
         s.item(Glyph.FORMAT, fmtOpen ? "הסתרת סרגל העיצוב" : "עיצוב טקסט", () -> setFmtOpen(!fmtOpen));
         s.show();
     }
@@ -1086,7 +1095,8 @@ public final class ChatActivity extends Activity implements Store.Listener, Chat
         if (older) loadingOlder = false; else opening = false;
         bindHeader();
         bindStatus(ChatLink.problem());
-        if (err != null && err.length() > 0 && !(chat != null && chat.blocked)) Toast.makeText(this, err, Toast.LENGTH_SHORT).show();
+        // מה שכבר כתוב בפס שלמעלה לא קופץ גם כהודעה
+        if (err != null && err.length() > 0 && ChatLink.problem() == null && !(chat != null && chat.blocked)) Toast.makeText(this, err, Toast.LENGTH_SHORT).show();
         adapter.notifyDataSetChanged();
     }
 
@@ -1272,9 +1282,15 @@ public final class ChatActivity extends Activity implements Store.Listener, Chat
             Object o = items.get(i);
             if (o instanceof Msg && id.equals(((Msg) o).id)) {
                 flash = id;
-                h.postDelayed(() -> { flash = ""; adapter.notifyDataSetChanged(); }, 1600);
+                // הרשימה נצמדת לסוף כשהתוכן משתנה. בזמן הקפיצה זה כבוי, אחרת היא חוזרת מיד למטה
+                list.setTranscriptMode(AbsListView.TRANSCRIPT_MODE_DISABLED);
                 adapter.notifyDataSetChanged();
                 list.setSelectionFromTop(i, Th.dp(this, 80));
+                h.postDelayed(() -> {
+                    flash = "";
+                    adapter.notifyDataSetChanged();
+                    list.setTranscriptMode(AbsListView.TRANSCRIPT_MODE_NORMAL);
+                }, 1600);
                 return;
             }
         }
