@@ -482,7 +482,7 @@ namespace BtBridge.Core.GoogleChat
                 if (t == "dm") SendLine(Json.Ser(Json.New("t", "dm", "u", Json.Str(d, "u"), "g", "", "err", err)));
                 if (t == "edit" || t == "del") SendLine(Json.Ser(Json.New("t", t == "edit" ? "edited" : "deleted", "g", g, "id", Json.Str(d, "id"), "ok", false, "err", err)));
                 if (t == "open" || t == "older") SendLine(Json.Ser(Json.New("t", "msgs", "g", g, "items", new object[0], "err", err, t == "older" ? "older" : "open", true)));
-                if (t == "info" || t == "members" || t == "me" || t == "newdm") SendLine(Json.Ser(Json.New("t", t, "g", g, "err", err)));
+                if (t == "info" || t == "members" || t == "me" || t == "me-set" || t == "newdm") SendLine(Json.Ser(Json.New("t", t == "me-set" ? "me" : t, "g", g, "err", err)));
                 if (t == "hide") SendLine(Json.Ser(Json.New("t", "hidden", "g", g, "ok", false, "err", err)));
                 if (t == "vid" || t == "vr") SendLine(Json.Ser(Json.New("t", t == "vid" ? "vinfo" : "vd", "id", Json.Str(d, "id"), "i", Json.Long(d, "i"), "off", Json.Long(d, "off"), "err", err)));
                 return;

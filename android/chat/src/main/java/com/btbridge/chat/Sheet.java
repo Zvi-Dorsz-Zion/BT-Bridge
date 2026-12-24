@@ -42,7 +42,11 @@ final class Sheet {
         ScrollView sv = new ScrollView(a);
         sv.addView(body);
         root.addView(sv);
-        d.setContentView(root);
+        // החלקה כלפי מטה סוגרת
+        Pull pull = new Pull(a, false, this::dismiss);
+        pull.setScroll(sv);
+        pull.addView(root, new android.widget.FrameLayout.LayoutParams(-1, -2));
+        d.setContentView(pull);
         Window w = d.getWindow();
         if (w != null) {
             w.setBackgroundDrawable(new ColorDrawable(0));
@@ -66,6 +70,27 @@ final class Sheet {
         t.setLineSpacing(0, 1.15f);
         body.addView(t);
         return this;
+    }
+
+    /** שדה לכתיבה, עם המקלדת. */
+    android.widget.EditText input(String hint, int type) {
+        android.widget.EditText t = new android.widget.EditText(a);
+        t.setHint(hint);
+        t.setHintTextColor(Th.HINT);
+        t.setTextColor(Th.TEXT);
+        t.setTextSize(16);
+        t.setInputType(type);
+        t.setSingleLine(true);
+        t.setBackgroundDrawable(Th.round(Th.SURFACE2, Th.dp(a, 12)));
+        t.setPadding(Th.dp(a, 14), Th.dp(a, 12), Th.dp(a, 14), Th.dp(a, 12));
+        Th.autoDir(t);
+        LinearLayout.LayoutParams p = Th.lp(-1, -2);
+        p.setMargins(Th.dp(a, 20), Th.dp(a, 4), Th.dp(a, 20), Th.dp(a, 10));
+        body.addView(t, p);
+        Window w = d.getWindow();
+        if (w != null) w.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_VISIBLE | WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
+        t.requestFocus();
+        return t;
     }
 
     Sheet item(int glyph, String label, Runnable r) { return item(glyph, label, Th.TEXT, false, r); }
@@ -92,5 +117,8 @@ final class Sheet {
 
     void show() { d.show(); }
 
-    void dismiss() { d.dismiss(); }
+    void dismiss() {
+        // המסך שמתחת אולי כבר נסגר בינתיים
+        try { d.dismiss(); } catch (IllegalArgumentException ignored) { }
+    }
 }

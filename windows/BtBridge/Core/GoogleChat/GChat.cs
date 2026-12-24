@@ -393,7 +393,7 @@ namespace BtBridge.Core.GoogleChat
             return list;
         }
 
-        /// <summary>אזכורים (@) לשליחה, מתוך [[התחלה, אורך, משתמש], …] שהטלפון שולח.</summary>
+        /// <summary>אזכורים (@) לשליחה, מתוך [[התחלה, אורך, משתמש, סוג], …] שהטלפון שולח. סוג 4 = כולם, בלי משתמש.</summary>
         public static List<object> MentionAnnotations(object mentions)
         {
             var list = new List<object>();
@@ -403,8 +403,10 @@ namespace BtBridge.Core.GoogleChat
                 if (f == null || f.Length < 3) continue;
                 long s = Convert.ToInt64(f[0]), l = Convert.ToInt64(f[1]);
                 string id = Convert.ToString(f[2], CultureInfo.InvariantCulture);
-                // Annotation: 1 סוג (6 = אזכור), 5 = {1 המשתמש, 2 סוג האזכור (3 = אדם)}
-                if (l > 0 && !string.IsNullOrEmpty(id)) list.Add(Pb.M(1, 6, 2, s, 3, l, 5, Pb.M(1, new object[] { id }, 2, 3), 20, 3));
+                bool everyone = f.Length > 3 && Convert.ToInt64(f[3]) == 4;
+                if (l <= 0 || string.IsNullOrEmpty(id) && !everyone) continue;
+                // Annotation: 1 סוג (6 = אזכור), 5 = {1 המשתמש, 2 סוג האזכור (3 = אדם, 4 = כולם)}
+                list.Add(Pb.M(1, 6, 2, s, 3, l, 5, everyone ? Pb.M(2, 4) : Pb.M(1, new object[] { id }, 2, 3), 20, 3));
             }
             return list;
         }

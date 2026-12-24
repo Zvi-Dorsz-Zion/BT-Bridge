@@ -42,7 +42,7 @@ import com.btbridge.chat.Model.Chat;
 import com.btbridge.chat.Model.Msg;
 
 /** מסך צ'אט (או שרשור בתוך מרחב): בועות הודעה, תגובות, תמונות ושליחה. */
-public final class ChatActivity extends Activity implements Store.Listener, ChatLink.Listener, ChatLink.LoadCallback {
+public final class ChatActivity extends Activity implements Store.Listener, ChatLink.Listener, ChatLink.LoadCallback, Vid.Listener {
     static volatile String visibleGid;
     private static final String[] QUICK = {"👍", "❤️", "😂", "🙏", "💯", "😮", "😢", "🔥", "✅"};
     private Msg quoting;                 // ההודעה שמצטטים בתשובה (אחרי החלקה)
@@ -51,7 +51,14 @@ public final class ChatActivity extends Activity implements Store.Listener, Chat
     private long unreadSince = -1;       // מאיזה זמן להציג את הקו "הודעות שלא נקראו"
     private Glyph qIcon, fmtBtn;
     private Msg editing;                 // הודעה שלי בעריכה
-    private java.io.File attachment;     // תמונה מצורפת לשליחה
+    private java.io.File attachment;     // תמונה או קובץ מצורפים לשליחה
+    private String attachName = "", attachCt = "";   // רק בקובץ. בתמונה ריקים
+    private TextView attachText;
+    private MentionBox mentionBox;
+    private View toEnd;                  // הכפתור שקופץ להודעה האחרונה
+    private String flash = "", jumpId;   // הודעה שקפצו אליה, מודגשת לרגע
+    /** מי הגיע עד איזו הודעה: מזהה הודעה ← המשתמשים שזו האחרונה שקראו. */
+    private final java.util.Map<String, List<String>> readUpTo = new java.util.HashMap<>();
     private LinearLayout attachBar, fmtBar;
     private View fmtDivider;
     private ImageView attachThumb;
@@ -82,6 +89,7 @@ public final class ChatActivity extends Activity implements Store.Listener, Chat
         getWindow().setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
         gid = getIntent().getStringExtra("g");
         thread = getIntent().getStringExtra("th");
+        jumpId = b == null ? getIntent().getStringExtra("at") : null;
         if (gid == null) { finish(); return; }
         chat = Store.get(this).chat(gid);
         unreadSince = chat != null && chat.hasUnread() && thread == null ? chat.lastRead : Long.MAX_VALUE;
@@ -114,8 +122,8 @@ public final class ChatActivity extends Activity implements Store.Listener, Chat
         bar.addView(tcol, Th.lp(0, -2, 1));
         if (thread == null) {
             // לחיצה על השם או על התמונה של מרחב: התיאור והכללים שלו
-            tcol.setOnClickListener(v -> roomInfo());
-            if (headAv != null) headAv.setOnClickListener(v -> roomInfo());
+            tcol.setOnClickListener(v -> { if (chat != null && chat.dm) chatMenu(); else roomInfo(); });
+            if (headAv != null) headAv.setOnClickListener(v -> { if (chat != null && chat.dm) chatMenu(); else roomInfo(); });
         }
         bell = Th.iconButton(this, Glyph.MORE, Th.SUB, v -> chatMenu());
         bar.addView(bell);
@@ -146,9 +154,22 @@ public final class ChatActivity extends Activity implements Store.Listener, Chat
                 boolean top = first == 0 && total > visible;
                 if (top && !atTop) maybeLoadOlder();
                 atTop = top;
+                if (toEnd != null) toEnd.setVisibility(total > 0 && first + visible < total - 2 ? View.VISIBLE : View.GONE);
             }
         });
-        root.addView(list, Th.lp(-1, 0, 1));
+        FrameLayout listBox = new FrameLayout(this);
+        listBox.addView(list, new FrameLayout.LayoutParams(-1, -1));
+        Glyph end = Th.iconButton(this, Glyph.DOWN, Th.PRIMARY, v -> list.setSelection(items.size() - 1));
+        end.setContentDescription("להודעה האחרונה");
+        end.setBackgroundDrawable(Th.press(Th.round(Th.CARD, Th.dp(this, 20), Th.OUTLINE, 1), Th.round(Th.SURFACE2, Th.dp(this, 20))));
+        int ep = Th.dp(this, 10);
+        end.setPadding(ep, ep, ep, ep);
+        FrameLayout.LayoutParams el = new FrameLayout.LayoutParams(Th.dp(this, 40), Th.dp(this, 40), Gravity.BOTTOM | Gravity.LEFT);
+        el.setMargins(Th.dp(this, 12), 0, 0, Th.dp(this, 10));
+        end.setVisibility(View.GONE);
+        toEnd = end;
+        listBox.addView(end, el);
+        root.addView(listBox, Th.lp(-1, 0, 1));
 
         // פס ציטוט / עריכה: מעל שורת הכתיבה
         quoteBar = Th.row(this);
@@ -180,10 +201,15 @@ public final class ChatActivity extends Activity implements Store.Listener, Chat
         attachThumb = new ImageView(this);
         attachThumb.setScaleType(ImageView.ScaleType.CENTER_CROP);
         attachBar.addView(attachThumb, Th.lp(Th.dp(this, 56), Th.dp(this, 56)));
-        TextView at = Th.text(this, "תמונה מצורפת · אפשר להוסיף טקסט", 13.5f, Th.SUB, false);
-        at.setPadding(Th.dp(this, 12), 0, Th.dp(this, 12), 0);
-        attachBar.addView(at, Th.lp(0, -2, 1));
-        attachBar.addView(Th.iconButton(this, Glyph.CLOSE, Th.SUB, v -> setAttachment(null)));
+        attachText = Th.text(this, "", 13.5f, Th.SUB, false);
+        attachText.setMaxLines(2);
+        attachText.setEllipsize(TextUtils.TruncateAt.MIDDLE);
+        attachText.setPadding(Th.dp(this, 12), 0, Th.dp(this, 12), 0);
+        attachBar.addView(attachText, Th.lp(0, -2, 1));
+        attachBar.addView(Th.iconButton(this, Glyph.CLOSE, Th.SUB, v -> {
+            if (attachment != null) attachment.delete();   // העותק שלנו, לא המקור
+            setAttachment(null);
+        }));
         attachBar.setVisibility(View.GONE);
         root.addView(attachBar, Th.lp(-1, -2));
 
@@ -286,7 +312,8 @@ public final class ChatActivity extends Activity implements Store.Listener, Chat
         comp.addView(pill, Th.lp(0, -2, 1));
 
         // מחוץ לבועה: תמונה, ומיקרופון שהופך לחץ שליחה כשיש טקסט
-        Glyph img = smallIcon(Glyph.IMAGE, v -> pickImage());
+        Glyph img = smallIcon(Glyph.PLUS, v -> plusMenu());
+        img.setContentDescription("צירוף");
         ((LinearLayout.LayoutParams) img.getLayoutParams()).setMargins(Th.dp(this, 2), 0, 0, Th.dp(this, 4));
         comp.addView(img);
         sendBtn = new FrameLayout(this);
@@ -303,15 +330,47 @@ public final class ChatActivity extends Activity implements Store.Listener, Chat
         LinearLayout.LayoutParams sbp = Th.lp(Th.dp(this, 44), Th.dp(this, 44));
         sbp.setMargins(0, 0, Th.dp(this, 2), Th.dp(this, 2));
         comp.addView(sendBtn, sbp);
+        mentionBox = new MentionBox(this, input, gid);
+        root.addView(mentionBox, Th.lp(-1, -2));
         root.addView(comp);
         input.addTextChangedListener(new TextWatcher() {
             public void beforeTextChanged(CharSequence s, int a, int b2, int c) { }
             public void onTextChanged(CharSequence s, int a, int b2, int c) { }
-            public void afterTextChanged(Editable s) { updateSend(); updateFmt(); }
+            public void afterTextChanged(Editable s) { updateSend(); updateFmt(); mentionBox.update(); }
         });
         updateSend();
         setContentView(root);
         bindHeader();
+        begin(b == null);
+    }
+
+    private String draftKey() { return thread == null ? gid : gid + "#" + thread; }
+
+    /** מה שמחכה בשורת הכתיבה: משהו שהועבר או שותף לכאן, או הטיוטה. */
+    private void begin(boolean fresh) {
+        // כשהמסך נבנה מחדש (למשל החלפת ערכת צבעים), מה שנכתב כבר נשמר כטיוטה
+        String text = fresh ? getIntent().getStringExtra("text") : null, file = fresh ? getIntent().getStringExtra("file") : null;
+        if (text == null || text.length() == 0) {
+            String d = Prefs.draft(this, draftKey());
+            if (d.length() > 0) { input.setText(d); input.setSelection(input.length()); }
+        } else {
+            JSONArray f = null;
+            try { f = new JSONArray(getIntent().getStringExtra("fmt")); } catch (Exception ignored) { }
+            input.setText(Rich.editable(text, f));
+            input.setSelection(input.length());
+        }
+        if (file == null) return;
+        String ct = getIntent().getStringExtra("ct"), name = getIntent().getStringExtra("name");
+        java.io.File src = new java.io.File(file);
+        new Thread(() -> {
+            boolean img = ct != null && ct.startsWith("image/");
+            java.io.File f = img ? prepareImage(android.net.Uri.fromFile(src)) : Outbox.again(this, src);
+            runOnUiThread(() -> {
+                if (f == null) Toast.makeText(this, "לא ניתן לפתוח את הקובץ", Toast.LENGTH_LONG).show();
+                else if (img) setAttachment(f);
+                else setAttachment(f, name == null ? "קובץ" : name, ct == null ? "" : ct);
+            });
+        }, "prepare-file").start();
     }
 
     /** שורת הכתיבה: מעדכנת את מצב כפתורי העיצוב כשהסמן זז. */
@@ -376,8 +435,17 @@ public final class ChatActivity extends Activity implements Store.Listener, Chat
             "👍", "👎", "👏", "🙏", "💪", "👌", "✌️", "🤝", "❤️", "💙", "💯", "🔥", "✅", "❌", "⭐", "🎉",
             "😴", "🤗", "😇", "🙂", "😬", "🤩", "👀", "🌹"};
 
+    private interface Emoji { void picked(String e); }
+
     /** בחירת אימוג'י: נכנס למקום הסמן. הגיליון נשאר פתוח כדי לבחור כמה. */
     private void emojiPicker() {
+        emojiSheet(e -> {
+            int st = Math.max(0, input.getSelectionStart()), en = Math.max(0, input.getSelectionEnd());
+            input.getText().replace(Math.min(st, en), Math.max(st, en), e);
+        }, false);
+    }
+
+    private void emojiSheet(Emoji to, boolean once) {
         Sheet s = Sheet.create(this, null);
         Flow grid = new Flow(this);
         Th.rtl(grid);
@@ -385,25 +453,31 @@ public final class ChatActivity extends Activity implements Store.Listener, Chat
         for (String e : EMOJIS) {
             TextView t = Th.center(Th.text(this, e, 24, Th.TEXT, false));
             t.setBackgroundDrawable(Th.ripple(Th.dp(this, 22)));
-            t.setOnClickListener(v -> {
-                int st = Math.max(0, input.getSelectionStart()), en = Math.max(0, input.getSelectionEnd());
-                input.getText().replace(Math.min(st, en), Math.max(st, en), e);
-            });
+            t.setOnClickListener(v -> { if (once) s.dismiss(); to.picked(e); });
             grid.addView(t, new ViewGroup.LayoutParams(Th.dp(this, 44), Th.dp(this, 44)));
         }
         s.view(grid);
         s.show();
     }
 
-    /** הכפתור "+": צירוף תמונה ועיצוב טקסט. */
+    /** הכפתור "+": צירוף תמונה או קובץ, ועיצוב טקסט. */
     private void plusMenu() {
         Sheet s = Sheet.create(this, null);
-        s.item(Glyph.IMAGE, "תמונה מהטלפון", this::pickImage);
+        s.item(Glyph.IMAGE, "תמונה", this::pickImage);
+        s.item(Glyph.FILE, "קובץ", this::pickFile);
         s.item(Glyph.FORMAT, fmtOpen ? "הסתרת סרגל העיצוב" : "עיצוב טקסט", () -> setFmtOpen(!fmtOpen));
         s.show();
     }
 
-    private static final int PICK = 7;
+    private static final int PICK = 7, PICK_FILE = 11;
+
+    /** קובץ מכל סוג, כמו שהוא. */
+    private void pickFile() {
+        if (editing != null) { Toast.makeText(this, "אי אפשר לצרף קובץ בעריכה", Toast.LENGTH_SHORT).show(); return; }
+        Intent i = new Intent(Intent.ACTION_GET_CONTENT).setType("*/*").addCategory(Intent.CATEGORY_OPENABLE);
+        try { startActivityForResult(Intent.createChooser(i, "בחירת קובץ"), PICK_FILE); }
+        catch (Exception e) { Toast.makeText(this, "אין בטלפון אפליקציה לבחירת קבצים", Toast.LENGTH_LONG).show(); }
+    }
 
     private void pickImage() {
         if (editing != null) { Toast.makeText(this, "אי אפשר לצרף תמונה בעריכה", Toast.LENGTH_SHORT).show(); return; }
@@ -427,6 +501,18 @@ public final class ChatActivity extends Activity implements Store.Listener, Chat
             // חזרה ממסך מלא: הסרטון ממשיך בצ'אט מאותו מקום
             if (inlineVideo != null && data != null && inlineVideo.key().equals(data.getStringExtra("key")))
                 inlineVideo.resumeAt(data.getIntExtra("pos", 0), data.getBooleanExtra("play", false));
+            return;
+        }
+        if (req == PICK_FILE && res == RESULT_OK && data != null && data.getData() != null) {
+            final android.net.Uri from = data.getData();
+            Toast.makeText(this, "מכין את הקובץ…", Toast.LENGTH_SHORT).show();
+            new Thread(() -> {
+                String[] got = Outbox.copy(this, from);
+                runOnUiThread(() -> {
+                    if (got[0] == null) Toast.makeText(this, got[1], Toast.LENGTH_LONG).show();
+                    else setAttachment(new java.io.File(got[0]), got[1], got[2]);
+                });
+            }, "prepare-file").start();
             return;
         }
         if (req != PICK || res != RESULT_OK || data == null || data.getData() == null) return;
@@ -473,10 +559,17 @@ public final class ChatActivity extends Activity implements Store.Listener, Chat
         }
     }
 
-    private void setAttachment(java.io.File f) {
+    private void setAttachment(java.io.File f) { setAttachment(f, "", ""); }
+
+    /** name ו-ct ריקים = תמונה. */
+    private void setAttachment(java.io.File f, String name, String ct) {
         attachment = f;
+        attachName = name;
+        attachCt = ct;
         attachBar.setVisibility(f == null ? View.GONE : View.VISIBLE);
-        if (f != null) {
+        attachThumb.setVisibility(name.length() == 0 ? View.VISIBLE : View.GONE);
+        attachText.setText(name.length() == 0 ? "תמונה מצורפת · אפשר להוסיף טקסט" : "📎 " + name + (f == null ? "" : " · " + Fmt.size(f.length())));
+        if (f != null && name.length() == 0) {
             android.graphics.BitmapFactory.Options o = new android.graphics.BitmapFactory.Options();
             o.inSampleSize = 8;
             attachThumb.setImageBitmap(android.graphics.BitmapFactory.decodeFile(f.getPath(), o));
@@ -494,7 +587,7 @@ public final class ChatActivity extends Activity implements Store.Listener, Chat
             quoteBarName.setText("עריכת הודעה");
             quoteBarText.setText(m.preview());
             quoteBar.setVisibility(View.VISIBLE);
-            input.setText(Rich.editable(m.text, m.f));
+            input.setText(Rich.withMentions(Rich.editable(m.text, m.f), m.mn, "", true));
             input.setSelection(input.length());
             input.requestFocus();
             android.view.inputmethod.InputMethodManager im = (android.view.inputmethod.InputMethodManager) getSystemService(INPUT_METHOD_SERVICE);
@@ -516,18 +609,112 @@ public final class ChatActivity extends Activity implements Store.Listener, Chat
         } else {
             titleView.setText(name);
             if (headAv != null && chat != null) headAv.set(name, st.chatAvatar(chat), !chat.dm, chat.dm ? "" : chat.em);
-            String sub = chat == null || chat.dm ? "" : "מרחב · לפרטים ולכללים";
+            String sub = chat == null ? "" : chat.dm ? personLine() : "מרחב · לפרטים ולחברים";
+            if (headAv != null && chat != null && chat.dm && chat.users.length == 1) headAv.setPresence(Store.presenceOf(chat.users[0]), Th.BG);
             subView.setText(sub);
             subView.setVisibility(sub.length() > 0 ? View.VISIBLE : View.GONE);
         }
     }
 
-    private void toggleMute() {
-        boolean muted = !Prefs.muted(this, gid);
-        Prefs.setMuted(this, gid, muted);
-        bindHeader();
-        Toast.makeText(this, muted ? "ההתראות מהצ'אט הזה הושתקו" : "ההתראות מהצ'אט הזה פעילות", Toast.LENGTH_SHORT).show();
+    /** בצ'אט אישי, מתחת לשם: הסטטוס שכתב, או אם הוא פעיל עכשיו. */
+    private String personLine() {
+        JSONObject o = chat.users.length == 1 ? Store.presence.get(chat.users[0]) : null;
+        if (o == null) return "";
+        String text = (o.optString("se") + " " + o.optString("st")).trim();
+        int p = Store.presenceOf(chat.users[0]);
+        String now = p == 1 ? "פעיל/ה עכשיו" : p == 2 ? "לא להפריע" : "";
+        return text.length() == 0 ? now : now.length() == 0 ? text : now + " · " + text;
     }
+
+    // ---------------------------------------------------------------- מי קרא
+
+    /** מחשב ליד איזו הודעה עומדת התמונה של כל אחד: ההודעה האחרונה שהוא קרא, כמו בגוגל צ'אט. */
+    private void placeReaders() {
+        readUpTo.clear();
+        if (thread != null || chat == null || chat.readers == null) return;
+        for (int i = 0; i < chat.readers.length(); i++) {
+            JSONArray r = chat.readers.optJSONArray(i);
+            if (r == null) continue;
+            String user = r.optString(0);
+            long until = r.optLong(1);
+            Msg last = null;
+            for (Object o : items) if (o instanceof Msg && ((Msg) o).id.length() > 0 && ((Msg) o).time <= until) last = (Msg) o;
+            // ליד הודעה שהוא עצמו כתב אין מה להראות
+            if (last == null || user.equals(last.s)) continue;
+            List<String> l = readUpTo.get(last.id);
+            if (l == null) readUpTo.put(last.id, l = new ArrayList<>());
+            l.add(user);
+        }
+    }
+
+    /** מי קרא את ההודעה הזו, ומי עוד לא (כשידוע מי נמצא בצ'אט). */
+    private void whoRead(Msg m) {
+        Store st = Store.get(this);
+        java.util.Set<String> yes = new java.util.LinkedHashSet<>(), no = new java.util.LinkedHashSet<>();
+        for (int i = 0; chat != null && chat.readers != null && i < chat.readers.length(); i++) {
+            JSONArray r = chat.readers.optJSONArray(i);
+            if (r != null && !r.optString(0).equals(m.s)) (r.optLong(1) >= m.time ? yes : no).add(r.optString(0));
+        }
+        if (chat != null) for (String u : chat.users) if (!yes.contains(u) && !u.equals(m.s) && !u.equals(chat.acc())) no.add(u);
+        Sheet s = Sheet.create(this, yes.isEmpty() ? "עוד לא נקראה" : "קראו את ההודעה");
+        for (String u : yes) s.view(person(u, st));
+        if (!no.isEmpty() && !yes.isEmpty()) {
+            TextView t = Th.text(this, "עוד לא קראו", 14, Th.PRIMARY, true);
+            t.setPadding(Th.dp(this, 24), Th.dp(this, 14), Th.dp(this, 24), Th.dp(this, 4));
+            s.view(t);
+        }
+        for (String u : no) s.view(person(u, st));
+        if (yes.isEmpty() && no.isEmpty()) s.text("גוגל צ'אט לא מציג בצ'אט הזה מי קרא.");
+        s.show();
+    }
+
+    private View person(String user, Store st) {
+        LinearLayout row = Th.row(this);
+        row.setPadding(Th.dp(this, 24), Th.dp(this, 6), Th.dp(this, 24), Th.dp(this, 6));
+        AvatarView av = new AvatarView(this);
+        String n = st.userName(user);
+        av.set(n, st.userAvatar(user), false);
+        av.setPresence(Store.presenceOf(user), Th.SURFACE);
+        row.addView(av, Th.lp(Th.dp(this, 32), Th.dp(this, 32)));
+        TextView t = Th.text(this, n.length() > 0 ? n : "משתתף", 15.5f, Th.TEXT, false);
+        t.setPadding(Th.dp(this, 14), 0, Th.dp(this, 14), 0);
+        row.addView(t, Th.lp(0, -2, 1));
+        return row;
+    }
+
+    // כל עוד הצ'אט פתוח: מי קרא, ומי פעיל. בקשות קטנות, והמחשב עונה על "מי קרא" רק כשמשהו השתנה
+    private static final long LIVE_DM = 10000, LIVE_ROOM = 25000, LIVE_PRESENCE = 60000;
+    private long presenceAt;
+    private final Runnable liveTick = new Runnable() {
+        @Override
+        public void run() {
+            boolean dm = chat != null && chat.dm;
+            if (gid.equals(visibleGid) && chat != null && !chat.blocked && ChatLink.ready(ChatActivity.this, gid)) {
+                if (thread == null && someoneMissing()) ChatLink.readers(gid);
+                if (dm && System.currentTimeMillis() - presenceAt > LIVE_PRESENCE) {
+                    presenceAt = System.currentTimeMillis();
+                    ChatLink.presence(gid, java.util.Arrays.asList(chat.users));
+                }
+            }
+            h.postDelayed(this, dm ? LIVE_DM : LIVE_ROOM);
+        }
+    };
+
+    /** האם עוד לא כולם קראו את ההודעה האחרונה. בצ'אט אישי, אחרי שהשני קרא, אין מה לשאול. */
+    private boolean someoneMissing() {
+        Msg last = null;
+        for (Object o : items) if (o instanceof Msg && ((Msg) o).id.length() > 0) last = (Msg) o;
+        if (last == null) return false;
+        if (!chat.dm || chat.users.length == 0) return true;
+        int read = last.me ? 0 : 1;   // מי שכתב אותה קרא אותה
+        for (int i = 0; chat.readers != null && i < chat.readers.length(); i++) {
+            JSONArray r = chat.readers.optJSONArray(i);
+            if (r != null && r.optLong(1) >= last.time && !r.optString(0).equals(last.s)) read++;
+        }
+        return read < chat.users.length;
+    }
+
+    // ---------------------------------------------------------------- פרטים ותפריט
 
     /** פרטי המרחב: התיאור והכללים (מה שמופיע בגוגל צ'אט ב"פרטי המרחב"). נשמרים בנגן לצפייה בלי חיבור. */
     private void roomInfo() {
@@ -539,6 +726,22 @@ public final class ChatActivity extends Activity implements Store.Listener, Chat
         boolean asked = ChatLink.connected() && ChatLink.requestInfo(gid);
         fillRoomInfo(box, c, asked ? "loading" : null);
         s.view(box);
+        LinearLayout members = Th.col(this);
+        s.view(members);
+        ChatLink.ask("members", gid, o -> {
+            JSONArray u = o.optJSONArray("u");
+            if (u == null || u.length() == 0 || isFinishing()) return;
+            int n = Math.max(u.length(), o.optInt("all"));
+            TextView t = Th.text(this, "חברים (" + n + ")", 14, Th.PRIMARY, true);
+            t.setPadding(Th.dp(this, 24), Th.dp(this, 10), Th.dp(this, 24), Th.dp(this, 4));
+            members.addView(t);
+            for (int i = 0; i < Math.min(u.length(), 60); i++) members.addView(person(u.optString(i), Store.get(this)));
+            if (n > 60) {
+                TextView more = Th.text(this, "ועוד " + (n - 60), 13.5f, Th.SUB, false);
+                more.setPadding(Th.dp(this, 24), Th.dp(this, 6), Th.dp(this, 24), Th.dp(this, 8));
+                members.addView(more);
+            }
+        });
         if (asked) ChatLink.infoCallback = (g, err) -> {
             if (!g.equals(gid)) return;
             Chat cc = Store.get(this).chat(gid);
@@ -608,12 +811,13 @@ public final class ChatActivity extends Activity implements Store.Listener, Chat
         s.show();
     }
 
-    /** התפריט שבפינה: פרטי המרחב, השתקה וטעינה מחדש. */
+    /** התפריט שבפינה: פרטי המרחב, חיפוש, קבצים, הפעולות על הצ'אט וטעינה מחדש. */
     private void chatMenu() {
-        boolean muted = Prefs.muted(this, gid);
         Sheet s = Sheet.create(this, null);
-        if (chat != null && !chat.dm) s.item(Glyph.INFO, "פרטי המרחב והכללים", this::roomInfo);
-        s.item(muted ? Glyph.BELL : Glyph.BELL_OFF, muted ? "ביטול ההשתקה" : "השתקת ההתראות", this::toggleMute);
+        if (chat != null && !chat.dm) s.item(Glyph.INFO, "פרטי המרחב והחברים", this::roomInfo);
+        s.item(Glyph.SEARCH, "חיפוש בשיחה", () -> FindActivity.open(this, FindActivity.TEXT, gid, null));
+        s.item(Glyph.IMAGE, "קבצים ותמונות", () -> FindActivity.open(this, FindActivity.FILES, gid, null));
+        if (chat != null) ChatActions.add(s, this, chat, this::bindHeader, this::finish);
         s.item(Glyph.REFRESH, "רענון ההודעות", () -> {
             if (ChatLink.connected()) { opening = true; ChatLink.open(gid); adapter.notifyDataSetChanged(); }
             else Toast.makeText(this, "אין חיבור למחשב", Toast.LENGTH_SHORT).show();
@@ -648,9 +852,13 @@ public final class ChatActivity extends Activity implements Store.Listener, Chat
         ChatLink.listener = this;
         ChatLink.loadCallback = this;
         Notifier.cancel(this, gid);
+        Vid.addListener(this);
         reload(true);
+        if (jumpId != null) { String to = jumpId; jumpId = null; list.post(() -> jumpTo(to)); }
         onLinkChanged();
         if (ChatLink.connected()) { opening = true; ChatLink.open(gid); }
+        h.removeCallbacks(liveTick);
+        h.postDelayed(liveTick, 1500);
         markReadSoon();
         h.removeCallbacks(checkTick);
         h.postDelayed(checkTick, CHECK_EVERY);
@@ -670,6 +878,10 @@ public final class ChatActivity extends Activity implements Store.Listener, Chat
     protected void onPause() {
         super.onPause();
         h.removeCallbacks(checkTick);
+        h.removeCallbacks(liveTick);
+        Vid.removeListener(this);
+        // הודעה בעריכה היא לא טיוטה: היא כבר נשלחה
+        if (gid != null && input != null && editing == null) Prefs.setDraft(this, draftKey(), input.getText().toString());
         if (ChatLink.infoCallback != null) ChatLink.infoCallback = null;
         if (gid != null && gid.equals(visibleGid)) visibleGid = null;
         if (Store.listener == this) Store.listener = null;
@@ -812,7 +1024,6 @@ public final class ChatActivity extends Activity implements Store.Listener, Chat
         ChatLink.sendVoice(this, gid, recFile, dur, waveOf(recLevels), thread, quoting);
         setQuote(null);
         list.setSelection(items.size() - 1);
-        if (!ChatLink.connected()) Toast.makeText(this, "אין חיבור למחשב — ההודעה תסומן כלא נשלחה", Toast.LENGTH_SHORT).show();
     }
 
     /** גל קול: עד 40 עמודות, בסולם 0–31 (כמו בהקלטות של גוגל צ'אט). */
@@ -842,6 +1053,7 @@ public final class ChatActivity extends Activity implements Store.Listener, Chat
         if ("*img".equals(g)) { adapter.notifyDataSetChanged(); if (headAv != null) headAv.refresh(); return; }
         if (g == null) { bindHeader(); return; }
         if (!g.equals(gid)) return;
+        if (Store.get(this).chat(gid) == null) return;   // הוסתר עכשיו
         reload(false);
         markReadSoon();
     }
@@ -849,16 +1061,28 @@ public final class ChatActivity extends Activity implements Store.Listener, Chat
     @Override
     public void onLinkChanged() {
         String msg = ChatLink.problem();
-        status.setVisibility(msg == null ? View.GONE : View.VISIBLE);
-        if (msg != null) status.setText(msg);
+        bindStatus(msg);
         if (msg == null && !opening) { opening = true; ChatLink.open(gid); }
     }
+
+    /** הפס שמתחת לכותרת: מה מפריע בחיבור, או שהצ'אט הזה עצמו לא נפתח. */
+    private void bindStatus(String msg) {
+        if (msg == null && chat != null && chat.blocked) msg = "הצ'אט הזה לא נפתח במחשב. ייתכן שהוא חסום בסינון האינטרנט";
+        status.setVisibility(msg == null ? View.GONE : View.VISIBLE);
+        if (msg != null) status.setText(msg);
+    }
+
+    /** קובץ שיורד: מעדכנים את האחוזים בכרטיס שלו. */
+    @Override
+    public void videoChanged(Vid.Entry e) { if (e.i >= FileCard.BASE) adapter.notifyDataSetChanged(); }
 
     @Override
     public void loaded(String g, boolean older, boolean more, String err) {
         if (!g.equals(gid)) return;
         if (older) loadingOlder = false; else opening = false;
-        if (err != null && err.length() > 0) Toast.makeText(this, err, Toast.LENGTH_SHORT).show();
+        bindHeader();
+        bindStatus(ChatLink.problem());
+        if (err != null && err.length() > 0 && !(chat != null && chat.blocked)) Toast.makeText(this, err, Toast.LENGTH_SHORT).show();
         adapter.notifyDataSetChanged();
     }
 
@@ -886,6 +1110,7 @@ public final class ChatActivity extends Activity implements Store.Listener, Chat
 
     private void markReadSoon() {
         h.removeCallbacks(markRead);
+        if (!Prefs.autoRead(this)) return;
         h.postDelayed(markRead, 700);
     }
 
@@ -911,6 +1136,8 @@ public final class ChatActivity extends Activity implements Store.Listener, Chat
             if (!newShown && !m.me && !m.sys && m.id.length() > 0 && m.time > unreadSince) { items.add("new"); newShown = true; }
             items.add(m);
         }
+        chat = Store.get(this).chat(gid);
+        placeReaders();
         adapter.notifyDataSetChanged();
         if (first || atBottom) list.setSelection(items.size() - 1);
     }
@@ -935,23 +1162,25 @@ public final class ChatActivity extends Activity implements Store.Listener, Chat
         int lead = 0;
         while (lead < raw.length() && Character.isWhitespace(raw.charAt(lead))) lead++;
         String text = raw.trim();
-        JSONArray f = Rich.extract(e, lead, text.length());
+        JSONArray f = Rich.extract(e, lead, text.length()), mn = Rich.mentions(e, lead, text.length());
         if (editing != null) {
             if (text.length() == 0) { Toast.makeText(this, "אי אפשר לשמור הודעה ריקה", Toast.LENGTH_SHORT).show(); return; }
-            if (!ChatLink.edit(this, editing, text, f)) { Toast.makeText(this, "אין חיבור למחשב", Toast.LENGTH_SHORT).show(); return; }
+            if (!ChatLink.edit(this, editing, text, f, mn)) { Toast.makeText(this, "אין חיבור למחשב", Toast.LENGTH_SHORT).show(); return; }
             setEditing(null);
             input.setText("");
             return;
         }
         if (text.length() == 0 && attachment == null) return;
         java.io.File img = attachment;
+        String name = attachName, ct = attachCt;
         input.setText("");
+        Prefs.setDraft(this, draftKey(), "");
         Rich.clearEmpty(input.getText());
         setAttachment(null);
-        ChatLink.sendMessage(this, gid, text, thread, quoting, f, img);
+        if (img != null && name.length() > 0) ChatLink.sendFile(this, gid, img, name, ct, text, thread, quoting, f, mn);
+        else ChatLink.sendMessage(this, gid, text, thread, quoting, f, mn, img);
         setQuote(null);
         list.setSelection(items.size() - 1);
-        if (!ChatLink.connected()) Toast.makeText(this, "אין חיבור למחשב — ההודעה תסומן כלא נשלחה", Toast.LENGTH_SHORT).show();
     }
 
     private void confirmDelete(Msg m) {
@@ -983,6 +1212,16 @@ public final class ChatActivity extends Activity implements Store.Listener, Chat
                 p.setMargins(Th.dp(this, 3), 0, Th.dp(this, 3), 0);
                 row.addView(t, p);
             }
+            // כל שאר האימוג'ים
+            Glyph all = new Glyph(this, Glyph.PLUS, Th.SUB);
+            int allPad = Th.dp(this, 10);
+            all.setPadding(allPad, allPad, allPad, allPad);
+            all.setContentDescription("עוד אימוג'ים");
+            all.setBackgroundDrawable(Th.press(Th.round(Th.SURFACE2, Th.dp(this, 20)), Th.round(Th.OUTLINE, Th.dp(this, 20))));
+            all.setOnClickListener(v -> { fs.dismiss(); emojiSheet(e -> react(m, e), true); });
+            LinearLayout.LayoutParams allLp = Th.lp(Th.dp(this, 40), Th.dp(this, 40));
+            allLp.setMargins(Th.dp(this, 3), 0, Th.dp(this, 3), 0);
+            row.addView(all, allLp);
             android.widget.HorizontalScrollView hs = new android.widget.HorizontalScrollView(this);
             hs.setHorizontalScrollBarEnabled(false);
             Th.rtl(hs);
@@ -995,6 +1234,15 @@ public final class ChatActivity extends Activity implements Store.Listener, Chat
         if (real && thread == null && chat != null && !chat.dm)
             s.item(Glyph.THREAD, "הוספת תשובה לשרשור", () -> openThread(m));
         if (real) s.item(Glyph.REPLY, "ציטוט בתשובה", () -> setQuote(m));
+        if (real && (m.text.length() > 0 || m.images() + m.files() > 0)) s.item(Glyph.FORWARD, "העברה", () -> PickActivity.forward(this, m));
+        if (real) {
+            boolean star = Stars.has(this, m.id);
+            s.item(star ? Glyph.STAR_FILL : Glyph.STAR, star ? "הסרת הכוכב" : "סימון בכוכב", () -> { Stars.set(this, m, !star); adapter.notifyDataSetChanged(); });
+        }
+        if (real && !m.in) {
+            s.item(Glyph.EYE, "מי קרא", () -> whoRead(m));
+            s.item(Glyph.UNREAD, "סימון כלא נקרא מכאן", () -> { ReplyReceiver.markUnread(this, gid, m); finish(); });
+        }
         if (real && m.images() > 0) {
             boolean vid = m.hasVideo();
             String label = m.images() > 1 ? "שמירה ב\"שמורים\"" : vid ? "שמירת הסרטון (לצפייה בלי חיבור)" : "שמירת התמונה (לצפייה בלי חיבור)";
@@ -1006,8 +1254,8 @@ public final class ChatActivity extends Activity implements Store.Listener, Chat
             Toast.makeText(this, "הטקסט הועתק", Toast.LENGTH_SHORT).show();
         });
         if (real && m.me) s.item(Glyph.DELETE, "מחיקה", Th.RED, false, () -> confirmDelete(m));
-        if (m.state == Msg.FAILED) {
-            s.item(Glyph.REFRESH, "שליחה חוזרת", () -> ChatLink.resend(this, m));
+        if (m.state == Msg.FAILED || m.state == Msg.QUEUED) {
+            if (m.state == Msg.FAILED) s.item(Glyph.REFRESH, "שליחה חוזרת", () -> ChatLink.resend(this, m));
             s.item(Glyph.CLOSE, "מחיקה מהטלפון", Th.RED, false, () -> Store.get(this).removeMsg(gid, m));
         }
         s.show();
@@ -1018,7 +1266,13 @@ public final class ChatActivity extends Activity implements Store.Listener, Chat
         if (id == null || id.length() == 0) return;
         for (int i = 0; i < items.size(); i++) {
             Object o = items.get(i);
-            if (o instanceof Msg && id.equals(((Msg) o).id)) { list.setSelectionFromTop(i, Th.dp(this, 80)); return; }
+            if (o instanceof Msg && id.equals(((Msg) o).id)) {
+                flash = id;
+                h.postDelayed(() -> { flash = ""; adapter.notifyDataSetChanged(); }, 1600);
+                adapter.notifyDataSetChanged();
+                list.setSelectionFromTop(i, Th.dp(this, 80));
+                return;
+            }
         }
         Toast.makeText(this, "ההודעה המקורית לא נטענה עדיין", Toast.LENGTH_SHORT).show();
     }
@@ -1132,7 +1386,7 @@ public final class ChatActivity extends Activity implements Store.Listener, Chat
             return new RoundBmp(b, Math.max(0, frame[0] - pad), Math.max(0, frame[1] - pad), Math.max(0, frame[2] - pad), Math.max(0, frame[3] - pad));
         }
         final TextView header, text, note, foot, threadChip;
-        final LinearLayout threadRow, threadAvs;
+        final LinearLayout threadRow, threadAvs, files, readers;
         final LinearLayout quote;
         final TextView qName, qText;
         final Flow reacts;
@@ -1211,6 +1465,9 @@ public final class ChatActivity extends Activity implements Store.Listener, Chat
             note.setMaxWidth(bubbleMax - Th.dp(getContext(), 24));
             bubble.addView(note, Th.lp(-2, -2));
 
+            files = Th.col(getContext());
+            bubble.addView(files, Th.lp(-2, -2));
+
             foot = Th.text(getContext(), "", 11.5f, Th.SUB, false);
             foot.setPadding(0, Th.dp(getContext(), 3), 0, 0);
             bubble.addView(foot, Th.lp(-2, -2));
@@ -1232,6 +1489,14 @@ public final class ChatActivity extends Activity implements Store.Listener, Chat
             threadChip.setPadding(Th.dp(getContext(), 8), 0, Th.dp(getContext(), 8), 0);
             threadRow.addView(threadChip, Th.lp(-2, -2));
             col.addView(threadRow, Th.lp(-2, -2));
+
+            // מי שקרא עד כאן: תמונות קטנות בצד, כמו בגוגל צ'אט
+            readers = Th.row(getContext());
+            readers.setPadding(Th.dp(getContext(), 4), Th.dp(getContext(), 4), Th.dp(getContext(), 4), Th.dp(getContext(), 2));
+            readers.setOnClickListener(v -> { if (msg != null) whoRead(msg); });
+            LayoutParams rl = Th.lp(-2, -2);
+            rl.gravity = Gravity.LEFT;
+            col.addView(readers, rl);
 
             bubble.setOnLongClickListener(v -> { if (msg != null) msgMenu(msg); return true; });
             bubble.setOnClickListener(v -> {
@@ -1354,6 +1619,10 @@ public final class ChatActivity extends Activity implements Store.Listener, Chat
             avSpace.setVisibility(showAv && !first ? View.VISIBLE : View.GONE);
             if (showAv && first) av.set(st.userName(m.s), st.userAvatar(m.s), false);
             col.setGravity(m.me ? Gravity.END : Gravity.START);
+            setBackgroundColor(m.id.length() > 0 && m.id.equals(flash) ? Th.alpha(Th.PRIMARY, 0x26) : 0);
+            bindReaders(m);
+            files.removeAllViews();
+            files.setVisibility(View.GONE);
             setPadding(Th.dp(getContext(), 8), 0, Th.dp(getContext(), 8), last ? Th.dp(getContext(), 6) : Th.dp(getContext(), 2));
 
             if (m.sys) {
@@ -1383,7 +1652,7 @@ public final class ChatActivity extends Activity implements Store.Listener, Chat
             text.setTextSize(15.5f);
 
             if (first) {
-                String time = Fmt.rel(m.time);
+                String time = (m.id.length() > 0 && Stars.has(getContext(), m.id) ? "★ " : "") + Fmt.rel(m.time);
                 String who = other && (space || thread != null) ? st.userName(m.s) : "";
                 header.setText(who.length() > 0 ? who + "  ·  " + time : time);
                 header.setVisibility(View.VISIBLE);
@@ -1412,7 +1681,7 @@ public final class ChatActivity extends Activity implements Store.Listener, Chat
             // בועה: פינה "מחודדת" בצד של השולח, רק בהודעה האחרונה בקבוצה
             float r = Th.dp(getContext(), 18), sr = Th.dp(getContext(), 4);
             // בזמן שליחה: תכלת בהיר יותר, וכשגוגל מאשרת — הצבע הרגיל (כמו בגוגל צ'אט)
-            int bg = m.me ? (m.state == Msg.SENDING ? Th.PENDING : Th.PRIMARY_CONT) : Th.BUBBLE_IN;
+            int bg = m.me ? (m.state == Msg.SENDING || m.state == Msg.QUEUED ? Th.PENDING : Th.PRIMARY_CONT) : Th.BUBBLE_IN;
             boolean rtlStart = true; // בעברית הצד של "אחרים" הוא ימין
             float tl = r, tr = r, br = r, bl = r;
             if (m.me) { if (!first) tl = sr; if (!last) bl = sr; else bl = sr; }
@@ -1432,7 +1701,8 @@ public final class ChatActivity extends Activity implements Store.Listener, Chat
             } else quote.setVisibility(View.GONE);
 
             // מסגרת התמונה "ממשיכה" את ההודעה: הפינה בצד השולח שצמודה לטקסט שמעליה ישרה
-            boolean textAbove = m.text.length() > 0 || quote.getVisibility() == View.VISIBLE || m.note.length() > 0 || m.state == Msg.FAILED || m.ed;
+            String extra = m.extraNote();
+            boolean textAbove = m.text.length() > 0 || quote.getVisibility() == View.VISIBLE || extra.length() > 0 || m.files() > 0 || m.state == Msg.FAILED || m.ed;
             float ftl = r, ftr = r, fbr = r, fbl = r;
             if (m.me) { ftl = textAbove || !first ? sr : r; fbl = sr; }
             else { ftr = textAbove || !first ? sr : r; fbr = sr; }
@@ -1444,26 +1714,54 @@ public final class ChatActivity extends Activity implements Store.Listener, Chat
             String body = m.text;
             text.setVisibility(body.length() > 0 ? View.VISIBLE : View.GONE);
             text.setTypeface(android.graphics.Typeface.DEFAULT);
-            text.setText(Links.apply(Rich.render(body, m.f, Th.alpha(Th.TEXT, 0x18))));
+            text.setText(Links.apply(Rich.withMentions(Rich.render(body, m.f, Th.alpha(Th.TEXT, 0x18)), m.mn, chat != null ? chat.acc() : "", false)));
             text.setLinkTextColor(m.me ? (Th.dark ? 0xFFD3E3FD : 0xFF0842A0) : Th.LINK);
             text.setTextSize(jumbo(body) ? 34 : 15.5f);   // רק אימוג'י (עד 3): גדול, כמו בגוגל צ'אט
-            note.setVisibility(m.note.length() > 0 ? View.VISIBLE : View.GONE);
-            note.setText(m.note);
+            note.setVisibility(extra.length() > 0 ? View.VISIBLE : View.GONE);
+            note.setText(extra);
+            for (int i = 0; i < m.files(); i++) {
+                LinearLayout.LayoutParams fl = Th.lp(Math.min(bubbleMax - Th.dp(getContext(), 24), Th.dp(getContext(), 260)), -2);
+                fl.topMargin = Th.dp(getContext(), i > 0 || body.length() > 0 || quote.getVisibility() == View.VISIBLE ? 6 : 0);
+                files.addView(FileCard.view(ChatActivity.this, m, i, 0, () -> msgMenu(m)), fl);
+            }
+            files.setVisibility(m.files() > 0 ? View.VISIBLE : View.GONE);
 
             String f = "";
             if (m.state == Msg.FAILED) f = "לא נשלח" + (m.err.length() > 0 ? " (" + m.err + ")" : "") + " · לחיצה לשליחה חוזרת";
+            else if (m.state == Msg.QUEUED) f = "תישלח כשהמחשב יתחבר";
             else if (m.ed) f = "נערך";
             foot.setVisibility(f.length() > 0 ? View.VISIBLE : View.GONE);
             foot.setText(f);
             foot.setTextColor(m.state == Msg.FAILED ? Th.RED : Th.SUB);
 
             // תמונה בלי טקסט: רק המסגרת של התמונה, בלי בועה ריקה מעליה
-            boolean hasBubble = body.length() > 0 || quote.getVisibility() == View.VISIBLE || m.note.length() > 0 || f.length() > 0 || voices.getChildCount() > 0;
+            boolean hasBubble = body.length() > 0 || quote.getVisibility() == View.VISIBLE || extra.length() > 0 || m.files() > 0 || f.length() > 0 || voices.getChildCount() > 0;
             bubble.setVisibility(hasBubble || images.getChildCount() == 0 ? View.VISIBLE : View.GONE);
             images.setBackgroundDrawable(Th.corners(m.state == Msg.FAILED ? Th.alpha(Th.RED, 0x22) : bg, frame[0], frame[1], frame[2], frame[3]));
 
             bindReactions(m);
             bindThread(m);
+        }
+
+        void bindReaders(Msg m) {
+            readers.removeAllViews();
+            List<String> who = m.id.length() == 0 ? null : readUpTo.get(m.id);
+            readers.setVisibility(who == null ? View.GONE : View.VISIBLE);
+            if (who == null) return;
+            Store st = Store.get(getContext());
+            int max = 6;
+            for (int i = 0; i < Math.min(max, who.size()); i++) {
+                AvatarView a = new AvatarView(getContext());
+                a.set(st.userName(who.get(i)), st.userAvatar(who.get(i)), false);
+                LinearLayout.LayoutParams lp = Th.lp(Th.dp(getContext(), 18), Th.dp(getContext(), 18));
+                lp.setMargins(Th.dp(getContext(), 1), 0, Th.dp(getContext(), 1), 0);
+                readers.addView(a, lp);
+            }
+            if (who.size() > max) {
+                TextView more = Th.text(getContext(), "+" + (who.size() - max), 11.5f, Th.SUB, false);
+                more.setPadding(Th.dp(getContext(), 4), 0, Th.dp(getContext(), 4), 0);
+                readers.addView(more);
+            }
         }
 
         /** סיכום השרשור מתחת להודעה: תמונות של מי שענה, כמה לא נקראו, כמה תשובות ומתי. */
@@ -1594,7 +1892,7 @@ public final class ChatActivity extends Activity implements Store.Listener, Chat
                 ph.addView(g, Th.lp(Th.dp(getContext(), 34), Th.dp(getContext(), 34)));
                 String label;
                 if (Pics.loading.contains(key)) label = "טוען את התמונה…";
-                else if (Pics.failed.containsKey(key)) label = "לא נטענה · לחיצה לניסיון נוסף";
+                else if (Pics.failed.containsKey(key)) label = String.valueOf(Pics.failed.get(key)).contains("נטפרי") ? "התמונה חסומה בנטפרי" : "לא נטענה · לחיצה לניסיון נוסף";
                 else label = "לחיצה לטעינת התמונה";
                 TextView t = Th.center(Th.text(getContext(), label, 13, Th.SUB, false));
                 t.setPadding(Th.dp(getContext(), 8), Th.dp(getContext(), 6), Th.dp(getContext(), 8), 0);
@@ -1762,6 +2060,7 @@ public final class ChatActivity extends Activity implements Store.Listener, Chat
             String s;
             if (thread != null) s = "";
             else if (loadingOlder) s = "טוען הודעות קודמות…";
+            else if (empty && c != null && c.blocked) s = "אי אפשר להציג את ההודעות של הצ'אט הזה";
             else if (empty && opening) s = "טוען הודעות…";
             else if (empty) s = ChatLink.connected() ? "אין עדיין הודעות" : "ההודעות ייטענו כשהטלפון יתחבר למחשב";
             else if (c != null && c.noMore) s = "תחילת השיחה";

@@ -118,7 +118,7 @@ final class Pics {
             File[] fs = new File(c.getCacheDir(), dir).listFiles();
             if (fs != null) for (File f : fs) n += f.length();
         }
-        return n;
+        return n + Files.size(c, false);
     }
 
     static void clearImages(Context c) {
@@ -127,6 +127,7 @@ final class Pics {
             if (fs != null) for (File f : fs) f.delete();
         }
         Vid.clearAll(c);
+        Files.size(c, true);
         mem.evictAll();
     }
 }

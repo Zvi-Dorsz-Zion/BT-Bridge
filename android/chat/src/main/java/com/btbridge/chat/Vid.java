@@ -101,6 +101,24 @@ final class Vid {
         return e;
     }
 
+    /** מה שכבר התחיל לרדת, או null. */
+    static synchronized Entry peek(String id, int i) { return entries.get(key(id, i)); }
+
+    /** קובץ שירד כולו עובר למקום הקבוע שלו. */
+    static boolean take(Context c, String id, int i, File to) {
+        File f = completeFile(c, id, i);
+        if (f == null) return false;
+        Entry e;
+        synchronized (Vid.class) { e = entries.remove(key(id, i)); }
+        if (e != null) synchronized (e) {
+            try { if (e.raf != null) e.raf.close(); } catch (Exception ignored) { }
+            e.raf = null;
+        }
+        boolean ok = f.renameTo(to);
+        new File(f.getPath().replace(".mp4", ".map")).delete();
+        return ok;
+    }
+
     /** קובץ מלא שכבר נמצא בנגן, או null. */
     static File completeFile(Context c, String id, int i) {
         Entry e;

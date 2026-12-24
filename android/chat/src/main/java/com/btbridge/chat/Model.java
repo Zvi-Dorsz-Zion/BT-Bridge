@@ -10,10 +10,10 @@ final class Model {
     private Model() { }
 
     static final class User {
-        String id, name = "", av = "";
+        String id, name = "", av = "", mail = "";
 
         JSONObject toJson() throws JSONException {
-            return new JSONObject().put("id", id).put("n", name).put("av", av);
+            return new JSONObject().put("id", id).put("n", name).put("av", av).put("e", mail);
         }
 
         static User from(JSONObject o) {
@@ -21,12 +21,14 @@ final class Model {
             u.id = o.optString("id");
             u.name = o.optString("n");
             u.av = o.optString("av");
+            u.mail = o.optString("e");
             return u;
         }
     }
 
     static final class Msg {
-        static final int OK = 0, SENDING = 1, FAILED = 2;
+        /** QUEUED: נכתבה בלי חיבור, ותישלח לבד כשהמחשב יתחבר. */
+        static final int OK = 0, SENDING = 1, FAILED = 2, QUEUED = 3;
         String gid = "", id = "", th = "", s = "", text = "", note = "", lid = "", err = "";
         long time;
         boolean me, ed, sys, in, del;
@@ -36,6 +38,8 @@ final class Model {
         JSONArray f;         // עיצוב: [[התחלה, אורך, סוג], …]
         JSONArray rp;        // מי ענה בשרשור
         JSONArray au;        // הודעות קוליות: [{k, ct, d (מילישניות), w (גל קול), local}]
+        JSONArray fs;        // קבצים: [{n, k, ct} להורדה, {n, u} קישור, או {n, ct, local} שנשלח מכאן]
+        JSONArray mn;        // אזכורים: [[התחלה, אורך, משתמש, סוג], …] (4 = כולם)
         JSONObject q;        // ציטוט
         String local = "";   // תמונה שנשלחת מהנגן (נתיב מקומי, עד שגוגל מאשרת)
         int state = OK;
@@ -48,6 +52,26 @@ final class Model {
         boolean isVideo(int i) {
             JSONObject o = a == null ? null : a.optJSONObject(i);
             return o != null && o.optInt("v") == 1;
+        }
+
+        int files() { return fs == null ? 0 : fs.length(); }
+
+        /** ההערה בלי שורות הקבצים, שמוצגים בנפרד. */
+        String extraNote() {
+            if (files() == 0 || note.length() == 0) return note;
+            StringBuilder b = new StringBuilder();
+            for (String l : note.split("\n"))
+                if (!l.startsWith("📎") && !l.startsWith("📄") && !l.startsWith("🎬")) b.append(b.length() > 0 ? "\n" : "").append(l);
+            return b.toString();
+        }
+
+        /** האם מזכירים כאן את המשתמש הזה, או את כולם. */
+        boolean mentions(String user) {
+            for (int i = 0; mn != null && i < mn.length(); i++) {
+                JSONArray x = mn.optJSONArray(i);
+                if (x != null && (x.optInt(3) == 4 || user.length() > 0 && user.equals(x.optString(2)))) return true;
+            }
+            return false;
         }
 
         boolean hasVideo() {
@@ -63,6 +87,7 @@ final class Model {
             if (au != null && au.length() > 0) return "🎤 הודעה קולית";
             if (hasVideo()) return "שלח/ה סרטון";
             if (images() > 0) return "שלח/ה תמונה";
+            if (files() == 1) return "📎 " + fs.optJSONObject(0).optString("n");
             if (note.length() > 0) return note.startsWith("📎") || note.startsWith("📄") ? "שלח/ה קובץ" : note.startsWith("🎬") ? "שלח/ה סרטון" : note.replace('\n', ' ');
             return "";
         }
@@ -93,6 +118,8 @@ final class Model {
             m.f = o.optJSONArray("f");
             m.rp = o.optJSONArray("rp");
             m.au = o.optJSONArray("au");
+            m.fs = o.optJSONArray("fs");
+            m.mn = o.optJSONArray("mn");
             m.q = o.optJSONObject("q");
             m.local = o.optString("local");
             m.state = o.optInt("st", OK);
@@ -117,6 +144,8 @@ final class Model {
             if (f != null) o.put("f", f);
             if (rp != null) o.put("rp", rp);
             if (au != null) o.put("au", au);
+            if (fs != null) o.put("fs", fs);
+            if (mn != null) o.put("mn", mn);
             if (q != null) o.put("q", q);
             if (local.length() > 0) o.put("local", local);
             if (state != OK) o.put("st", state);
@@ -135,6 +164,10 @@ final class Model {
         long readSent;       // עד איזה זמן כבר נשלח "נקרא" לגוגל
         Msg snippet;
         boolean noMore;      // אין הודעות ישנות יותר
+        boolean pin;         // נעוץ בגוגל צ'אט
+        boolean blocked;     // גוגל או הסינון לא נתנו לפתוח אותו: לא נספר כ"לא נקרא"
+        boolean marked;      // סומן ביד כלא נקרא
+        JSONArray readers;   // מי קרא ועד מתי: [[משתמש, זמן], …]
         boolean space() { return !dm; }
 
         /** החשבון שהצ'אט שייך לו (החלק שלפני "|" במזהה). */
@@ -154,7 +187,10 @@ final class Model {
                 for (int i = 0; i < u.length(); i++) users[i] = u.optString(i);
             }
             sort = o.optLong("s", sort);
-            lastRead = o.optLong("lr", lastRead);
+            pin = o.optBoolean("pin");
+            long read = o.optLong("lr", lastRead);
+            if (read > lastRead) marked = false;   // נקרא בינתיים במקום אחר
+            lastRead = read;
             unread = o.optLong("un", unread);
             JSONObject sn = o.optJSONObject("sn");
             if (sn != null) {
@@ -172,6 +208,9 @@ final class Model {
             c.noMore = o.optBoolean("nm");
             c.desc = o.optString("desc");
             c.rules = o.optString("rules");
+            c.blocked = o.optBoolean("bl");
+            c.marked = o.optBoolean("mu");
+            c.readers = o.optJSONArray("rr");
             return c;
         }
 
@@ -187,6 +226,10 @@ final class Model {
             if (snippet != null) o.put("sn", snippet.toJson());
             o.put("nt", notified).put("rs", readSent);
             if (noMore) o.put("nm", true);
+            if (pin) o.put("pin", true);
+            if (blocked) o.put("bl", true);
+            if (marked) o.put("mu", true);
+            if (readers != null) o.put("rr", readers);
             return o;
         }
 
@@ -196,7 +239,8 @@ final class Model {
         }
 
         boolean hasUnread() {
-            return unread > 0 || (snippet != null && !snippet.me && snippet.time > lastRead && lastRead > 0);
+            if (blocked) return false;
+            return marked || unread > 0 || (snippet != null && !snippet.me && snippet.time > lastRead && lastRead > 0);
         }
     }
 }

@@ -189,6 +189,13 @@ final class Store {
         return u != null && u.name.length() > 0 ? u.name : "";
     }
 
+    synchronized String userMail(String id) {
+        User u = users.get(id);
+        return u != null ? u.mail : "";
+    }
+
+    synchronized List<User> people() { return new ArrayList<>(users.values()); }
+
     synchronized String userAvatar(String id) {
         User u = users.get(id);
         return u != null ? u.av : "";
@@ -217,7 +224,117 @@ final class Store {
 
     synchronized List<Chat> chatList() {
         List<Chat> l = new ArrayList<>(chats.values());
-        Collections.sort(l, (a, b) -> Long.compare(b.lastTime(), a.lastTime()));
+        // הנעוצים קודם, ובכל חלק לפי הזמן
+        final Set<String> top = new HashSet<>();
+        for (Chat c : l) if (Prefs.pinned(app, c)) top.add(c.gid);
+        Collections.sort(l, (a, b) -> {
+            boolean pa = top.contains(a.gid), pb = top.contains(b.gid);
+            return pa != pb ? (pa ? -1 : 1) : Long.compare(b.lastTime(), a.lastTime());
+        });
+        return l;
+    }
+
+    // ---------------------------------------------------------------- מי קרא, צ'אט חסום, הסתרה וסימון
+
+    /** מי פעיל עכשיו: משתמש ← {p, d, st, se}. רק בזיכרון, ונמחק כשאין חיבור. */
+    static final Map<String, JSONObject> presence = new java.util.concurrent.ConcurrentHashMap<>();
+
+    /** 0 = לא ידוע או לא פעיל, 1 = פעיל, 2 = לא להפריע. */
+    static int presenceOf(String user) {
+        JSONObject o = presence.get(user);
+        return o == null ? 0 : o.optInt("d") == 2 ? 2 : o.optInt("p") == 1 ? 1 : 0;
+    }
+
+    void setPresence(JSONArray items) {
+        for (int i = 0; i < items.length(); i++) {
+            JSONObject o = items.optJSONObject(i);
+            if (o != null) presence.put(o.optString("u"), o);
+        }
+        changed(null);
+    }
+
+    synchronized void setReaders(String gid, JSONArray r) {
+        Chat c = chats.get(gid);
+        if (c == null || r == null || c.readers != null && c.readers.toString().equals(r.toString())) return;
+        c.readers = r;
+        dirtyChats = true;
+        scheduleSave();
+        changed(gid);
+    }
+
+    synchronized void setBlocked(String gid) {
+        Chat c = chats.get(gid);
+        if (c == null || c.blocked) return;
+        c.blocked = true;
+        dirtyChats = true;
+        scheduleSave();
+        changed(null);
+        changed(gid);
+    }
+
+    /** הצ'אט הוסתר: יורד מהרשימה כאן. הוא חוזר לבד כשהמחשב שולח אותו שוב. */
+    synchronized void removeChat(String gid) {
+        chats.remove(gid);
+        msgs.remove(gid);
+        dirtyMsgs.remove(gid);
+        msgsFile(gid).delete();
+        dirtyChats = true;
+        scheduleSave();
+        changed(null);
+    }
+
+    /** לא נקרא, מהזמן הזה והלאה. */
+    synchronized void markUnreadLocal(String gid, long from) {
+        Chat c = chats.get(gid);
+        if (c == null) return;
+        c.marked = true;
+        c.lastRead = Math.min(c.lastRead, from - 1);
+        c.readSent = c.lastRead;
+        dirtyChats = true;
+        scheduleSave();
+        changed(null);
+    }
+
+    static final int FIND_TEXT = 0, FIND_MENTIONS = 1, FIND_FILES = 2;
+
+    /** חיפוש בהודעות ששמורות בטלפון, החדשות קודם. gid ריק = בכל הצ'אטים של החשבון. */
+    synchronized List<Msg> find(String acc, String gid, String text, int what) {
+        List<Msg> out = new ArrayList<>();
+        String q = text.trim().toLowerCase(java.util.Locale.ROOT);
+        if (what == FIND_TEXT && q.length() == 0) return out;
+        for (Chat c : new ArrayList<>(chats.values())) {
+            if (gid.length() > 0 ? !c.gid.equals(gid) : acc.length() > 0 && !acc.equals(c.acc())) continue;
+            for (Msg m : messages(c.gid)) {
+                if (m.del || m.sys || m.id.length() == 0) continue;
+                boolean yes;
+                if (what == FIND_MENTIONS) yes = !m.me && m.mentions(c.acc());
+                else if (what == FIND_FILES) yes = m.images() + m.files() > 0;
+                else {
+                    yes = m.text.toLowerCase(java.util.Locale.ROOT).contains(q);
+                    for (int i = 0; !yes && i < m.files(); i++) yes = m.fs.optJSONObject(i).optString("n").toLowerCase(java.util.Locale.ROOT).contains(q);
+                }
+                if (yes) out.add(m);
+            }
+        }
+        Collections.sort(out, (a, b) -> Long.compare(b.time, a.time));
+        return out.size() > 300 ? new ArrayList<>(out.subList(0, 300)) : out;
+    }
+
+    // ---------------------------------------------------------------- הודעות שמחכות לחיבור
+
+    synchronized void state(Msg m, int state, String err) {
+        m.state = state;
+        m.err = err;
+        dirtyMsgs.add(m.gid);
+        scheduleSave();
+        changed(m.gid);
+    }
+
+    /** מה שמחכה, לפי הסדר שבו נכתב. */
+    synchronized List<Msg> queued() {
+        List<Msg> l = new ArrayList<>();
+        for (String gid : new ArrayList<>(chats.keySet())) for (Msg m : messages(gid)) if (m.state == Msg.QUEUED) l.add(m);
+        Collections.sort(l, (a, b) -> Long.compare(a.time, b.time));
         return l;
     }
 
@@ -304,8 +421,12 @@ final class Store {
             }
             int na = m.au == null ? 0 : m.au.length();
             for (int i = 0; i < na; i++) Pics.audioFile(app, m.id, i).delete();
+            for (int i = 0; i < m.files(); i++) {
+                Vid.forget(app, m.id, FileCard.BASE + i);
+                FileCard.file(app, m, i).delete();
+            }
         }
-        m.del = true; m.text = ""; m.a = null; m.au = null; m.r = null; m.f = null; m.q = null; m.note = ""; m.rc = 0; m.rp = null;
+        m.del = true; m.text = ""; m.a = null; m.au = null; m.fs = null; m.mn = null; m.r = null; m.f = null; m.q = null; m.note = ""; m.rc = 0; m.rp = null;
     }
 
     /** פרטי המרחב (תיאור וכללים) שהגיעו מהמחשב. */
@@ -337,6 +458,7 @@ final class Store {
         if (c == null) return;
         c.lastRead = Math.max(c.lastRead, t);
         c.unread = 0;
+        c.marked = false;
         c.readSent = Math.max(c.readSent, t);
         dirtyChats = true;
         scheduleSave();
@@ -452,7 +574,7 @@ final class Store {
                 boolean replaced = false;
                 for (int j = l.size() - 1; j >= 0 && j >= l.size() - 30; j--) {
                     Msg p = l.get(j);
-                    if (p.id.length() == 0 && p.text.equals(m.text) && (p.local.length() == 0) == (m.images() == 0)) {
+                    if (p.id.length() == 0 && p.state != Msg.QUEUED && p.text.equals(m.text) && (p.fs == null) == (m.fs == null) && (p.local.length() == 0) == (m.images() == 0)) {
                         adoptLocalImage(p, m);
                         l.set(j, m); idx.put(m.key(), j); replaced = true; break;
                     }
@@ -470,6 +592,7 @@ final class Store {
         });
         while (l.size() > KEEP) l.remove(0);
         if (c != null) {
+            c.blocked = false;   // ההודעות הגיעו, אז הוא נפתח
             if (older && noMoreOlder) c.noMore = true;
             for (int i = l.size() - 1; i >= 0; i--) {
                 Msg last = l.get(i);
@@ -493,6 +616,12 @@ final class Store {
             String lp = pending.au.optJSONObject(0) != null ? pending.au.optJSONObject(0).optString("local") : "";
             File src = new File(lp), dst = Pics.audioFile(app, real.id, 0);
             if (lp.length() > 0 && src.exists() && !dst.exists()) src.renameTo(dst);
+        }
+        // קובץ שנשלח מכאן: הוא כבר בטלפון, ואין צורך להוריד אותו. תמונה שנשלחה כקובץ חוזרת כתמונה
+        if (pending.files() > 0) {
+            File from = new File(pending.fs.optJSONObject(0).optString("local"));
+            File to = real.files() > 0 ? FileCard.file(app, real, 0) : real.images() > 0 && !real.isVideo(0) ? Pics.imageFile(app, real.id, 0) : null;
+            if (to == null || to.exists() || !from.renameTo(to)) from.delete();
         }
         if (pending.local.length() == 0) return;
         File src = new File(pending.local);
