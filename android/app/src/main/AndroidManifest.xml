@@ -63,6 +63,11 @@
             <action android:name="android.intent.action.VIEW" />
             <data android:scheme="content" android:mimeType="*/*" />
         </intent>
+        <!-- Otzaria, to give it a plugin that is on the computer -->
+        <intent>
+            <action android:name="android.intent.action.VIEW" />
+            <data android:scheme="otzaria" />
+        </intent>
         <!-- Apps that work through the bridge, to hold on to them while a computer is connected -->
         <intent>
             <action android:name="com.btbridge.link.APP" />
