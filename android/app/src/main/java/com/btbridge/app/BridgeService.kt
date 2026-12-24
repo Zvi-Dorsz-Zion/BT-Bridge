@@ -30,6 +30,7 @@ class BridgeService : Service() {
 
     companion object {
         private const val ID = 1
+        private const val OPEN_ID = 10
         @Volatile private var instance: BridgeService? = null
 
         /** startForegroundService on Android 8.0+, a plain startService before it. */
@@ -103,18 +104,25 @@ class BridgeService : Service() {
             var n = 1000
             b.received.collect { r ->
                 val file = r.file
-                val open = runCatching {
-                    val uri = FileProvider.getUriForFile(this@BridgeService, "$packageName.files", file)
-                    val mime = android.webkit.MimeTypeMap.getSingleton().getMimeTypeFromExtension(file.extension.lowercase()) ?: "*/*"
-                    PendingIntent.getActivity(this@BridgeService, n,
-                        LocalFiles.viewIntent(this@BridgeService, uri, mime),
-                        PI_IMMUTABLE)
-                }.getOrNull() ?: openApp()
+                val open = openFile(file, n)
                 val msg = if (r.update) "התקבל עדכון לגשר בלוטוס מ-${r.from}. הקש כדי להתקין." else "התקבל ${file.name} מ-${r.from}"
                 runCatching { nm.notify(n++, event(if (r.update) App.CHANNEL_UPDATES else App.CHANNEL_FILES, msg, open)) }
             }
         }
+        scope.launch {
+            // Only the last one that was asked for: this one takes the place of the one before.
+            b.toOpen.collect { o ->
+                runCatching { nm.notify(OPEN_ID, event(App.CHANNEL_ASK, "${o.from} מבקש לפתוח כאן את ${o.file.name}. הקש כדי לפתוח.", openFile(o.file, OPEN_ID))) }
+            }
+        }
     }
+
+    /** For a notification: opens the file in the app that takes it. */
+    private fun openFile(file: java.io.File, code: Int): PendingIntent = runCatching {
+        val uri = FileProvider.getUriForFile(this, "$packageName.files", file)
+        val mime = android.webkit.MimeTypeMap.getSingleton().getMimeTypeFromExtension(file.extension.lowercase()) ?: "*/*"
+        PendingIntent.getActivity(this, code, LocalFiles.viewIntent(this, uri, mime), PI_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+    }.getOrNull() ?: openApp()
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int = START_STICKY
 

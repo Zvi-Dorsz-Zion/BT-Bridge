@@ -56,6 +56,12 @@ class ShareActivity : ComponentActivity() {
         val uris = sharedUris(intent)
         // Shared text (not a file): it goes to the computer's clipboard.
         val text = intent.getStringExtra(Intent.EXTRA_TEXT)
+        val link = if (uris.isEmpty()) Links.inText(text) else null
+        val computers = if (link == null) emptyList() else App.bridge.sessions.value.filter { it.peerOs == "windows" && it.has("open") }
+        if (link != null && computers.isNotEmpty()) {
+            setContent { BridgeTheme { Surface { SharedLink(link, text!!, computers) } } }
+            return
+        }
         if (uris.isEmpty() && !text.isNullOrEmpty()) {
             android.widget.Toast.makeText(this, ClipSend.send(text), android.widget.Toast.LENGTH_SHORT).show()
             finish()
@@ -67,6 +73,39 @@ class ShareActivity : ComponentActivity() {
                 IdentityPrompt()
                 PasswordPrompt()
             }
+        }
+    }
+
+    /** A link: it opens in the everyday browser of the computer, or goes to its clipboard like any other text. */
+    @Composable
+    private fun SharedLink(link: String, text: String, computers: List<Session>) {
+        val scope = rememberCoroutineScope()
+        var busy by remember { mutableStateOf(false) }
+        var error by remember { mutableStateOf<String?>(null) }
+        fun done(what: String) {
+            android.widget.Toast.makeText(this, what, android.widget.Toast.LENGTH_SHORT).show()
+            finish()
+        }
+        Column(Modifier.padding(16.dp)) {
+            Text("מה לעשות עם הקישור?", fontWeight = FontWeight.SemiBold, style = MaterialTheme.typography.titleMedium)
+            Text(link, Modifier.padding(bottom = 8.dp), maxLines = 2, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall)
+            error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+            for (s in computers) TextButton(enabled = !busy, modifier = Modifier.fillMaxWidth(), onClick = {
+                busy = true
+                error = null
+                scope.launch {
+                    try {
+                        withContext(Dispatchers.IO) { RemoteFs.openLink(s, link) }
+                        done("הקישור נפתח במחשב")
+                    } catch (e: Exception) {
+                        if (e !is java.util.concurrent.CancellationException) error = com.btbridge.app.core.Heb.of(e)
+                    } finally {
+                        busy = false
+                    }
+                }
+            }) { Text(if (computers.size == 1) "פתח בדפדפן של המחשב" else "פתח בדפדפן של ${App.bridge.displayName(s)}") }
+            TextButton(enabled = !busy, modifier = Modifier.fillMaxWidth(), onClick = { done(ClipSend.send(text)) }) { Text("העתק ללוח של המחשב") }
+            TextButton(onClick = { finish() }, modifier = Modifier.fillMaxWidth()) { Text("ביטול") }
         }
     }
 

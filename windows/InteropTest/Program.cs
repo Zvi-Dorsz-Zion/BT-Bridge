@@ -53,6 +53,7 @@ if (!bridge.Settings.HasPassword) bridge.Settings.SetPassword(Password);
 // Never touch the real screen or mouse in tests.
 bridge.Grabber = () => new FakeGrabber();
 bridge.Input = new PrintInput();
+bridge.Opener = target => Console.WriteLine("OPEN " + target);
 bridge.Received += (_, p) => Console.WriteLine("RECEIVED " + p);
 bridge.ClipboardReceived += (_, text) => Console.WriteLine("CLIP " + text);
 bridge.Wifi.Start();

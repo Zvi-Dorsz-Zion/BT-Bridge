@@ -605,6 +605,26 @@ class InteropTest {
             assertTrue("stopped: $first", !sending.isAlive && first != null)
             assertEquals("cancelled", (send() as RemoteException).code)
 
+            // Opening on the computer (the test there only prints it). What runs a program has to be asked about first.
+            assertTrue("caps ${s.peerCaps}", s.has("open"))
+            File(dir, "מסמך.txt").writeText("x")
+            File(dir, "תוכנה.bat").writeText("rem")
+            RemoteFs.open(s, RemoteFs.join(s, dir.path, "מסמך.txt"))
+            RemoteFs.open(s, RemoteFs.join(s, dir.path, "sub"))
+            RemoteFs.openLink(s, "https://example.com/a?b=1")
+            fun code(work: () -> Unit) = (runCatching(work).exceptionOrNull() as? RemoteException)?.code
+            assertEquals("runs", code { RemoteFs.open(s, RemoteFs.join(s, dir.path, "תוכנה.bat")) })
+            // Windows drops the dots and spaces at the end, so this is the same file.
+            assertEquals("runs", code { RemoteFs.open(s, RemoteFs.join(s, dir.path, "תוכנה.bat. ")) })
+            assertEquals("notfound", code { RemoteFs.open(s, RemoteFs.join(s, dir.path, "אין כזה.txt")) })
+            assertEquals("bad", code { RemoteFs.openLink(s, "file:///C:/Windows/notepad.exe") })
+            RemoteFs.open(s, RemoteFs.join(s, dir.path, "תוכנה.bat"), run = true)
+            repeat(50) { if (winOut.count { it.startsWith("OPEN ") } < 4) Thread.sleep(50) }
+            val openedThere = winOut.filter { it.startsWith("OPEN ") }
+            assertEquals("$openedThere", 4, openedThere.size)
+            assertTrue("$openedThere", openedThere[0].endsWith("מסמך.txt") && openedThere[1].endsWith("sub\\") &&
+                openedThere[2] == "OPEN https://example.com/a?b=1" && openedThere[3].endsWith("תוכנה.bat"))
+
             // Session still healthy after all that.
             assertTrue(RemoteFs.list(s, dir.path).items.isNotEmpty())
             // "Disconnect": the computer closes as soon as it hears, long before this side gives up waiting for it.

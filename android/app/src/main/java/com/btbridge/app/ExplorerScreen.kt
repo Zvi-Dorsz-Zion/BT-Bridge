@@ -94,6 +94,7 @@ import androidx.compose.runtime.toMutableStateList
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextDirection
@@ -143,6 +144,9 @@ fun ExplorerScreen(s: Session, onBack: () -> Unit, onTransfers: () -> Unit, onRe
     var renaming by remember { mutableStateOf<RemoteItem?>(null) }
     var confirmDelete by remember { mutableStateOf(false) }
     var copyTarget by remember { mutableStateOf<List<RemoteItem>?>(null) }
+    /** A file that runs a program on the computer: the user is asked before it opens there. */
+    var runThere by remember { mutableStateOf<RemoteItem?>(null) }
+    var moreMenu by remember { mutableStateOf(false) }
     /** "Delete from the computer when done", for the marked items only: it is off again for the next ones. */
     var move by remember { mutableStateOf(false) }
     LaunchedEffect(selected.isEmpty()) { if (selected.isEmpty()) move = false }
@@ -301,6 +305,22 @@ fun ExplorerScreen(s: Session, onBack: () -> Unit, onTransfers: () -> Unit, onRe
         selecting = false
     }
 
+    /** Opens it on the computer's own screen, and not here (PROTOCOL.md section 4, "open"). */
+    fun openThere(i: RemoteItem, run: Boolean = false) {
+        selected.clear()
+        selecting = false
+        scope.launch {
+            try {
+                withContext(Dispatchers.IO) { RemoteFs.open(s, i.path, run) }
+                Toast.makeText(ctx, "נפתח במחשב: ${i.name}", Toast.LENGTH_SHORT).show()
+            } catch (e: Exception) {
+                if (e is RemoteException && e.code == "runs") runThere = i else message = com.btbridge.app.core.Heb.of(e)
+            }
+        }
+    }
+    /** What can be opened there: one thing, on a computer that knows how. */
+    val forThere = chosen.singleOrNull()?.takeIf { s.peerOs == "windows" && s.has("open") }
+
     Scaffold(
         topBar = {
             TopAppBar(
@@ -325,6 +345,14 @@ fun ExplorerScreen(s: Session, onBack: () -> Unit, onTransfers: () -> Unit, onRe
                             val all = items.map { it.path }.distinct()
                             if (selected.size == all.size) selected.clear() else { selected.clear(); selected.addAll(all) }
                         }) { Icon(Icons.Filled.SelectAll, "בחר הכל") }
+                        // What has no room in the bar at the bottom of a narrow phone.
+                        if (forThere != null) {
+                            IconButton(onClick = { moreMenu = true }) { Icon(Icons.Filled.MoreVert, "עוד") }
+                            DropdownMenu(moreMenu, { moreMenu = false }) {
+                                DropdownMenuItem(text = { Text("פתח במחשב") }, leadingIcon = { Icon(Icons.Filled.DesktopWindows, null) },
+                                    onClick = { moreMenu = false; openThere(forThere) })
+                            }
+                        }
                     } else {
                         IconButton(onClick = { searchOpen = !searchOpen }) { Icon(Icons.Filled.Search, "חיפוש") }
                         IconButton(onClick = onTransfers) { Icon(Icons.Filled.SwapVert, "העברות") }
@@ -401,6 +429,8 @@ fun ExplorerScreen(s: Session, onBack: () -> Unit, onTransfers: () -> Unit, onRe
                         renaming = items.firstOrNull { it.path == selected[0] }
                     }
                     if (canEdit) BarAction(Icons.Filled.Delete, "מחק") { confirmDelete = true }
+                    if (forThere != null && LocalConfiguration.current.screenWidthDp >= 400)
+                        BarAction(Icons.Filled.DesktopWindows, "פתח במחשב") { openThere(forThere) }
                 }
               }
             }
@@ -533,6 +563,15 @@ fun ExplorerScreen(s: Session, onBack: () -> Unit, onTransfers: () -> Unit, onRe
                 catch (e: Exception) { message = com.btbridge.app.core.Heb.of(e) }
             }
         }
+    }
+    runThere?.let { i ->
+        AlertDialog(
+            onDismissRequest = { runThere = null },
+            title = { Text("להפעיל במחשב?") },
+            text = { Text("\"${i.name}\" הוא קובץ שמפעיל תוכנה במחשב. כדאי להמשיך רק אם אתה מכיר אותו.") },
+            confirmButton = { TextButton(onClick = { runThere = null; openThere(i, run = true) }) { Text("הפעל") } },
+            dismissButton = { TextButton(onClick = { runThere = null }) { Text("ביטול") } },
+        )
     }
     if (confirmDelete) {
         val n = selected.size

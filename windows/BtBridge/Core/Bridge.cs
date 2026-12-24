@@ -48,6 +48,8 @@ public sealed class Bridge : IRequestHandler
     public Func<IScreenGrabber> Grabber { get; set; } = () => new GdiGrabber();
     public IInputSink Input { get; set; } = new WinInput();
     public ITileCodec Codec { get; } = new GdiTileCodec();
+    /// <summary>Opens a file, a folder or a link on this computer. Tests replace it.</summary>
+    public Action<string> Opener { get; set; } = OpenHere.Start;
     /// <summary>Which addresses the phone's pages may reach through this computer. Tests replace it, to use a site on this computer.</summary>
     public Func<IPAddress, bool> MayReach { get; set; } = NetAddress.MayReach;
     /// <summary>Requests to sites, for apps on the phone (PROTOCOL.md section 12).</summary>
@@ -631,6 +633,15 @@ public sealed class Bridge : IRequestHandler
                 if (!Settings.AllowControl)
                     throw new RemoteException("denied", "השליטה במחשב הזה כבויה בהגדרות של גשר בלוטוס במחשב");
                 return await Apps.HandleAsync(this, s, id, req);
+            case "open":
+            {
+                if (!Settings.AllowControl)
+                    throw new RemoteException("denied", "השליטה במחשב הזה כבויה בהגדרות של גשר בלוטוס במחשב");
+                var (target, name) = OpenHere.Check(req);
+                await OpenHere.StartAsync(Opener, target);
+                Notice?.Invoke(NoticeKind.Control, $"נפתח כאן, לבקשת {DisplayName(s)}: {name}");
+                return new JsonObject { ["ok"] = true };
+            }
             case "direct":
                 throw new RemoteException("unsupported", "רשת ישירה נפתחת רק בטלפון");
             case "ring":

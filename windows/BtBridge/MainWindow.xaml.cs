@@ -1155,6 +1155,7 @@ public partial class MainWindow : Window
         var sel = SelectedItems();
         var fp = _current?.PeerFp ?? "";
         MenuOpenFolder.Visibility = _search != null || (_path.Length == 0 && sel.Any(i => i.Saved)) ? Visibility.Visible : Visibility.Collapsed;
+        MenuOpenThere.Visibility = _current is { PeerOs: "android" } p && p.Has("open") && sel is [{ IsDir: false }] ? Visibility.Visible : Visibility.Collapsed;
         MenuSave.IsEnabled = sel.Any(i => !_b.Settings.IsSaved(fp, i.Path));
         MenuUnsave.IsEnabled = sel.Any(i => _b.Settings.IsSaved(fp, i.Path));
     }
@@ -1221,6 +1222,19 @@ public partial class MainWindow : Window
     private async void Open_Click(object sender, RoutedEventArgs e)
     {
         if (FileList.SelectedItem is RemoteItem i) await OpenItem(i);
+    }
+
+    /// <summary>Opens the file on the phone's own screen (PROTOCOL.md section 4, "open").</summary>
+    private async void OpenThere_Click(object sender, RoutedEventArgs e)
+    {
+        if (_current is not { } s || FileList.SelectedItem is not RemoteItem i) return;
+        try
+        {
+            var res = await s.RequestAsync(new System.Text.Json.Nodes.JsonObject { ["op"] = "open", ["path"] = i.Path });
+            if (res["asked"]?.GetValue<bool>() == true)
+                ((App)Application.Current).Balloon(NoticeKind.Tips, "בטלפון הופיעה התראה. הקש עליה כדי לפתוח את הקובץ. כדי שייפתח מיד, הפעל בטלפון: הגדרות ← נגישות ← גשר בלוטוס.");
+        }
+        catch (Exception ex) { Err(ex, s, $"\"{i.Name}\" לא נפתח בטלפון."); }
     }
 
     private void CopyRemotePath_Click(object sender, RoutedEventArgs e)

@@ -75,7 +75,9 @@ public static class Handshake
         // account in a window that is opened from the phone ("account", "account-window").
         "app",
         // 0.15: a connection that is closed on purpose says so first ("bye").
-        "bye" };
+        "bye",
+        // 0.15: opens a file, a folder or a link here, because the other device asked ("open").
+        "open" };
 
     /// <summary>PBKDF2 rounds a peer may ask for: fewer would make a captured proof easy to crack, more would freeze us.</summary>
     public const int MinIter = 10_000, MaxIter = 5_000_000;

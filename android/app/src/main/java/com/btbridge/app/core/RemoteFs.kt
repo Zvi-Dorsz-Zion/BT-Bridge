@@ -141,6 +141,17 @@ object RemoteFs {
     fun deleteMoved(s: Session, paths: List<String>): Boolean =
         s.request(JSONObject().put("op", "delete").put("moved", true).put("paths", JSONArray(paths)), timeoutSec = 300).bool("left") != true
 
+    /**
+     * Opens a file or a folder on the other side's own screen (PROTOCOL.md section 4, "open"). The error "runs" says that the file is
+     * a program or something like it: the user is asked, and then it is sent again with [run].
+     */
+    fun open(s: Session, path: String, run: Boolean = false) {
+        s.request(JSONObject().put("op", "open").put("path", path).apply { if (run) put("run", true) })
+    }
+
+    /** Opens a site in the computer's everyday browser. */
+    fun openLink(s: Session, url: String) { s.request(JSONObject().put("op", "open").put("url", url)) }
+
     fun join(s: Session, dir: String, name: String): String {
         val sep = if (s.peerOs == "windows") '\\' else '/'
         return dir.trimEnd(sep) + sep + name

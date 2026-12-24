@@ -1095,8 +1095,8 @@ private fun SettingsScreen(resumed: Int, start: SettingsPage?, onBack: () -> Uni
                     SettingsPage.PRIVACY -> {
                         OutlinedButton(onClick = { changingPw = true }) { Text("שינוי הסיסמה של הטלפון…") }
                         Toggle("לאפשר שליטה בטלפון",
-                            if (BridgeAccessibility.gesturesSupported) "מכשירים מוכרים יכולים לצפות במסך ולשלוט בו"
-                            else "מכשירים מוכרים יכולים לצפות במסך. שליטה מהמחשב דורשת אנדרואיד 7 ומעלה.",
+                            if (BridgeAccessibility.gesturesSupported) "מכשירים מוכרים יכולים לצפות במסך, לשלוט בו ולפתוח בו קבצים"
+                            else "מכשירים מוכרים יכולים לצפות במסך ולפתוח בו קבצים. שליטה מהמחשב דורשת אנדרואיד 7 ומעלה.",
                             b.store.allowControl) { b.store.allowControl = it }
                         Toggle("לוח הדבקה משותף", "טקסט שמעתיקים במחשב אפשר להדביק בטלפון. מהטלפון למחשב: כשפותחים את האפליקציה, " +
                             "או בכפתור \"שלח את הלוח למחשב\" בהתראה של גשר בלוטוס (אנדרואיד לא מרשה לקרוא את הלוח ברקע).",

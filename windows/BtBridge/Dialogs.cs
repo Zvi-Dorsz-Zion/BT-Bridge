@@ -195,7 +195,7 @@ public sealed class SettingsWindow : DialogBase
     private readonly CheckBox _startup = Check("להפעיל יחד עם המחשב (מוסתר ליד השעון)");
     private readonly CheckBox _reconnect = Check("להתחבר לבד למכשירים מוכרים כשהם בטווח");
     private readonly CheckBox _wifiOnly = Check("וויפי בלבד: לא להשתמש בבלוטוס");
-    private readonly CheckBox _control = Check("לאפשר למכשירים מוכרים לצפות במסך המחשב ולשלוט בו");
+    private readonly CheckBox _control = Check("לאפשר למכשירים מוכרים לצפות במסך המחשב, לשלוט בו ולפתוח בו קבצים");
     private readonly CheckBox _direct = Check("רשת ישירה, כשאין רשת משותפת");
     private readonly CheckBox _clip = Check("לוח הדבקה משותף");
     private readonly CheckBox _notif = Check("התראות שמופיעות בטלפון");

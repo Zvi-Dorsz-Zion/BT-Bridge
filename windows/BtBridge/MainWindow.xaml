@@ -213,6 +213,7 @@
                         <ListView.ContextMenu>
                             <ContextMenu>
                                 <MenuItem Header="פתח" local:Ui.Icon="&#xE8E5;" Click="Open_Click" />
+                                <MenuItem x:Name="MenuOpenThere" Header="פתח בטלפון" local:Ui.Icon="&#xE8EA;" Click="OpenThere_Click" ToolTip="הקובץ נפתח על המסך של הטלפון, ולא במחשב" />
                                 <MenuItem x:Name="MenuOpenFolder" Header="פתח את התיקייה שמכילה" local:Ui.Icon="&#xE8B7;" Click="OpenContainingFolder_Click" />
                                 <MenuItem Header="העתק (להדבקה בסייר הקבצים)" local:Ui.Icon="&#xE8C8;" InputGestureText="Ctrl+C" Click="Copy_Click" />
                                 <MenuItem Header="הורד" local:Ui.Icon="&#xE896;" Click="Download_Click" />

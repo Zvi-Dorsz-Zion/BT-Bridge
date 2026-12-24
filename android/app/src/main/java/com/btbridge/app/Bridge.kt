@@ -308,6 +308,30 @@ class Bridge(private val ctx: Context) : RequestHandler {
     /** Files that arrived through "send to device" (the service shows a notification). */
     val received = MutableSharedFlow<Received>(extraBufferCapacity = 16)
 
+    /** A file that a computer asked to open here, for a notification that opens it. */
+    class ToOpen(val file: File, val from: String)
+    val toOpen = MutableSharedFlow<ToOpen>(extraBufferCapacity = 8)
+
+    /**
+     * PROTOCOL.md section 4, "open". Android lets an app in the background open screens only in some cases, and "control from the
+     * computer" (the accessibility service) is one of them. Without it there is a notification to tap ("asked").
+     */
+    private fun openHere(s: Session, path: String): JSONObject {
+        if (!store.allowControl) throw RemoteException("denied", "השליטה בטלפון כבויה בהגדרות של גשר בלוטוס בטלפון")
+        val f = File(path)
+        if (f.isDirectory) throw RemoteException("unsupported", "אי אפשר לפתוח תיקייה בטלפון מהמחשב")
+        if (!f.isFile) throw RemoteException("notfound", "הקובץ לא נמצא בטלפון")
+        val ok = JSONObject().put("ok", true)
+        if (BridgeAccessibility.isEnabled(ctx)) {
+            main.post { runCatching { LocalFiles.open(ctx, f) }.onFailure { Log.w("open: ${it.message}") } }
+            return ok
+        }
+        if (!androidx.core.app.NotificationManagerCompat.from(ctx).areNotificationsEnabled())
+            throw RemoteException("denied", "כדי לפתוח קבצים בטלפון מהמחשב, הפעל בטלפון: הגדרות ← נגישות ← גשר בלוטוס. אפשר גם לאשר לגשר בלוטוס להציג התראות.")
+        toOpen.tryEmit(ToOpen(f, displayName(s)))
+        return ok.put("asked", true)
+    }
+
     // ------------------------------------------------------------------ clipboard, notifications, battery
 
     /** The last text we put on the clipboard from the computer, so it isn't sent straight back. */
@@ -713,6 +737,7 @@ class Bridge(private val ctx: Context) : RequestHandler {
         // The computer opens an app on the phone, and acts on the phone's notifications (PROTOCOL.md section 4).
         "apps" -> JSONObject().put("ok", true).put("items", PhoneApps.list(ctx))
         "launch" -> { PhoneApps.launch(ctx, req.str("pkg") ?: ""); JSONObject().put("ok", true) }
+        "open" -> openHere(s, req.str("path") ?: throw RemoteException("bad", "חסר שדה: path"))
         "notif-reply", "notif-open", "notif-dismiss" -> {
             val key = req.str("key") ?: ""
             val text = req.str("text") ?: ""
