@@ -88,6 +88,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.listSaver
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.toMutableStateList
 import androidx.compose.ui.Alignment
@@ -161,12 +162,17 @@ fun ExplorerScreen(s: Session, onBack: () -> Unit, onTransfers: () -> Unit, onRe
     val history = rememberSaveable(s.peerFp, saver = listSaver<SnapshotStateList<String>, String>({ it.toList() }, { it.toMutableStateList() })) { mutableStateListOf() }
     val storeVersion by b.store.version.collectAsState()
 
+    /** Where the list stood in each folder. */
+    val places = rememberSaveableStateHolder()
+
     fun load(p: String, remember: Boolean = true) {
         scope.launch {
             loading = true
             try {
                 val l = withContext(Dispatchers.IO) { RemoteFs.list(s, p) }
                 if (remember && p != path && listing != null) history += path
+                // Opened anew, and not by going back: from its top, also when it was seen before.
+                if (remember && p != path) places.removeState(p)
                 listing = l
                 path = p
                 results = null
@@ -186,7 +192,9 @@ fun ExplorerScreen(s: Session, onBack: () -> Unit, onTransfers: () -> Unit, onRe
         scope.launch {
             loading = true
             try {
-                results = withContext(Dispatchers.IO) { RemoteFs.search(s, path, q) }
+                val found = withContext(Dispatchers.IO) { RemoteFs.search(s, path, q) }
+                if (results == null || q != resultsFor) places.removeState("search $q")
+                results = found
                 resultsFor = q
                 selected.clear()
             } catch (e: Exception) {
@@ -449,57 +457,60 @@ fun ExplorerScreen(s: Session, onBack: () -> Unit, onTransfers: () -> Unit, onRe
                     color = MaterialTheme.colorScheme.onSurfaceVariant)
             if (!loading && items.isEmpty() && (listing != null || inResults))
                 Text(if (inResults) "לא נמצא שום דבר עם \"$resultsFor\" בשם." else "התיקייה ריקה.", Modifier.padding(16.dp))
-            val listState = rememberLazyListState()
-            val autoScroll = remember { mutableFloatStateOf(0f) }
-            // The drag handler lives across recompositions, so it reads the rows through this, always up to date.
-            val rowKeys by rememberUpdatedState(rows.map { it.first.path })
-            LaunchedEffect(autoScroll.floatValue) {
-                if (autoScroll.floatValue == 0f) return@LaunchedEffect
-                while (isActive) { listState.scrollBy(autoScroll.floatValue); delay(16) }
-            }
-            LazyColumn(
-                Modifier.weight(1f).dragToSelect(listState, { rowKeys }, selected, autoScroll),
-                state = listState,
-            ) {
-                items(rows, key = { (i, isSaved) -> (if (isSaved) "★" else "") + i.path }) { (i, isSaved) ->
-                    val isSel = i.path in selected
-                    ListItem(
-                        headlineContent = { Text(i.name, maxLines = 2) },
-                        supportingContent = {
-                            val parts = listOfNotNull(
-                                if (isSaved) "שמור" else null,
-                                if (!i.isDir && !isSaved) Transfer.formatSize(i.size) else null,
-                                if (i.mtime > 0) dateFmt.format(Date(i.mtime)) else null,
-                            )
-                            Column {
-                                if (parts.isNotEmpty()) Text(parts.joinToString(" · "))
-                                // In search results: where it is.
-                                if (inResults && i.folder.isNotEmpty()) Text(i.folder, maxLines = 1,
-                                    style = MaterialTheme.typography.bodySmall.copy(textDirection = TextDirection.Ltr),
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant)
-                            }
-                        },
-                        leadingContent = {
-                            if (inSelect) Checkbox(isSel, { on -> if (on) selected.add(i.path) else selected.remove(i.path) })
-                            else Icon(when {
-                                isSaved -> Icons.Filled.Star
-                                i.isDir -> Icons.Filled.Folder
-                                else -> Icons.AutoMirrored.Filled.InsertDriveFile
-                            }, null, tint = if (i.isDir || isSaved) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
-                        },
-                        colors = if (isSel) ListItemDefaults.colors(containerColor = MaterialTheme.colorScheme.secondaryContainer) else ListItemDefaults.colors(),
-                        modifier = Modifier.combinedClick(
-                            onClick = {
-                                when {
-                                    inSelect -> if (isSel) selected.remove(i.path) else selected.add(i.path)
-                                    i.isDir -> load(i.path)
-                                    else -> openRemote(s, i)
+            // Every folder has its own place in the list: a new one begins at its top, and going back returns to where it was.
+            places.SaveableStateProvider(if (inResults) "search $resultsFor" else path) {
+                val listState = rememberLazyListState()
+                val autoScroll = remember { mutableFloatStateOf(0f) }
+                // The drag handler lives across recompositions, so it reads the rows through this, always up to date.
+                val rowKeys by rememberUpdatedState(rows.map { it.first.path })
+                LaunchedEffect(autoScroll.floatValue) {
+                    if (autoScroll.floatValue == 0f) return@LaunchedEffect
+                    while (isActive) { listState.scrollBy(autoScroll.floatValue); delay(16) }
+                }
+                LazyColumn(
+                    Modifier.weight(1f).dragToSelect(listState, { rowKeys }, selected, autoScroll),
+                    state = listState,
+                ) {
+                    items(rows, key = { (i, isSaved) -> (if (isSaved) "★" else "") + i.path }) { (i, isSaved) ->
+                        val isSel = i.path in selected
+                        ListItem(
+                            headlineContent = { Text(i.name, maxLines = 2) },
+                            supportingContent = {
+                                val parts = listOfNotNull(
+                                    if (isSaved) "שמור" else null,
+                                    if (!i.isDir && !isSaved) Transfer.formatSize(i.size) else null,
+                                    if (i.mtime > 0) dateFmt.format(Date(i.mtime)) else null,
+                                )
+                                Column {
+                                    if (parts.isNotEmpty()) Text(parts.joinToString(" · "))
+                                    // In search results: where it is.
+                                    if (inResults && i.folder.isNotEmpty()) Text(i.folder, maxLines = 1,
+                                        style = MaterialTheme.typography.bodySmall.copy(textDirection = TextDirection.Ltr),
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant)
                                 }
                             },
-                            onLongClick = { if (!isSel) selected.add(i.path) },
-                        ),
-                    )
-                    HorizontalDivider()
+                            leadingContent = {
+                                if (inSelect) Checkbox(isSel, { on -> if (on) selected.add(i.path) else selected.remove(i.path) })
+                                else Icon(when {
+                                    isSaved -> Icons.Filled.Star
+                                    i.isDir -> Icons.Filled.Folder
+                                    else -> Icons.AutoMirrored.Filled.InsertDriveFile
+                                }, null, tint = if (i.isDir || isSaved) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
+                            },
+                            colors = if (isSel) ListItemDefaults.colors(containerColor = MaterialTheme.colorScheme.secondaryContainer) else ListItemDefaults.colors(),
+                            modifier = Modifier.combinedClick(
+                                onClick = {
+                                    when {
+                                        inSelect -> if (isSel) selected.remove(i.path) else selected.add(i.path)
+                                        i.isDir -> load(i.path)
+                                        else -> openRemote(s, i)
+                                    }
+                                },
+                                onLongClick = { if (!isSel) selected.add(i.path) },
+                            ),
+                        )
+                        HorizontalDivider()
+                    }
                 }
             }
         }
