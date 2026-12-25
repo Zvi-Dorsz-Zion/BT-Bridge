@@ -152,6 +152,13 @@ public sealed class FileService(Func<string> deviceName, Func<string> inboxDir, 
     public async Task<JsonObject?> HandleAsync(Session s, uint id, JsonObject req)
     {
         var op = req["op"]?.GetValue<string>();
+        if (req["within"] is JsonArray folders)
+        {
+            // For an app on the phone, which was given only these folders. It can't delete, rename or replace.
+            if (op is not ("list" or "read" or "write") || req["inbox"]?.GetValue<bool>() == true || req["overwrite"]?.GetValue<bool>() == true)
+                throw new RemoteException("denied", "אפליקציה לא יכולה לעשות את זה במחשב");
+            req["path"] = FolderGuard.Check(Str(req, "path"), folders);
+        }
         switch (op)
         {
             case "info":

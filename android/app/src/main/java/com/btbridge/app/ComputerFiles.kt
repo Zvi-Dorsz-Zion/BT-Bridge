@@ -1,12 +1,12 @@
 package com.btbridge.app
 
-import android.annotation.SuppressLint
 import android.content.Context
 import android.database.Cursor
 import android.database.MatrixCursor
 import android.os.Build
 import android.os.Bundle
 import android.os.CancellationSignal
+import android.net.Uri
 import android.os.Handler
 import android.os.HandlerThread
 import android.os.ParcelFileDescriptor
@@ -46,8 +46,6 @@ import java.util.concurrent.ConcurrentHashMap
  */
 class ComputerFiles : DocumentsProvider() {
     companion object {
-        /** From this size it is worth looking for a faster link than Bluetooth. */
-        private const val BIG = 5L * 1024 * 1024
         private const val FLAGS = Root.FLAG_SUPPORTS_SEARCH or Root.FLAG_SUPPORTS_CREATE
         private val ROOT_COLUMNS = arrayOf(Root.COLUMN_ROOT_ID, Root.COLUMN_DOCUMENT_ID, Root.COLUMN_TITLE, Root.COLUMN_SUMMARY,
             Root.COLUMN_ICON, Root.COLUMN_FLAGS)
@@ -56,8 +54,20 @@ class ComputerFiles : DocumentsProvider() {
 
         private fun authority(ctx: Context) = ctx.packageName + ".computer"
 
-        private fun able(b: Bridge): List<Session> =
-            if (!b.store.computerInPicker) emptyList() else b.sessions.value.filter { !it.closed && it.peerOs == "windows" && it.has("files") }
+        private fun able(b: Bridge): List<Session> = if (!b.store.computerInPicker) emptyList() else computers(b)
+        private fun computers(b: Bridge) = b.sessions.value.filter { !it.closed && it.peerOs == "windows" && it.has("files") }
+
+        /** What the user picked for an app that works through the bridge ([AppPickActivity]). It may be read also when the picker is off. */
+        private val picked: MutableSet<String> = java.util.Collections.synchronizedSet(LinkedHashSet<String>())
+
+        fun pick(ctx: Context, s: Session, path: String): Uri {
+            val id = "${s.peerFp}|$path"
+            synchronized(picked) {
+                picked += id
+                while (picked.size > 1000) picked.remove(picked.first())
+            }
+            return DocumentsContract.buildDocumentUri(authority(ctx), id)
+        }
 
         private var told: List<String> = emptyList()
 
@@ -108,8 +118,9 @@ class ComputerFiles : DocumentsProvider() {
         throw FileNotFoundException("גשר בלוטוס עוד לא מוכן")
     }
 
-    private fun session(b: Bridge, fp: String): Session =
-        able(b).firstOrNull { it.peerFp == fp } ?: throw FileNotFoundException("המחשב לא מחובר")
+    /** The computer of a document (or of a root, which is only the fingerprint). */
+    private fun session(b: Bridge, id: String): Session =
+        (if (id in picked) computers(b) else able(b)).firstOrNull { it.peerFp == parse(id).fp } ?: throw FileNotFoundException("המחשב לא מחובר")
 
     private fun parse(id: String) = Doc(id.substringBefore('|'), id.substringAfter('|', ""))
     private fun idOf(fp: String, path: String) = "$fp|$path"
@@ -142,7 +153,7 @@ class ComputerFiles : DocumentsProvider() {
     override fun queryDocument(documentId: String, projection: Array<out String>?): Cursor = asked("document") {
         val b = bridge()
         val d = parse(documentId)
-        val s = session(b, d.fp)
+        val s = session(b, documentId)
         val rows = Rows(projection ?: COLUMNS)
         val here = saving[documentId]?.takeIf { it.isFile }
         if (d.path.isEmpty()) rows.add(documentId, b.displayName(s), true, 0, 0)
@@ -194,56 +205,9 @@ class ComputerFiles : DocumentsProvider() {
     private fun read(id: String, signal: CancellationSignal?): ParcelFileDescriptor {
         val d = parse(id)
         val b = bridge()
-        val s = session(b, d.fp)
+        val s = session(b, id)
         saving[id]?.takeIf { it.isFile }?.let { return ParcelFileDescriptor.open(it, ParcelFileDescriptor.MODE_READ_ONLY) }
-        val f = stat(s, d.path) ?: throw FileNotFoundException("זו תיקייה")
-        Log.w("computer in the picker: an app reads a file of ${f.size} bytes")
-        if (Build.VERSION.SDK_INT >= 26) {
-            try { return stream(b, s, d, f) }
-            catch (e: Exception) { Log.w("computer in the picker, no streaming: ${e.message}") }
-        }
-        return copy(b, s, d, f, signal)
-    }
-
-    /** The app gets a file whose contents come from the computer only as they are read, from any place in it. */
-    @RequiresApi(26)
-    @SuppressLint("NewApi")
-    private fun stream(b: Bridge, s: Session, d: Doc, f: FilePart): ParcelFileDescriptor {
-        val storage = context!!.service<StorageManager>() ?: throw IOException("no storage manager")
-        // In the background: the reading begins over the link that there is, and the next pieces take the faster one.
-        if (f.size > BIG) b.runInBackground { b.ensureFastLink(s) }
-        val reader = RangeReader(f.size, { if (b.sessionFor(d.fp)?.hasWifi == true) 2 * 1024 * 1024 else 256 * 1024 }, b::runInBackground) { at, len ->
-            // The connection that there is now, which may be another one than at the beginning.
-            val p = RemoteFs.readPart(session(b, d.fp), d.path, at, len)
-            if (p.size != f.size || p.mtime != f.mtime) throw IOException("הקובץ השתנה במחשב באמצע הקריאה")
-            p.data
-        }
-        val thread = HandlerThread("computer-file").apply { start() }
-        val source = object : ProxyFileDescriptorCallback() {
-            override fun onGetSize(): Long = f.size
-            override fun onRead(offset: Long, size: Int, data: ByteArray): Int =
-                try { reader.read(offset, size, data) }
-                catch (e: Exception) {
-                    Log.w("computer in the picker, read: ${e.message}")
-                    throw ErrnoException("read", OsConstants.EIO)
-                }
-            override fun onRelease() { thread.quitSafely() }
-        }
-        try { return storage.openProxyFileDescriptor(ParcelFileDescriptor.MODE_READ_ONLY, source, Handler(thread.looper)) }
-        catch (e: Exception) { thread.quitSafely(); throw e }
-    }
-
-    /** Before Android 8 the whole file comes first, to the folder of files that were opened only for viewing. */
-    private fun copy(b: Bridge, s: Session, d: Doc, f: FilePart, signal: CancellationSignal?): ParcelFileDescriptor {
-        val item = RemoteItem(d.name, d.path, false, f.size, f.mtime)
-        val here = ViewCache.find(d.fp, item) ?: File(b.store.newViewDir(), d.name).also { to ->
-            val t = Transfer(d.name, upload = false, d.fp)
-            signal?.setOnCancelListener { t.cancel.cancel() }
-            if (f.size > BIG) b.ensureFastFiles(s)
-            RemoteFs.download(s, d.path, to, t, f.size, f.mtime)
-            ViewCache.add(d.fp, item, to)
-        }
-        return ParcelFileDescriptor.open(here, ParcelFileDescriptor.MODE_READ_ONLY)
+        return ComputerReading.open(context!!, b, s, d.path, null, signal) { session(b, id) }.second
     }
 
     // ------------------------------------------------------------------ saving
@@ -252,7 +216,7 @@ class ComputerFiles : DocumentsProvider() {
     override fun createDocument(parentDocumentId: String, mimeType: String, displayName: String): String = asked("create") {
         val d = parse(parentDocumentId)
         val b = bridge()
-        val s = session(b, d.fp)
+        val s = session(b, parentDocumentId)
         if (d.path.isEmpty()) throw FileNotFoundException("כאן אי אפשר לשמור. צריך להיכנס לתיקייה או לכונן.")
         val id = if (mimeType == Document.MIME_TYPE_DIR) {
             val at = RemoteFs.join(s, d.path, FileAsk.plainName(displayName))
@@ -288,7 +252,7 @@ class ComputerFiles : DocumentsProvider() {
     private fun write(id: String, mode: String, signal: CancellationSignal?): ParcelFileDescriptor {
         val d = parse(id)
         val b = bridge()
-        val s = session(b, d.fp)
+        val s = session(b, id)
         if (id !in b.store.madeInPicker()) throw FileNotFoundException("אפשר לשמור במחשב רק קובץ חדש")
         val how = ParcelFileDescriptor.parseMode(mode)
         val to = File(b.newShareDir(), d.name)
@@ -323,7 +287,7 @@ class ComputerFiles : DocumentsProvider() {
         val mtime = System.currentTimeMillis()
         saving[id] = from
         val t = Transfer(d.name, upload = true, d.fp) { s, t ->
-            if (size > BIG) b.ensureFastFiles(s)
+            if (size > ComputerReading.BIG) b.ensureFastFiles(s)
             RemoteFs.upload(s, { from.inputStream() }, size, mtime, d.path, t, overwrite = true)
         }
         t.job = TransferJob(d.path, from.path, size, mtime, overwrite = true)
@@ -340,5 +304,69 @@ class ComputerFiles : DocumentsProvider() {
     /** The app that saved it already thinks that all is well. */
     private fun notSaved(b: Bridge, d: Doc, why: String) {
         b.notices.tryEmit(Bridge.Notice(App.CHANNEL_FILES, "\"${d.name}\" לא נשמר במחשב: $why"))
+    }
+}
+
+/** A file on the computer as another app reads it: from any place, without bringing all of it first. */
+object ComputerReading {
+    /** From this size it is worth looking for a faster link than Bluetooth. */
+    const val BIG = 5L * 1024 * 1024
+
+    /**
+     * What the file is now, and the open file. [within]: the only folders that the app may reach (null: the user picked this very
+     * file). [now] gives the computer's connection at every step, and throws when the app may not read any more. Blocking.
+     */
+    fun open(ctx: Context, b: Bridge, s: Session, path: String, within: List<String>?, signal: CancellationSignal?, now: () -> Session): Pair<FilePart, ParcelFileDescriptor> {
+        val f = RemoteFs.readPart(s, path, 0, 0, within)
+        Log.w("another app reads a file of ${f.size} bytes on ${s.peerName}")
+        if (Build.VERSION.SDK_INT >= 26) {
+            try { return f to stream(ctx, b, s, path, f, within, now) }
+            catch (e: Exception) { Log.w("reading for another app, no streaming: ${e.message}") }
+        }
+        return f to copy(b, s, path, f, signal)
+    }
+
+    /** The contents come from the computer only as they are read. */
+    @RequiresApi(26)
+    private fun stream(ctx: Context, b: Bridge, s: Session, path: String, f: FilePart, within: List<String>?, now: () -> Session): ParcelFileDescriptor {
+        val storage = ctx.service<StorageManager>() ?: throw IOException("no storage manager")
+        // In the background: the reading begins over the link that there is, and the next pieces take the faster one.
+        if (f.size > BIG) b.runInBackground { b.ensureFastLink(s) }
+        val reader = RangeReader(f.size, { if (b.sessionFor(s.peerFp)?.hasWifi == true) 2 * 1024 * 1024 else 256 * 1024 }, b::runInBackground) { at, len ->
+            // The connection that there is now, which may be another one than at the beginning.
+            val p = RemoteFs.readPart(now(), path, at, len, within)
+            if (p.size != f.size || p.mtime != f.mtime) throw IOException("הקובץ השתנה במחשב באמצע הקריאה")
+            p.data
+        }
+        val thread = HandlerThread("computer-file").apply { start() }
+        val source = object : ProxyFileDescriptorCallback() {
+            override fun onGetSize(): Long = f.size
+            override fun onRead(offset: Long, size: Int, data: ByteArray): Int =
+                try { reader.read(offset, size, data) }
+                catch (e: Exception) {
+                    Log.w("reading for another app: ${e.message}")
+                    throw ErrnoException("read", OsConstants.EIO)
+                }
+            override fun onRelease() { thread.quitSafely() }
+        }
+        try { return storage.openProxyFileDescriptor(ParcelFileDescriptor.MODE_READ_ONLY, source, Handler(thread.looper)) }
+        catch (e: Exception) { thread.quitSafely(); throw e }
+    }
+
+    /**
+     * Before Android 8 the whole file comes first, to the folder of files that were opened only for viewing. The computer has just
+     * checked the path ([open]).
+     */
+    private fun copy(b: Bridge, s: Session, path: String, f: FilePart, signal: CancellationSignal?): ParcelFileDescriptor {
+        val name = path.substringAfterLast('\\')
+        val item = RemoteItem(name, path, false, f.size, f.mtime)
+        val here = ViewCache.find(s.peerFp, item) ?: File(b.store.newViewDir(), name).also { to ->
+            val t = Transfer(name, upload = false, s.peerFp)
+            signal?.setOnCancelListener { t.cancel.cancel() }
+            if (f.size > BIG) b.ensureFastFiles(s)
+            RemoteFs.download(s, path, to, t, f.size, f.mtime)
+            ViewCache.add(s.peerFp, item, to)
+        }
+        return ParcelFileDescriptor.open(here, ParcelFileDescriptor.MODE_READ_ONLY)
     }
 }

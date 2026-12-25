@@ -50,6 +50,8 @@ data class AppAsk(val sites: Set<String>, val uses: Set<String>) {
 
     companion object {
         const val INTERNET = "internet"; const val SITES = "sites"; const val FILES = "files"
+        /** In the folders on the computer that the user chooses for the app, and only there ([AppFolder]). */
+        const val FILES_READ = "files.read"; const val FILES_WRITE = "files.write"
         const val NOTIFY = "notify"; const val BACKGROUND = "background"; const val SERVICE = "service:"
 
         private val siteName = Regex("[a-z0-9-]+(\\.[a-z0-9-]+)+")
@@ -60,15 +62,21 @@ data class AppAsk(val sites: Set<String>, val uses: Set<String>) {
     }
 }
 
+/** A folder on a computer (its fingerprint) that the user chose for an app. */
+data class AppFolder(val fp: String, val path: String)
+
 /** An app that the user approved. [sig]: who signed it, so another app can't take its name. [background]: may work while a computer is connected. */
-data class LinkedApp(val pkg: String, val name: String, val sig: String, val ask: AppAsk, val background: Boolean) {
+data class LinkedApp(val pkg: String, val name: String, val sig: String, val ask: AppAsk, val background: Boolean,
+                     val folders: List<AppFolder> = emptyList()) {
     fun json(): JSONObject = JSONObject().put("pkg", pkg).put("name", name).put("sig", sig).put("bg", background)
         .put("sites", JSONArray(ask.sites)).put("uses", JSONArray(ask.uses))
+        .put("folders", JSONArray(folders.map { JSONObject().put("fp", it.fp).put("path", it.path) }))
 
     companion object {
         private fun strings(a: JSONArray?) = if (a == null) emptySet() else (0 until a.length()).map { a.getString(it) }.toSet()
         fun of(o: JSONObject) = LinkedApp(o.getString("pkg"), o.getString("name"), o.getString("sig"),
-            AppAsk(strings(o.optJSONArray("sites")), strings(o.optJSONArray("uses"))), o.optBoolean("bg", true))
+            AppAsk(strings(o.optJSONArray("sites")), strings(o.optJSONArray("uses"))), o.optBoolean("bg", true),
+            o.optJSONArray("folders")?.let { a -> (0 until a.length()).map { a.getJSONObject(it) }.map { AppFolder(it.getString("fp"), it.getString("path")) } } ?: emptyList())
     }
 }
 
@@ -131,8 +139,23 @@ object AppLinks {
     fun approve(pkg: String): Boolean {
         val ask = declared(pkg) ?: return false
         val sig = signature(pkg).ifEmpty { return false }
-        b.store.setLinkedApp(pkg, LinkedApp(pkg, label(pkg), sig, ask, background = true))
+        // An update that asks for more is approved again, and keeps the folders that were chosen for the same app.
+        val folders = b.store.linkedApps().firstOrNull { it.pkg == pkg && it.sig == sig }?.folders ?: emptyList()
+        b.store.setLinkedApp(pkg, LinkedApp(pkg, label(pkg), sig, ask, background = true, folders = folders))
         return true
+    }
+
+    fun reachesFolders(a: LinkedApp) = AppAsk.FILES_READ in a.ask.uses || AppAsk.FILES_WRITE in a.ask.uses
+
+    fun addFolder(pkg: String, f: AppFolder): Boolean {
+        val a = approved(pkg)?.takeIf(::reachesFolders) ?: return false
+        if (f !in a.folders) b.store.setLinkedApp(pkg, a.copy(folders = a.folders + f))
+        return true
+    }
+
+    fun removeFolder(pkg: String, f: AppFolder) {
+        val a = b.store.linkedApps().firstOrNull { it.pkg == pkg } ?: return
+        b.store.setLinkedApp(pkg, a.copy(folders = a.folders - f))
     }
 
     fun remove(pkg: String) {
@@ -149,6 +172,8 @@ object AppLinks {
     fun describe(use: String): String? = when {
         use == AppAsk.INTERNET -> "לגלוש באינטרנט דרך המחשב"
         use == AppAsk.FILES -> "לשלוח קבצים לתיקיית ההורדות של המחשב"
+        use == AppAsk.FILES_READ -> "לקרוא קבצים במחשב, רק בתיקיות שתבחר בשבילה"
+        use == AppAsk.FILES_WRITE -> "לשמור קבצים חדשים במחשב, רק בתיקיות שתבחר בשבילה"
         use == AppAsk.NOTIFY -> "להציג התראות במחשב"
         use == AppAsk.BACKGROUND -> "לפעול ברקע כל עוד מחשב מחובר"
         use == AppAsk.SITES -> null // shown with the sites themselves
@@ -298,6 +323,19 @@ internal class AppClient(private val ctx: Context, val uid: Int, val pkg: String
                     "notify" -> { notify(me, req); answer(OK()) }
                     "open" -> { openChannel(me, req); answer(OK()) }
                     "file" -> { sendFile(me, req.str("name") ?: "קובץ", body, stop); answer(OK()) }
+                    "folders" -> {
+                        if (!AppLinks.reachesFolders(me)) need(me, AppAsk.FILES_READ)
+                        val s = filesComputer()
+                        items(foldersOf(me, s).map { JSONObject().put("n", it.trimEnd('\\').substringAfterLast('\\')).put("p", it).put("d", true) }, ::answer)
+                    }
+                    "list" -> {
+                        need(me, AppAsk.FILES_READ)
+                        val s = filesComputer()
+                        val found = RemoteFs.list(s, req.str("path") ?: "", chosenFolders(me, s)).items
+                        items(found.map { JSONObject().put("n", it.name).put("p", it.path).put("d", it.isDir).put("s", it.size).put("m", it.mtime) }, ::answer)
+                    }
+                    "read" -> readFile(me, req.str("path") ?: "", stop, ::answer)
+                    "write" -> answer(OK().put("path", writeFile(me, req.str("path") ?: "", req.str("name") ?: "קובץ", body, stop)))
                     "fetch" -> fetch(me, req, body, stop, ::answer)
                     "proxy" -> answer(way(me))
                     "proxy-why" -> answer(OK().put("why", synchronized(this) { proxy }?.problem(req.str("host") ?: "") ?: ""))
@@ -403,23 +441,74 @@ internal class AppClient(private val ctx: Context, val uid: Int, val pkg: String
         if (p != null) b.runInBackground { p.close() }
     }
 
+    // ------------------------------------------------------------------ files, in the folders that the user chose
+
+    private fun filesComputer() = computer().also {
+        if (!it.has("files")) throw RemoteException(BridgeException.UNSUPPORTED, "צריך לעדכן את גשר בלוטוס במחשב")
+    }
+
+    private fun foldersOf(me: LinkedApp, s: Session) = me.folders.filter { it.fp == s.peerFp }.map { it.path }
+
+    /** The computer checks every path against these, links and ".." included. */
+    private fun chosenFolders(me: LinkedApp, s: Session) = foldersOf(me, s).ifEmpty {
+        throw RemoteException(BridgeException.DENIED, "עוד לא נבחרה תיקייה במחשב הזה בשביל האפליקציה")
+    }
+
+    /** A list may be longer than what one call carries. */
+    private fun items(l: List<JSONObject>, answer: (JSONObject, ParcelFileDescriptor?) -> Unit) {
+        val text = Crypto.utf8(JSONArray(l).toString())
+        val p = ParcelFileDescriptor.createPipe()
+        b.runInBackground { runCatching { ParcelFileDescriptor.AutoCloseOutputStream(p[1]).use { it.write(text) } } }
+        try { answer(OK(), p[0]) } finally { p[0].close() }
+    }
+
+    private fun readFile(me: LinkedApp, path: String, stop: CancelToken, answer: (JSONObject, ParcelFileDescriptor?) -> Unit) {
+        need(me, AppAsk.FILES_READ)
+        val s = filesComputer()
+        val within = chosenFolders(me, s)
+        val signal = android.os.CancellationSignal()
+        stop.onCancel { signal.cancel() }
+        val (f, out) = ComputerReading.open(ctx, b, s, path, within, signal) {
+            // The approval, or one of the folders, may be taken back while the app still reads.
+            val now = AppLinks.approved(pkg)
+            if (now == null || !now.folders.containsAll(within.map { AppFolder(s.peerFp, it) })) throw IOException("הגישה של האפליקציה בוטלה")
+            b.sessionFor(s.peerFp) ?: throw IOException("המחשב לא מחובר")
+        }
+        out.use { answer(OK().put("size", f.size).put("m", f.mtime), it) }
+    }
+
+    /** Never in place of a file that is there: when the name is taken the computer chooses another one. Returns the path that it got. */
+    private fun writeFile(me: LinkedApp, folder: String, name: String, body: ParcelFileDescriptor?, stop: CancelToken): String {
+        need(me, AppAsk.FILES_WRITE)
+        val s = filesComputer()
+        val within = chosenFolders(me, s)
+        val clean = com.btbridge.app.core.FileAsk.plainName(name)
+        return send(clean, body, stop, s) { ss, f, t ->
+            RemoteFs.upload(ss, { f.inputStream() }, f.length(), System.currentTimeMillis(), RemoteFs.join(ss, folder, clean), t, within = within)
+        }
+    }
+
     private fun sendFile(me: LinkedApp, name: String, body: ParcelFileDescriptor?, stop: CancelToken) {
         need(me, AppAsk.FILES)
+        val clean = name.replace('/', '_').replace('\\', '_').take(100).ifBlank { "קובץ" }
+        send(clean, body, stop, computer()) { ss, f, t ->
+            RemoteFs.upload(ss, { f.inputStream() }, f.length(), System.currentTimeMillis(), clean, t, inbox = true)
+        }
+    }
+
+    /** Takes what the app gave, sends it with [upload] as one of the transfers, and waits. Returns the path on the computer. */
+    private fun send(clean: String, body: ParcelFileDescriptor?, stop: CancelToken, s: Session, upload: (Session, File, Transfer) -> Unit): String {
         if (body == null) throw IOException("הקובץ לא התקבל")
-        val s = computer()
         // The app may end before the file is sent: a copy of our own stays until it is, as in "share" (ShareActivity).
         val dir = b.newShareDir()
         var queued = false
         try {
-            val clean = name.replace('/', '_').replace('\\', '_').take(100).ifBlank { "קובץ" }
             val f = File(dir, clean)
             ParcelFileDescriptor.AutoCloseInputStream(body).use { i -> f.outputStream().use { o -> i.copyTo(o, 256 * 1024) } }
             stop.throwIfCancelled()
             if (f.length() > 5L * 1024 * 1024) b.ensureFastFiles(s)
             val done = com.btbridge.app.core.Promise<Boolean>()
-            val t = Transfer(clean, upload = true, s.peerFp) { ss, tr ->
-                RemoteFs.upload(ss, { f.inputStream() }, f.length(), System.currentTimeMillis(), clean, tr, inbox = true)
-            }
+            val t = Transfer(clean, upload = true, s.peerFp) { ss, tr -> upload(ss, f, tr) }
             stop.onCancel { t.cancel.cancel() }
             queued = true
             b.queue(t) { ok ->
@@ -427,6 +516,7 @@ internal class AppClient(private val ctx: Context, val uid: Int, val pkg: String
                 done.complete(ok)
             }
             if (!done.get()) throw IOException(if (t.cancel.isCancelled) "בוטל" else t.status.ifBlank { "הקובץ לא נשלח" })
+            return t.resultPath ?: clean
         } finally { if (!queued) dir.deleteRecursively() }
     }
 

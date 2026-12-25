@@ -229,6 +229,18 @@
                 <category android:name="android.intent.category.DEFAULT" />
             </intent-filter>
         </activity>
+        <!-- An approved app asks the user to pick files on the computer, or a folder for it -->
+        <activity
+            android:name=".AppPickActivity"
+            android:exported="true"
+            android:label="בחירה מהמחשב"
+            android:excludeFromRecents="true"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden">
+            <intent-filter>
+                <action android:name="com.btbridge.link.PICK" />
+                <category android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
+        </activity>
         <!-- Signing in to an account in the computer's separate browser -->
         <activity
             android:name=".AppLoginActivity"

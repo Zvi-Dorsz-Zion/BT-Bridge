@@ -86,7 +86,7 @@ public static class Handshake
         "news",
         // 0.16: the other device shows the settings of this one, and changes them ("settings-get", "settings-set").
         "settings",
-        // 0.16: a part of a file ("read" with "len"), for apps on the phone that read files of this computer.
+        // 0.16: for apps on the phone that work with files of this computer: a part of a file ("read" with "len"), and only some folders ("within").
         "files" };
 
     /// <summary>PBKDF2 rounds a peer may ask for: fewer would make a captured proof easy to crack, more would freeze us.</summary>

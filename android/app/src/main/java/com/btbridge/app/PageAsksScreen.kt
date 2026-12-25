@@ -156,7 +156,9 @@ fun FileAskDialog(s: Session, ask: FileAsk, onDone: (List<String>) -> Unit) {
 /** Files of the computer, over the whole screen. With [many] they are marked, and otherwise a tap on one is the choice. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun ComputerFilePicker(s: Session, many: Boolean, onBack: () -> Unit, onPick: (List<RemoteItem>) -> Unit) {
+fun ComputerFilePicker(s: Session, many: Boolean, onBack: () -> Unit, onPick: (List<RemoteItem>) -> Unit,
+                       /** One folder is picked, and not files. Not a whole drive. */
+                       folder: Boolean = false, title: String = "קובץ מהמחשב") {
     /** The folder that is shown ("": the drives and the usual folders). */
     var path by remember { mutableStateOf("") }
     var again by remember { mutableIntStateOf(0) }
@@ -177,12 +179,15 @@ fun ComputerFilePicker(s: Session, many: Boolean, onBack: () -> Unit, onPick: (L
     Scaffold(
         topBar = {
             TopAppBar(
-                title = { Text(if (path.isEmpty()) "קובץ מהמחשב" else path.trimEnd('\\', '/').substringAfterLast('\\').substringAfterLast('/'), maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                title = { Text(if (path.isEmpty()) title else path.trimEnd('\\', '/').substringAfterLast('\\').substringAfterLast('/'), maxLines = 1, overflow = TextOverflow.Ellipsis) },
                 navigationIcon = { IconButton(onClick = { up() }) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "חזור") } },
                 actions = { IconButton(onClick = onBack) { Icon(Icons.Filled.Close, "ביטול") } },
             )
         },
         bottomBar = {
+            val name = path.trimEnd('\\').substringAfterLast('\\')
+            if (folder && list != null && name.isNotEmpty() && !name.endsWith(':'))
+                Button(modifier = Modifier.fillMaxWidth().padding(12.dp), onClick = { onPick(listOf(RemoteItem(name, path, true, 0, 0))) }) { Text("בחר את התיקייה הזו") }
             if (many && chosen.isNotEmpty()) Button(modifier = Modifier.fillMaxWidth().padding(12.dp), onClick = { onPick(chosen.toList()) }) {
                 Text(if (chosen.size == 1) "בחר קובץ אחד" else "בחר ${chosen.size} קבצים")
             }
@@ -208,6 +213,7 @@ fun ComputerFilePicker(s: Session, many: Boolean, onBack: () -> Unit, onPick: (L
                         modifier = Modifier.clickable {
                             when {
                                 i.isDir -> path = i.path
+                                folder -> {}
                                 !many -> onPick(listOf(i))
                                 marked -> chosen.removeAll { it.path == i.path }
                                 else -> chosen += i

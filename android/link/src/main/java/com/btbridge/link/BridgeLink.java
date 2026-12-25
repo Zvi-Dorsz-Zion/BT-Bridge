@@ -1,12 +1,14 @@
 package com.btbridge.link;
 
 import android.app.NotificationManager;
+import android.content.ClipData;
 import android.content.ComponentName;
 import android.content.Context;
 import android.content.Intent;
 import android.content.ServiceConnection;
 import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
+import android.net.Uri;
 import android.os.Build;
 import android.os.Handler;
 import android.os.IBinder;
@@ -362,6 +364,72 @@ public final class BridgeLink {
     /** The same, for something that came from another app: ContentResolver.openFileDescriptor(uri, "r"). It is closed here. */
     public void sendFile(ParcelFileDescriptor f, String name) throws IOException {
         close(ask(put(new JSONObject(), "op", "file", "name", name), f, 6 * 3600).body);
+    }
+
+    /**
+     * A screen where the user picks files on the computer. Open it with startActivityForResult, and give the result to
+     * {@link #pickedFiles}. The app gets only what was picked. Needs a bridge from version 0.16; in an older one no such screen exists
+     * (ActivityNotFoundException).
+     */
+    public Intent pickFileIntent(boolean many) { return new Intent("com.btbridge.link.PICK").setPackage(BRIDGE_PACKAGE).putExtra("many", many); }
+
+    /**
+     * What was picked: addresses for ContentResolver (openFileDescriptor, query for the name and size). They can be read while the
+     * screen that asked is there, so what is needed for longer has to be copied.
+     */
+    public static List<Uri> pickedFiles(Intent result) {
+        List<Uri> all = new ArrayList<>();
+        ClipData c = result == null ? null : result.getClipData();
+        if (c != null) for (int i = 0; i < c.getItemCount(); i++) all.add(c.getItemAt(i).getUri());
+        else if (result != null && result.getData() != null) all.add(result.getData());
+        return all;
+    }
+
+    /**
+     * A screen where the user chooses a folder on the computer that the app may work with from now on. Open it with
+     * startActivityForResult. Needs "files.read" or "files.write" in the manifest, and a bridge from version 0.16.
+     */
+    public Intent pickFolderIntent() { return new Intent("com.btbridge.link.PICK").setPackage(BRIDGE_PACKAGE).putExtra("folder", true); }
+
+    /** The folders that the user chose for this app on the computer that is connected now. Not on the main thread. */
+    public List<ComputerFile> folders() throws IOException { return files(ask(put(new JSONObject(), "op", "folders"), null, 30)); }
+
+    /** What is in a folder: one of {@link #folders}, or a folder under it. Needs "files.read". Not on the main thread. */
+    public List<ComputerFile> list(String path) throws IOException { return files(ask(put(new JSONObject(), "op", "list", "path", path), null, 120)); }
+
+    private static List<ComputerFile> files(Call c) throws IOException {
+        if (c.body == null) throw new BridgeException(BridgeException.IO, "תשובה לא תקינה");
+        try {
+            JSONArray a = new JSONArray(read(c.body));
+            List<ComputerFile> all = new ArrayList<>();
+            for (int i = 0; i < a.length(); i++) all.add(new ComputerFile(a.getJSONObject(i)));
+            return all;
+        } catch (JSONException e) { throw new BridgeException(BridgeException.IO, "תשובה לא תקינה"); }
+    }
+
+    /**
+     * Opens a file in one of those folders for reading, from any place in it. It comes from the computer as it is read (before
+     * Android 8 all of it comes first). Needs "files.read". Not on the main thread, and neither is the reading. It has to be closed.
+     */
+    public ParcelFileDescriptor openFile(String path) throws IOException {
+        Call c = ask(put(new JSONObject(), "op", "read", "path", path), null, 6 * 3600);
+        if (c.body == null) throw new BridgeException(BridgeException.IO, "תשובה לא תקינה");
+        return c.body;
+    }
+
+    /**
+     * Saves a new file in one of those folders (or in a folder under it), and waits until it is there. A file that already exists isn't
+     * replaced: the new one gets another name. Returns its path. Needs "files.write". Not on the main thread.
+     */
+    public String writeFile(String folder, String name, File f) throws IOException {
+        return writeFile(folder, name, ParcelFileDescriptor.open(f, ParcelFileDescriptor.MODE_READ_ONLY));
+    }
+
+    /** The same, for something that came from another app. It is closed here. */
+    public String writeFile(String folder, String name, ParcelFileDescriptor f) throws IOException {
+        Call c = ask(put(new JSONObject(), "op", "write", "path", folder, "name", name), f, 6 * 3600);
+        close(c.body);
+        return c.answer.optString("path");
     }
 
     /**

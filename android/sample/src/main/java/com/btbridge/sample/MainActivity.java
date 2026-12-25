@@ -4,6 +4,7 @@ import android.Manifest;
 import android.app.Activity;
 import android.content.ActivityNotFoundException;
 import android.content.Intent;
+import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
 import android.view.View;
@@ -16,18 +17,21 @@ import android.widget.TextView;
 import com.btbridge.link.BridgeException;
 import com.btbridge.link.BridgeLink;
 import com.btbridge.link.BridgeState;
+import com.btbridge.link.ComputerFile;
 import com.btbridge.link.WebRequest;
 import com.btbridge.link.WebResponse;
 
 import java.io.File;
 import java.io.FileOutputStream;
 import java.io.IOException;
+import java.io.InputStream;
+import java.util.List;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 /** Every ability of the bridge, one button for each. */
 public final class MainActivity extends Activity implements BridgeLink.Listener {
-    private static final int APPROVE = 1;
+    private static final int APPROVE = 1, PICK = 3, FOLDER = 4;
 
     private interface Work { String run() throws IOException; }
 
@@ -64,6 +68,23 @@ public final class MainActivity extends Activity implements BridgeLink.Listener 
             try (FileOutputStream o = new FileOutputStream(f)) { o.write("נשלח מאפליקציית הדוגמה".getBytes("UTF-8")); }
             link.sendFile(f, "דוגמה מהטלפון.txt");
             return "הקובץ הגיע למחשב";
+        }));
+        button(l, "בחר קובץ מהמחשב", v -> open(link.pickFileIntent(false), PICK));
+        button(l, "בחר תיקייה במחשב", v -> open(link.pickFolderIntent(), FOLDER));
+        button(l, "מה יש בתיקייה שנבחרה", v -> run(() -> {
+            StringBuilder t = new StringBuilder();
+            for (ComputerFile folder : link.folders()) {
+                t.append(folder.path).append('\n');
+                for (ComputerFile f : link.list(folder.path)) t.append(f.folder ? "[תיקייה] " : "").append(f.name).append('\n');
+            }
+            return t.length() == 0 ? "עוד לא נבחרה תיקייה" : t.toString();
+        }));
+        button(l, "שמור קובץ בתיקייה שנבחרה", v -> run(() -> {
+            List<ComputerFile> all = link.folders();
+            if (all.isEmpty()) return "עוד לא נבחרה תיקייה";
+            File f = new File(getCacheDir(), "דוגמה.txt");
+            try (FileOutputStream o = new FileOutputStream(f)) { o.write("נשמר מאפליקציית הדוגמה".getBytes("UTF-8")); }
+            return "נשמר: " + link.writeFile(all.get(0).path, "דוגמה מהטלפון.txt", f);
         }));
         CheckBox w = new CheckBox(this);
         w.setText("להודיע על גרסה חדשה של rrweb, גם ברקע");
@@ -104,9 +125,27 @@ public final class MainActivity extends Activity implements BridgeLink.Listener 
         approve.setVisibility(s.code == BridgeState.NOT_APPROVED ? View.VISIBLE : View.GONE);
     }
 
-    private void open(Intent i) {
-        try { startActivityForResult(i, APPROVE); }
-        catch (ActivityNotFoundException e) { result.setText(link.state().text()); }
+    private void open(Intent i) { open(i, APPROVE); }
+
+    private void open(Intent i, int code) {
+        try { startActivityForResult(i, code); }
+        catch (ActivityNotFoundException e) { result.setText(code == APPROVE ? link.state().text() : "צריך לעדכן את גשר בלוטוס בטלפון"); }
+    }
+
+    @Override
+    protected void onActivityResult(int code, int ended, Intent data) {
+        super.onActivityResult(code, ended, data);
+        if (ended != RESULT_OK) return;
+        if (code == FOLDER) result.setText("נבחרה: " + data.getStringExtra("folder"));
+        if (code == PICK) run(() -> {
+            long all = 0;
+            for (Uri u : BridgeLink.pickedFiles(data)) try (InputStream in = getContentResolver().openInputStream(u)) {
+                byte[] b = new byte[64 * 1024];
+                int n;
+                while ((n = in.read(b)) > 0) all += n;
+            }
+            return "נקראו " + all + " בתים מהמחשב";
+        });
     }
 
     private Button button(LinearLayout l, String text, View.OnClickListener on) {

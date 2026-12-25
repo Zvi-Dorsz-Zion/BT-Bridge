@@ -248,6 +248,13 @@ fun LinkedAppsScreen(onBack: () -> Unit) {
                     TextButton(onClick = { removing = a }) { Text("בטל אישור") }
                 }
                 AskLines(a.ask)
+                for (f in a.folders) Row(verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text(f.path)
+                        if (computers.size > 1) computers.firstOrNull { it.fp == f.fp }?.let { Text(b.store.nameFor(it.fp, it.name), style = MaterialTheme.typography.bodySmall) }
+                    }
+                    TextButton(onClick = { AppLinks.removeFolder(a.pkg, f) }) { Text("הסר") }
+                }
                 if (AppAsk.BACKGROUND in a.ask.uses) Row(verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) {
                         Text("פעולה ברקע")

@@ -11,7 +11,7 @@
         android:allowBackup="false">
 
         <!-- What the app needs. The user sees this, and approves it once -->
-        <meta-data android:name="com.btbridge.link.USES" android:value="internet,sites,files,notify,background" />
+        <meta-data android:name="com.btbridge.link.USES" android:value="internet,sites,files,files.read,files.write,notify,background" />
         <!-- The sites it asks from inside, with the user's login there -->
         <meta-data android:name="com.btbridge.link.SITES" android:value="github.com" />
 

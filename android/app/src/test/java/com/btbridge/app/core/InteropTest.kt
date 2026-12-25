@@ -538,6 +538,31 @@ class InteropTest {
             assertEquals(made, RemoteFs.upload(s, { upSrc.inputStream() }, upSrc.size.toLong(), 0, made, Transfer("made", true), overwrite = true))
             assertTrue("saved in place", File(made).readBytes().contentEquals(upSrc))
 
+            // An app that was given one folder: nothing out of it, by any name.
+            val own = File(dir, "של האפליקציה").apply { File(this, "תת").mkdirs() }
+            File(own, "תת/א.txt").writeText("שלום")
+            val only = listOf(own.path)
+            fun denied(f: () -> Unit) = (runCatching(f).exceptionOrNull() as? RemoteException)?.code == "denied"
+            assertEquals(listOf("תת"), RemoteFs.list(s, own.path, only).items.map { it.name })
+            assertEquals("שלום", String(RemoteFs.readPart(s, own.path + "\\תת\\א.txt", 0, 100, only).data, Charsets.UTF_8))
+            val saved = RemoteFs.upload(s, { upSrc.inputStream() }, upSrc.size.toLong(), 0, own.path + "\\חדש.bin", Transfer("own", true), within = only)
+            assertTrue("an app saved a file", File(saved).parentFile == own && File(saved).length() == upSrc.size.toLong())
+            assertTrue("outside", denied { RemoteFs.list(s, dir.path, only) })
+            assertTrue("the drives", denied { RemoteFs.list(s, "", only) })
+            assertTrue("dots", denied { RemoteFs.readPart(s, own.path + "\\..\\from-windows.bin", 0, 10, only) })
+            assertTrue("a longer name", denied { RemoteFs.list(s, own.path + " 2", only) })
+            assertTrue("a device name", denied { RemoteFs.list(s, "\\\\?\\" + own.path, only) })
+            assertTrue("writing outside", denied { RemoteFs.upload(s, { ByteArray(1).inputStream() }, 1, 0, dir.path + "\\לא.bin", Transfer("own", true), within = only) })
+            assertTrue("replacing", denied { RemoteFs.upload(s, { ByteArray(1).inputStream() }, 1, 0, saved, Transfer("own", true), overwrite = true, within = only) })
+            assertTrue("nothing was changed", !File(dir, "לא.bin").exists() && File(saved).length() == upSrc.size.toLong())
+            // A junction in the folder that leads out of it.
+            val out = File(own, "קישור")
+            if (ProcessBuilder("cmd", "/c", "mklink", "/J", out.path, dir.path).start().waitFor() == 0) {
+                assertTrue("a link", denied { RemoteFs.readPart(s, out.path + "\\from-windows.bin", 0, 10, only) })
+                // Only the link itself: what it leads to stays.
+                Files.delete(out.toPath())
+            } else println("JUNCTION not made, not checked")
+
             // Resume an upload: the other side keeps the part that arrived before the interruption.
             val full = pattern(2_000_000)
             File(dir, "resume-up.bin.btpart").writeBytes(full.copyOfRange(0, 700_000))

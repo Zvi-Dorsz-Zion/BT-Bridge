@@ -100,17 +100,20 @@ class Transfer(val name: String, val upload: Boolean, val peerFp: String = "", v
 
 /** Client side of the file operations (PROTOCOL.md section 4). All calls block. */
 object RemoteFs {
-    fun list(s: Session, path: String): RemoteListing {
+    /** [within]: for another app, which may reach only these folders. The computer checks it (PROTOCOL.md section 4). Needs "files". */
+    fun list(s: Session, path: String, within: List<String>? = null): RemoteListing {
         val items = mutableListOf<RemoteItem>()
         var parent: String?
         while (true) {
-            val res = s.request(JSONObject().put("op", "list").put("path", path).put("offset", items.size))
+            val res = s.request(JSONObject().put("op", "list").put("path", path).put("offset", items.size).only(within))
             parent = res.str("parent")
             items += items(res)
             if (res.bool("more") != true) break
         }
         return RemoteListing(items, parent)
     }
+
+    private fun JSONObject.only(within: List<String>?): JSONObject = apply { if (within != null) put("within", JSONArray(within)) }
 
     private fun items(res: JSONObject): List<RemoteItem> {
         val arr = res.getJSONArray("items")
@@ -164,7 +167,7 @@ object RemoteFs {
      * A part of a file, and the size and date that the whole file has now. [len] 0: only those (PROTOCOL.md section 4, "read" with
      * "len"). Needs "files". The error "isdir" says that it is a folder.
      */
-    fun readPart(s: Session, path: String, offset: Long, len: Int): FilePart {
+    fun readPart(s: Session, path: String, offset: Long, len: Int, within: List<String>? = null): FilePart {
         val data = java.io.ByteArrayOutputStream(len)
         val end = Promise<Unit>()
         val id = s.newId()
@@ -177,7 +180,7 @@ object RemoteFs {
             override fun onFail(why: String) { end.completeExceptionally(IOException(why)) }
         })
         try {
-            val res = s.request(JSONObject().put("op", "read").put("path", path).put("offset", offset).put("len", len), id = id)
+            val res = s.request(JSONObject().put("op", "read").put("path", path).put("offset", offset).put("len", len).only(within), id = id)
             try { end.get() } catch (e: ExecutionException) { throw e.cause ?: e }
             return FilePart(res.long("size"), res.long("m"), data.toByteArray())
         } catch (e: Exception) {
@@ -265,7 +268,7 @@ object RemoteFs {
 
     /** The same upload with the contents over the USB cable: a copy is put in the transfer folder, and the computer takes it. */
     private fun uploadUsb(s: Session, open: () -> InputStream, size: Long, mtime: Long, remotePath: String, t: Transfer, inbox: Boolean,
-                          overwrite: Boolean): String {
+                          overwrite: Boolean, within: List<String>?): String {
         val stage = Usb.stage ?: throw IOException("ההעברה בכבל לא זמינה")
         t.setDone(0)
         t.linkKind = "כבל · מכין את הקובץ"
@@ -277,7 +280,7 @@ object RemoteFs {
         var ok = false
         try {
             s.request(JSONObject().put("op", "write").put("path", remotePath).put("size", size).put("mtime", mtime)
-                .put("overwrite", overwrite).put("inbox", inbox).put("resume", t.attempts > 0).put("usb", true), id = id, cancel = t.cancel)
+                .put("overwrite", overwrite).put("inbox", inbox).put("resume", t.attempts > 0).put("usb", true).only(within), id = id, cancel = t.cancel)
             name = open().use { stage.put(it, size, t.cancel) { n -> s.sendUsb(id, n) } }
             t.linkKind = "כבל"
             s.sendEnd(id, JSONObject().put("ok", true).put("usb", name))
@@ -308,10 +311,10 @@ object RemoteFs {
      * [overwrite]: takes the place of the file that is there, once all of it arrived.
      */
     fun upload(s: Session, open: () -> InputStream, size: Long, mtime: Long, remotePath: String, t: Transfer, inbox: Boolean = false,
-               overwrite: Boolean = false): String {
+               overwrite: Boolean = false, within: List<String>? = null): String {
         t.total = size
         if (Usb.usable(s, size)) {
-            try { return uploadUsb(s, open, size, mtime, remotePath, t, inbox, overwrite) }
+            try { return uploadUsb(s, open, size, mtime, remotePath, t, inbox, overwrite, within) }
             catch (e: Exception) { usbFailed(s, t, size, e) }
         }
         val resume = t.attempts > 0 && s.has("resume")
@@ -321,7 +324,7 @@ object RemoteFs {
         val done = s.expectDone(id)
         try {
             val res = s.request(JSONObject().put("op", "write").put("path", remotePath).put("size", size)
-                .put("mtime", mtime).put("overwrite", overwrite).put("inbox", inbox).put("resume", resume), id = id, cancel = t.cancel)
+                .put("mtime", mtime).put("overwrite", overwrite).put("inbox", inbox).put("resume", resume).only(within), id = id, cancel = t.cancel)
             val have = res.long("have")
             if (have < 0 || have > size) {
                 // Start the next try from scratch.
