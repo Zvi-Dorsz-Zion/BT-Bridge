@@ -23,6 +23,7 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.ArrowDropDown
 import androidx.compose.material.icons.filled.ArrowDropUp
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Image
 import androidx.compose.material3.AlertDialog
@@ -71,20 +72,23 @@ import kotlinx.coroutines.withTimeoutOrNull
 
 /**
  * One program on the computer. When the program tells what is in its window, that is a list here, easy to read and to press; otherwise, or
- * when the user asks, its picture (RemoteScreen.kt). A browser begins with the picture: for its pages there are better ways.
+ * when the user asks, its picture (RemoteScreen.kt). A browser begins with the picture: for its pages there are better ways. Word begins
+ * with the document that is open in it (WordScreen.kt).
  */
 @Composable
 fun ProgramScreen(s: Session, target: RemoteTarget, onBrowse: (String) -> Unit, onClose: () -> Unit) {
     var picture by remember { mutableStateOf(target.isWebWindow) }
     /** The user chose the list: it stays, also when there is little in it. */
     var asked by remember { mutableStateOf(false) }
-    if (picture) RemoteScreen(s, target, onBrowse = onBrowse, onList = { asked = true; picture = false }, onClose = onClose)
-    else OutlineScreen(s, target, asked, onPicture = { picture = true }, onClose = onClose)
+    var document by remember { mutableStateOf(target.isWord && s.has("word")) }
+    if (document) WordScreen(s, target, onList = { document = false }, onPicture = { document = false; picture = true }, onClose = onClose)
+    else if (picture) RemoteScreen(s, target, onBrowse = onBrowse, onList = { asked = true; picture = false }, onClose = onClose)
+    else OutlineScreen(s, target, asked, onPicture = { picture = true }, onDocument = if (target.isWord && s.has("word")) ({ document = true }) else null, onClose = onClose)
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun OutlineScreen(s: Session, target: RemoteTarget, asked: Boolean, onPicture: () -> Unit, onClose: () -> Unit) {
+private fun OutlineScreen(s: Session, target: RemoteTarget, asked: Boolean, onPicture: () -> Unit, onDocument: (() -> Unit)?, onClose: () -> Unit) {
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
     val window = target.window ?: return
@@ -152,7 +156,10 @@ private fun OutlineScreen(s: Session, target: RemoteTarget, asked: Boolean, onPi
         TopAppBar(
             title = { Text(list?.title?.ifBlank { null } ?: target.title, maxLines = 1, overflow = TextOverflow.Ellipsis) },
             navigationIcon = { IconButton(onClick = onClose) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "חזור") } },
-            actions = { if (!gone) IconButton(onClick = onPicture) { Icon(Icons.Filled.Image, "הצג כתמונה") } },
+            actions = {
+                if (!gone && onDocument != null) IconButton(onClick = onDocument) { Icon(Icons.Filled.Description, "המסמך") }
+                if (!gone) IconButton(onClick = onPicture) { Icon(Icons.Filled.Image, "הצג כתמונה") }
+            },
         )
     }) { pad ->
         Column(Modifier.padding(pad).fillMaxSize()) {

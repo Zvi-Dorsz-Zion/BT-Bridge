@@ -210,7 +210,8 @@ private fun AppRoot(resumed: Int) {
             else places.SaveableStateProvider("files " + s.fp) {
                 ExplorerScreen(session, onBack = { screen = if (session.peerOs == "windows") Screen.Device(s.fp) else Screen.Home },
                     onTransfers = { screen = Screen.Transfers(s) },
-                    onRemote = { screen = Screen.Remote(s.fp, back = s) }, onApps = { screen = Screen.Apps(s.fp, back = s) })
+                    onRemote = { screen = Screen.Remote(s.fp, back = s) }, onApps = { screen = Screen.Apps(s.fp, back = s) },
+                    onProgram = { screen = Screen.Remote(s.fp, it, back = s) })
             }
         }
         is Screen.Remote -> {

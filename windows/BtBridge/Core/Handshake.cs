@@ -73,6 +73,8 @@ public static class Handshake
         "pctab",
         // 0.9: a program's window as a list of what is in it ("outline", "outline-do").
         "outline",
+        // 0.16: a document that is open in Word, to read and to change ("word", "word-do", "word-find").
+        "word",
         // 0.10: apps on the phone that work through the bridge ("app-open", "app-fetch", the APP record), and signing in to the
         // account in a window that is opened from the phone ("account", "account-window").
         "app",

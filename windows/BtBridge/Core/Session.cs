@@ -171,7 +171,7 @@ public sealed class Session
     /// <summary>Seconds to wait before asking again, or 0 for a request that must not be sent twice. A search takes up to 20 by itself.</summary>
     private static int AgainAfter(string? op) => op switch
     {
-        "list" or "info" or "windows" or "apps" or "log" or "pages" or "pc-tabs" or "window-url" or "outline" or "settings-get" => 12,
+        "list" or "info" or "windows" or "apps" or "log" or "pages" or "pc-tabs" or "window-url" or "outline" or "word" or "word-find" or "settings-get" => 12,
         "search" => 32,
         _ => 0,
     };

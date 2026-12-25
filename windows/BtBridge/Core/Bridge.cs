@@ -688,6 +688,16 @@ public sealed class Bridge : IRequestHandler
                 await Outline.DoAsync(new IntPtr(req["h"]?.GetValue<long>() ?? 0), req["tag"]?.GetValue<string>() ?? "", req["i"]?.GetValue<int>() ?? -1,
                     req["a"]?.GetValue<string>() ?? "", req["s"]?.GetValue<string>());
                 return new JsonObject { ["ok"] = true };
+            case "word" or "word-do" or "word-find":
+            {
+                var op = req["op"]!.GetValue<string>();
+                if (!Settings.AllowControl)
+                    throw new RemoteException("denied", "השליטה במחשב הזה כבויה בהגדרות של גשר בלוטוס במחשב");
+                if (op == "word-find") return await WordDoc.FindAsync(req["path"]?.GetValue<string>() ?? "");
+                var h = new IntPtr(req["h"]?.GetValue<long>() ?? 0);
+                if (op == "word-do") return await WordDoc.DoAsync(h, req);
+                return await WordDoc.ReadAsync(h, req["at"]?.GetValue<int>() ?? 0, req["n"]?.GetValue<int>() ?? 40, req["have"]?.GetValue<string>(), req["first"]?.GetValue<bool>() == true);
+            }
             case "pc-tabs":
                 if (!Settings.AllowControl)
                     throw new RemoteException("denied", "השליטה במחשב הזה כבויה בהגדרות של גשר בלוטוס במחשב");

@@ -136,6 +136,8 @@ private const val PULL_DP = 110
  */
 data class RemoteTarget(val title: String, val window: Long? = null, val browser: Boolean = false, val app: String = "", val start: String? = null,
                         val pc: String? = null, val tab: Int? = null, val copy: Boolean = false) {
+    /** Word: a document that is open in it has a screen of its own (WordScreen.kt). */
+    val isWord: Boolean get() = window != null && app.lowercase() == "winword"
     /** The window is of a browser that people use: its page can also open in the separate one. */
     val isWebWindow: Boolean get() = window != null && app.lowercase() in setOf("chrome", "msedge", "firefox", "brave", "vivaldi", "opera")
 }

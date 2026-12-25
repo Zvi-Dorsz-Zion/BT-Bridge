@@ -58,6 +58,16 @@ private val Dark = darkColorScheme(
 /** "Connected", "allowed": a green that reads well on this background. */
 val ColorScheme.success: Color get() = if (surface.luminance() > 0.5f) Color(0xFF15803D) else Color(0xFF4ADE80)
 
+/** A document of Word is on white paper here too, in the dark as well: its own colors were chosen for that. */
+val Paper = Color.White
+val Ink = Color(0xFF111827)
+val PaperLine = Color(0xFF9AA5B4)
+/** The paragraph that is being changed. */
+val PaperMark = Color(0xFFEFF5FF)
+
+/** For letters in a document, RRGGBB. Null: the color that they have by themselves. */
+val LetterColors = listOf("רגיל" to null, "אדום" to 0xC00000, "כתום" to 0xC55A11, "ירוק" to 0x2E7D32, "כחול" to 0x1F4E9E, "סגול" to 0x7030A0, "אפור" to 0x7F7F7F)
+
 /** The colors and the direction (right to left) of every window of the app. */
 @Composable
 fun BridgeTheme(content: @Composable () -> Unit) {

@@ -48,6 +48,7 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.ui.text.input.ImeAction
 import com.btbridge.app.core.SearchResult
+import com.btbridge.app.core.WordDoc
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.CreateNewFolder
@@ -135,7 +136,8 @@ private val dateFmt = SimpleDateFormat("dd/MM/yyyy HH:mm", Locale.US)
 /** Browses the other device's files. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun ExplorerScreen(s: Session, onBack: () -> Unit, onTransfers: () -> Unit, onRemote: () -> Unit, onApps: () -> Unit) {
+fun ExplorerScreen(s: Session, onBack: () -> Unit, onTransfers: () -> Unit, onRemote: () -> Unit, onApps: () -> Unit,
+                   onProgram: (RemoteTarget) -> Unit) {
     val b = App.bridge
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -321,6 +323,11 @@ fun ExplorerScreen(s: Session, onBack: () -> Unit, onTransfers: () -> Unit, onRe
             try {
                 withContext(Dispatchers.IO) { RemoteFs.open(s, i.path, run) }
                 Toast.makeText(ctx, "נפתח במחשב: ${i.name}", Toast.LENGTH_SHORT).show()
+                // A document goes on here, as soon as Word shows it. Another program may be the one that opens it: then there is nothing to wait for.
+                if (!i.isDir && s.has("word") && WordDoc.isWordFile(i.name)) {
+                    val found = withContext(Dispatchers.IO) { runCatching { WordDoc.find(s, i.path) }.getOrNull() }
+                    if (found != null) onProgram(RemoteTarget(found.second, window = found.first, app = "winword"))
+                }
             } catch (e: Exception) {
                 if (e is RemoteException && e.code == "runs") runThere = i else message = com.btbridge.app.core.Heb.of(e)
             }
