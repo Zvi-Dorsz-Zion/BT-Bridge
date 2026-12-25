@@ -264,7 +264,8 @@ object RemoteFs {
     }
 
     /** The same upload with the contents over the USB cable: a copy is put in the transfer folder, and the computer takes it. */
-    private fun uploadUsb(s: Session, open: () -> InputStream, size: Long, mtime: Long, remotePath: String, t: Transfer, inbox: Boolean): String {
+    private fun uploadUsb(s: Session, open: () -> InputStream, size: Long, mtime: Long, remotePath: String, t: Transfer, inbox: Boolean,
+                          overwrite: Boolean): String {
         val stage = Usb.stage ?: throw IOException("ההעברה בכבל לא זמינה")
         t.setDone(0)
         t.linkKind = "כבל · מכין את הקובץ"
@@ -276,7 +277,7 @@ object RemoteFs {
         var ok = false
         try {
             s.request(JSONObject().put("op", "write").put("path", remotePath).put("size", size).put("mtime", mtime)
-                .put("overwrite", false).put("inbox", inbox).put("resume", t.attempts > 0).put("usb", true), id = id, cancel = t.cancel)
+                .put("overwrite", overwrite).put("inbox", inbox).put("resume", t.attempts > 0).put("usb", true), id = id, cancel = t.cancel)
             name = open().use { stage.put(it, size, t.cancel) { n -> s.sendUsb(id, n) } }
             t.linkKind = "כבל"
             s.sendEnd(id, JSONObject().put("ok", true).put("usb", name))
@@ -304,11 +305,13 @@ object RemoteFs {
     /**
      * Returns the path the file got on the other side (renamed if the name was taken).
      * A retry of an interrupted upload asks the other side to keep its partial file and sends only the rest.
+     * [overwrite]: takes the place of the file that is there, once all of it arrived.
      */
-    fun upload(s: Session, open: () -> InputStream, size: Long, mtime: Long, remotePath: String, t: Transfer, inbox: Boolean = false): String {
+    fun upload(s: Session, open: () -> InputStream, size: Long, mtime: Long, remotePath: String, t: Transfer, inbox: Boolean = false,
+               overwrite: Boolean = false): String {
         t.total = size
         if (Usb.usable(s, size)) {
-            try { return uploadUsb(s, open, size, mtime, remotePath, t, inbox) }
+            try { return uploadUsb(s, open, size, mtime, remotePath, t, inbox, overwrite) }
             catch (e: Exception) { usbFailed(s, t, size, e) }
         }
         val resume = t.attempts > 0 && s.has("resume")
@@ -318,7 +321,7 @@ object RemoteFs {
         val done = s.expectDone(id)
         try {
             val res = s.request(JSONObject().put("op", "write").put("path", remotePath).put("size", size)
-                .put("mtime", mtime).put("overwrite", false).put("inbox", inbox).put("resume", resume), id = id, cancel = t.cancel)
+                .put("mtime", mtime).put("overwrite", overwrite).put("inbox", inbox).put("resume", resume), id = id, cancel = t.cancel)
             val have = res.long("have")
             if (have < 0 || have > size) {
                 // Start the next try from scratch.

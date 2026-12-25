@@ -302,6 +302,13 @@ class AndroidStore(val ctx: Context) : Store {
         get() = prefs.getBoolean("computerInPicker", false)
         set(v) { prefs.edit().putBoolean("computerInPicker", v).apply(); version.value++ }
 
+    /** The files that apps made on the computer through that picker, the last 200: only these may be written again from there. */
+    @Synchronized
+    fun madeInPicker(): List<String> = JSONArray(prefs.getString("madeInPicker", "[]")).let { a -> (0 until a.length()).map { a.getString(it) } }
+
+    @Synchronized
+    fun addMadeInPicker(id: String) = prefs.edit().putString("madeInPicker", JSONArray((madeInPicker() - id + id).takeLast(200)).toString()).apply()
+
     // ------------------------------------------------------------------ trust
 
     @Synchronized

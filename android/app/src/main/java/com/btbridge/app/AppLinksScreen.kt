@@ -271,8 +271,8 @@ fun LinkedAppsScreen(onBack: () -> Unit) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f).padding(end = 12.dp)) {
                     Text("המחשב בבוחר הקבצים")
-                    Text("כשאפליקציה מבקשת לבחור קובץ, המחשב יופיע בתפריט הצד של הבוחר, ליד \"הורדות\", כל עוד הוא מחובר. " +
-                        "האפליקציה מקבלת רק את הקובץ שבחרת.", style = MaterialTheme.typography.bodySmall)
+                    Text("כשאפליקציה מבקשת לבחור קובץ או לשמור אותו, המחשב יופיע בתפריט הצד של הבוחר, ליד \"הורדות\", כל עוד הוא מחובר. " +
+                        "האפליקציה מקבלת רק את הקובץ שבחרת, ויכולה לשמור רק קבצים חדשים.", style = MaterialTheme.typography.bodySmall)
                 }
                 Switch(picker, { b.store.computerInPicker = it; ComputerFiles.changed(ctx, b) })
             }

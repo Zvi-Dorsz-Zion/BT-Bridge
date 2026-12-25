@@ -28,6 +28,13 @@ class TransferLogTest {
     }
 
     @Test
+    fun aFileThatTakesThePlaceOfAnother() {
+        val t = Transfer("א", upload = true, "FP") { _, _ -> }.apply { job = TransferJob("C:\\א", "/x/א", 5, 7, overwrite = true) }
+        val j = TransferLog.read(TransferLog.write(listOf(t))).single().job!!
+        assertTrue(j.overwrite && !j.inbox)
+    }
+
+    @Test
     fun aTransferThatStillLooksForAFastLinkHasStarted() {
         val t = Transfer("א", upload = false).apply { status = "מעביר…" }
         val waiting = Transfer("ב", upload = false)

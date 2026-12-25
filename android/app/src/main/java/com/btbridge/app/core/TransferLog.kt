@@ -7,7 +7,9 @@ import org.json.JSONObject
  * What it takes to run a transfer again after the app was closed: the path on the other device, the file here (where a
  * download goes, or what an upload sends), and the size and date of the file it came from.
  */
-class TransferJob(val remote: String, val local: String, val size: Long, val mtime: Long, val inbox: Boolean = false) {
+class TransferJob(val remote: String, val local: String, val size: Long, val mtime: Long, val inbox: Boolean = false,
+                  /** An upload that takes the place of the file that is there. */
+                  val overwrite: Boolean = false) {
     /** The user asked to delete it from the computer when done. */
     @Volatile var move = false
 }
@@ -46,7 +48,7 @@ object TransferLog {
             t.incoming?.let { o.put("incoming", it) }
             t.job?.let {
                 o.put("job", JSONObject().put("remote", it.remote).put("local", it.local).put("size", it.size)
-                    .put("mtime", it.mtime).put("inbox", it.inbox).put("move", it.move))
+                    .put("mtime", it.mtime).put("inbox", it.inbox).put("over", it.overwrite).put("move", it.move))
             }
             out.put(o)
         }
@@ -61,7 +63,7 @@ object TransferLog {
                 o.str("status") ?: "", o.bool("ok") == true, o.bool("unfinished") == true, o.bool("started") == true,
                 o.long("at"), o.str("path"),
                 o.optJSONObject("job")?.let { j ->
-                    TransferJob(j.getString("remote"), j.getString("local"), j.long("size"), j.long("mtime"), j.bool("inbox") == true)
+                    TransferJob(j.getString("remote"), j.getString("local"), j.long("size"), j.long("mtime"), j.bool("inbox") == true, j.bool("over") == true)
                         .apply { move = j.bool("move") == true }
                 },
                 o.str("incoming"))

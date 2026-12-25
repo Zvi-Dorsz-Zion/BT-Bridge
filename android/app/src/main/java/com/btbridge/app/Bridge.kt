@@ -1001,7 +1001,7 @@ class Bridge(private val ctx: Context) : RequestHandler {
                 else fetch(r.peerFp, RemoteItem(r.name, j.remote, false, j.size, j.mtime), File(j.local))
             !File(j.local).isFile -> null
             else -> Transfer(r.name, upload = true, r.peerFp) { ss, tr ->
-                RemoteFs.upload(ss, { File(j.local).inputStream() }, j.size, j.mtime, j.remote, tr, j.inbox)
+                RemoteFs.upload(ss, { File(j.local).inputStream() }, j.size, j.mtime, j.remote, tr, j.inbox, j.overwrite)
             }.apply {
                 job = j
                 // The copy that was made for sending goes with it (ShareActivity).

@@ -532,6 +532,12 @@ class InteropTest {
                 RemoteFs.join(s, dir.path, "from-kotlin.bin"), Transfer("up2", true))
             assertTrue(landed2.endsWith("from-kotlin (1).bin"))
 
+            // What an app saves through the picker: an empty file that takes the name, and then the contents in its place.
+            val made = RemoteFs.upload(s, { ByteArray(0).inputStream() }, 0, 1000, RemoteFs.join(s, dir.path, "נשמר.bin"), Transfer("made", true))
+            assertEquals(0L, File(made).length())
+            assertEquals(made, RemoteFs.upload(s, { upSrc.inputStream() }, upSrc.size.toLong(), 0, made, Transfer("made", true), overwrite = true))
+            assertTrue("saved in place", File(made).readBytes().contentEquals(upSrc))
+
             // Resume an upload: the other side keeps the part that arrived before the interruption.
             val full = pattern(2_000_000)
             File(dir, "resume-up.bin.btpart").writeBytes(full.copyOfRange(0, 700_000))
