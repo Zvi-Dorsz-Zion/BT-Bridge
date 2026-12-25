@@ -442,9 +442,12 @@ public sealed class FileService(Func<string> deviceName, Func<string> inboxDir, 
         {
             if (req["usb"]?.GetValue<bool>() == true) { await ReadUsbAsync(s, id, fs, path); return null; }
             var offset = req["offset"]?.GetValue<long>() ?? 0;
+            // Only a part of it ("files"): the phone asks for more as an app there reads on. 0: only the size and the date.
+            var len = req["len"]?.GetValue<long>() ?? long.MaxValue;
+            if (offset < 0 || len < 0) throw new RemoteException("bad", "חלק לא תקין של קובץ");
             if (offset > 0) fs.Seek(offset, SeekOrigin.Begin);
             s.Reply(id, new JsonObject { ["ok"] = true, ["size"] = fs.Length, ["m"] = Ms(File.GetLastWriteTimeUtc(path)) });
-            await s.StreamOutAsync(id, fs, null, CancellationToken.None);
+            await s.StreamOutAsync(id, fs, null, CancellationToken.None, len);
         }
         return null;
     }

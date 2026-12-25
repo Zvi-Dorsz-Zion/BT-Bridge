@@ -800,6 +800,7 @@ class Bridge(private val ctx: Context) : RequestHandler {
         sessions.value = list.filter { !it.closed }
         // Also when only a link of the same connection came or went, which the line above doesn't tell.
         AppLinks.changed()
+        ComputerFiles.changed(ctx, this)
     }
 
     // ------------------------------------------------------------------ RequestHandler

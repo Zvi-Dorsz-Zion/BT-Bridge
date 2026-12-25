@@ -18,6 +18,9 @@ data class RemoteItem(val name: String, val path: String, val isDir: Boolean, va
 /** Search results; [more] is true when the other side stopped early (too many results, or too long). */
 class SearchResult(val items: List<RemoteItem>, val more: Boolean)
 
+/** What [RemoteFs.readPart] brings. */
+class FilePart(val size: Long, val mtime: Long, val data: ByteArray)
+
 class RemoteListing(val items: List<RemoteItem>, val parent: String?)
 
 /**
@@ -155,6 +158,32 @@ object RemoteFs {
     fun join(s: Session, dir: String, name: String): String {
         val sep = if (s.peerOs == "windows") '\\' else '/'
         return dir.trimEnd(sep) + sep + name
+    }
+
+    /**
+     * A part of a file, and the size and date that the whole file has now. [len] 0: only those (PROTOCOL.md section 4, "read" with
+     * "len"). Needs "files". The error "isdir" says that it is a folder.
+     */
+    fun readPart(s: Session, path: String, offset: Long, len: Int): FilePart {
+        val data = java.io.ByteArrayOutputStream(len)
+        val end = Promise<Unit>()
+        val id = s.newId()
+        s.expectStream(id, object : StreamSink {
+            override fun onData(buf: ByteArray, off: Int, len2: Int) {
+                if (data.size() + len2 > len) throw IOException("הגיע יותר ממה שהתבקש")
+                data.write(buf, off, len2)
+            }
+            override fun onEnd(end2: JSONObject) { end.complete(Unit) }
+            override fun onFail(why: String) { end.completeExceptionally(IOException(why)) }
+        })
+        try {
+            val res = s.request(JSONObject().put("op", "read").put("path", path).put("offset", offset).put("len", len), id = id)
+            try { end.get() } catch (e: ExecutionException) { throw e.cause ?: e }
+            return FilePart(res.long("size"), res.long("m"), data.toByteArray())
+        } catch (e: Exception) {
+            s.cancel(id)
+            throw e
+        }
     }
 
     private class FileChanged : IOException("הקובץ השתנה")

@@ -297,6 +297,11 @@ class AndroidStore(val ctx: Context) : Store {
         get() = prefs.getString("appComputer", "") ?: ""
         set(v) { prefs.edit().putString("appComputer", v).apply(); version.value++ }
 
+    /** The computer is one of the places in Android's file picker, for every app ([ComputerFiles]). */
+    var computerInPicker: Boolean
+        get() = prefs.getBoolean("computerInPicker", false)
+        set(v) { prefs.edit().putBoolean("computerInPicker", v).apply(); version.value++ }
+
     // ------------------------------------------------------------------ trust
 
     @Synchronized

@@ -18,6 +18,8 @@ class App : Application() {
     companion object {
         lateinit var bridge: Bridge
             private set
+        /** False for a moment when Android starts the app for its content provider, which comes before the app itself. */
+        val ready: Boolean get() = ::bridge.isInitialized
         const val CHANNEL_SERVICE = "service"
         // One channel for each kind of message, so each can be turned off by itself in Android's settings.
         /** Connections. The name of the only channel there was before 0.15: who turned that one off keeps it off. */

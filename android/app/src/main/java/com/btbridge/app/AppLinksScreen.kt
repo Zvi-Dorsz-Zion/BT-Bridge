@@ -266,6 +266,20 @@ fun LinkedAppsScreen(onBack: () -> Unit) {
                     }
                 HorizontalDivider()
             }
+            Text("קובצי המחשב באפליקציות אחרות", fontWeight = FontWeight.SemiBold)
+            val picker = b.store.computerInPicker
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f).padding(end = 12.dp)) {
+                    Text("המחשב בבוחר הקבצים")
+                    Text("כשאפליקציה מבקשת לבחור קובץ, המחשב יופיע בתפריט הצד של הבוחר, ליד \"הורדות\", כל עוד הוא מחובר. " +
+                        "האפליקציה מקבלת רק את הקובץ שבחרת.", style = MaterialTheme.typography.bodySmall)
+                }
+                Switch(picker, { b.store.computerInPicker = it; ComputerFiles.changed(ctx, b) })
+            }
+            val connected by b.sessions.collectAsState()
+            if (picker && connected.any { it.peerOs == "windows" && !it.has("files") })
+                Text("צריך לעדכן את גשר בלוטוס במחשב כדי שהוא יופיע.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+            HorizontalDivider()
             Text("חשבון בדפדפן הנפרד", fontWeight = FontWeight.SemiBold)
             Text("אפליקציות שפועלות בשמך באתר משתמשות בהתחברות שיש אליו בדפדפן הנפרד שבמחשב.", style = MaterialTheme.typography.bodySmall)
             OutlinedButton(onClick = { ctx.startActivity(Intent(ctx, AppLoginActivity::class.java)) }) { Text("התחברות לחשבון…") }

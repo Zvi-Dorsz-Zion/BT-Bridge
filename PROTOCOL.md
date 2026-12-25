@@ -20,7 +20,7 @@
 
 1. **לקוח → שרת** (מסגרת גלויה, JSON בקידוד UTF-8):
    `{"v":2,"name":"...","os":"windows|android","app":"0.3.0","caps":["clip",...],"id":"<b64 זהות>","eph":"<b64 זמני>","nonce":"<b64 32 בתים>"}`
-   `app` היא גרסת התוכנה. `caps` היא רשימת היכולות הנוספות שהצד הזה מכיר: `clip`, `notif`, `resume`, `ring`, `battery`, `update`, `log`, `search`, `bulk`, `usb`, `bye`, `open`, `news`, `settings`, ובמחשב גם `sites`, `window`, `browser`, `moved`, `pages`, `web`, `net`, `live`, `pcweb`, `pctab`, `outline` ו-`app`, ובטלפון גם `launch` ו-`notif-act`.
+   `app` היא גרסת התוכנה. `caps` היא רשימת היכולות הנוספות שהצד הזה מכיר: `clip`, `notif`, `resume`, `ring`, `battery`, `update`, `log`, `search`, `bulk`, `usb`, `bye`, `open`, `news`, `settings`, ובמחשב גם `sites`, `window`, `browser`, `moved`, `pages`, `web`, `net`, `live`, `pcweb`, `pctab`, `outline`, `files` ו-`app`, ובטלפון גם `launch` ו-`notif-act`.
    משתמשים ביכולת רק אם היא מופיעה ב-`caps` של הצד השני.
 2. **שרת → לקוח** (גלוי, JSON):
    `{"v":2,"name":"...","os":"...","app":"...","caps":[...],"id":"...","eph":"...","nonce":"...","pw":{"salt":"<b64>","iter":N,"set":bool},"trusted":bool}`
@@ -83,7 +83,7 @@
 | `mkdir` | `path` | `{"ok":true}` |
 | `rename` | `from`,`to` | `{"ok":true}` |
 | `delete` | `paths:[...]` | `{"ok":true,"recycled":bool}` (Windows לסל המיחזור, Android מחיקה לצמיתות). **`moved=true`** (0.6, יכולת `moved`, במחשב): המבקש כבר העתיק אליו את הפריטים. קבצים עוברים רק לסל המיחזור, ובכונן שאין בו סל מתקבלת השגיאה `norecycle` ושום דבר לא נמחק. תיקייה נמחקת רק אם לא נשאר בה אף קובץ, כולל מוסתרים, ואחרת התשובה כוללת `"left":true` |
-| `read` | `path`,`offset` | `{"ok":true,"size":N,"m":ms}` ואחריה DATA…END על אותו מזהה, מ-`offset` ועד הסוף. `size` הוא תמיד הגודל המלא |
+| `read` | `path`,`offset`,`len` | `{"ok":true,"size":N,"m":ms}` ואחריה DATA…END על אותו מזהה, מ-`offset` ועד הסוף. `size` הוא תמיד הגודל המלא. **`len`** (0.16, יכולת `files`, במחשב): רק עד `len` בתים. הטלפון מבקש כך חלק אחר חלק, כשאפליקציה אחרת קוראת את הקובץ בקצב שלה. `len=0`: רק הגודל והתאריך. תיקייה: השגיאה `isdir` |
 | `write` | `path`,`size`,`mtime`,`overwrite`,`inbox`,`update`,`resume` | `{"ok":true,"path":...,"have":N}`, ואז המבקש שולח DATA…END. המקבל שומר ל-`<שם>.btpart`, ובסיום משנה את השם ומחזיר `DONE {"ok":true,"path":...}`. כש-`overwrite=false` והשם תפוס, המקבל בוחר שם בצורה `שם (1).סיומת`. **`inbox=true`** ("שלח למכשיר"): `path` הוא רק שם יחסי (אפשר עם `/` לתתי-תיקיות), והמקבל שומר בתיקיית ההורדות שלו ומודיע למשתמש. **`update=true`** (עם `inbox`): הקובץ הוא גרסה חדשה של גשר בלוטוס, והטלפון מציע להתקין אותו |
 | `usb` | `dir`,`mark` | יכולת `usb`: האם אפשר להעביר קבצים בכבל (סעיף 10) |
 | `ring` | | הטלפון מצלצל 30 שניות בצליל השעון המעורר ובעוצמה מלאה, עד שעוצרים מההתראה או פותחים את האפליקציה. `{"ok":true}` |

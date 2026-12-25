@@ -380,7 +380,7 @@ public sealed class Session
     }
 
     /// <summary>Sends src as DATA records on the data link, then END on the same link.</summary>
-    public async Task StreamOutAsync(uint id, Stream src, Action<int>? progress, CancellationToken ct)
+    public async Task StreamOutAsync(uint id, Stream src, Action<int>? progress, CancellationToken ct, long max = long.MaxValue)
     {
         var link = DataLink;
         using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
@@ -389,8 +389,9 @@ public sealed class Session
         {
             var buf = new byte[link.ChunkSize];
             int n;
-            while ((n = await src.ReadAsync(buf, cts.Token)) > 0)
+            while (max > 0 && (n = await src.ReadAsync(buf.AsMemory(0, (int)Math.Min(buf.Length, max)), cts.Token)) > 0)
             {
+                max -= n;
                 var rec = Rec.Make(Rec.Data, id, buf.AsSpan(0, n));
                 await Task.Run(() => link.SendData(rec, cts.Token), CancellationToken.None);
                 progress?.Invoke(n);

@@ -501,6 +501,18 @@ class InteropTest {
             RemoteFs.download(s, item.path, resumed, Transfer("resumed", false).apply { attempts = 1 }, item.size, item.mtime)
             assertTrue("resumed download", resumed.readBytes().contentEquals(pattern(3_000_000)))
 
+            // A file that another app reads through the picker: parts of it, from any place, and its size and date alone.
+            assertTrue("parts of files offered", s.has("files"))
+            val alone = RemoteFs.readPart(s, item.path, 0, 0)
+            assertEquals(listOf(item.size, item.mtime, 0L), listOf(alone.size, alone.mtime, alone.data.size.toLong()))
+            assertTrue("a part", RemoteFs.readPart(s, item.path, 1_000_001, 300_000).data.contentEquals(pattern(3_000_000).copyOfRange(1_000_001, 1_300_001)))
+            assertEquals(10, RemoteFs.readPart(s, item.path, item.size - 10, 5000).data.size)
+            assertEquals("isdir", (runCatching { RemoteFs.readPart(s, dir.path, 0, 0) }.exceptionOrNull() as RemoteException).code)
+            val reader = RangeReader(item.size, { 512 * 1024 }, { f -> Thread(f).start() }) { at, len -> RemoteFs.readPart(s, item.path, at, len).data }
+            val whole = ByteArray(item.size.toInt())
+            assertEquals(whole.size, reader.read(0, whole.size, whole))
+            assertTrue("a file in parts", whole.contentEquals(pattern(3_000_000)))
+
             // The computer's open windows, for "programs on the computer".
             assertTrue("window control offered", s.has("window") && s.has("browser"))
             val wins = s.request(JSONObject().put("op", "windows"))

@@ -954,7 +954,7 @@ enum class SettingsPage(val title: String, val detail: String, val icon: ImageVe
     PERMISSIONS("הרשאות", "מה מאושר בטלפון, ולמה צריך אותו", Icons.Filled.VerifiedUser),
     DEVICES("מכשירים מוכרים", "מי מתחבר בלי סיסמה", Icons.Filled.Devices),
     COMPUTER("הגדרות המחשב", "שינוי ההגדרות של התוכנה שבמחשב, מכאן", Icons.Filled.Computer),
-    APPS("אפליקציות דרך הגשר", "גשר צ'אט, גשר מייל וחשבון גוגל", Icons.Filled.Apps),
+    APPS("אפליקציות דרך הגשר", "קובצי המחשב באפליקציות אחרות, גשר צ'אט, גשר מייל וחשבון גוגל", Icons.Filled.Apps),
     ABOUT("אודות", "גרסה, טביעת אצבע ורישיונות", Icons.Filled.Info),
 }
 

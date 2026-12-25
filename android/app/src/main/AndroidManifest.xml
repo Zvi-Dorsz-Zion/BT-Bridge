@@ -260,6 +260,19 @@
             </intent-filter>
         </receiver>
 
+        <!-- The computer in Android's file picker (off until the user turns it on). Only the system may ask it directly; an app gets
+             just the file that the user picked for it -->
+        <provider
+            android:name=".ComputerFiles"
+            android:authorities="${applicationId}.computer"
+            android:exported="true"
+            android:grantUriPermissions="true"
+            android:permission="android.permission.MANAGE_DOCUMENTS">
+            <intent-filter>
+                <action android:name="android.content.action.DOCUMENTS_PROVIDER" />
+            </intent-filter>
+        </provider>
+
         <provider
             android:name="androidx.core.content.FileProvider"
             android:authorities="${applicationId}.files"
