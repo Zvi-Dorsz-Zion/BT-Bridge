@@ -112,6 +112,7 @@ details > :not(summary) { max-width: 68ch; margin-bottom: 16px; }
 .app { display: grid; grid-template-columns: 72px minmax(0, 1fr) auto; gap: 8px 22px; align-items: center; padding: 22px 0; border-top: 1px solid var(--line); }
 .app p { max-width: 60ch; }
 .app + .small { padding-top: 18px; border-top: 1px solid var(--line); }
+.small + .app { margin-top: 22px; }
 dl { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 280px), 1fr)); gap: 26px 40px; margin-top: 26px; }
 dt { font-weight: 700; }
 dd { color: var(--quiet); }

@@ -11,6 +11,13 @@ $Out = (Resolve-Path -LiteralPath $Out).ProviderPath
 $version = ([xml][IO.File]::ReadAllText((Join-Path $PSScriptRoot '..\windows\BtBridge\BtBridge.csproj'))).SelectSingleNode('//Version').InnerText
 $page = [IO.File]::ReadAllText((Join-Path $PSScriptRoot 'index.html'), $utf8).Replace('@@version@@', $version)
 if (-not $Editor) { $page = [regex]::Replace($page, '(?s)\s*<!--edit-->.*?<!--/edit-->', '') }
+# האפליקציה SMS ימות לא נמצאת במאגר: הקובץ שלה מונח ב-site\SMS-Yemot.apk במחשב הזה בלבד.
+$sms = Join-Path $PSScriptRoot 'SMS-Yemot.apk'
+if (Test-Path -LiteralPath $sms) { Copy-Item -LiteralPath $sms $Out -Force }
+else {
+    Write-Warning 'site\SMS-Yemot.apk חסר, ולכן SMS ימות לא מופיעה באתר'
+    $page = [regex]::Replace($page, '(?s)\s*<!--sms-->.*?<!--/sms-->', '')
+}
 if ($page.Contains('@@')) { throw 'site: נשאר סימון שלא הוחלף' }
 [IO.File]::WriteAllText((Join-Path $Out 'index.html'), $page, $utf8)
 
@@ -23,7 +30,7 @@ function Add-Tool([string]$from, [string]$name) {
 Add-Tool $Maker 'make.html'
 if ($Editor) { Add-Tool $Editor 'edit.html' }
 
-foreach ($f in 'style.css', 'site.js', 'icon.svg', 'chat.svg', 'mail.svg') { Copy-Item (Join-Path $PSScriptRoot $f) $Out -Force }
+foreach ($f in 'style.css', 'site.js', 'icon.svg', 'chat.svg', 'mail.svg', 'sms.svg') { Copy-Item (Join-Path $PSScriptRoot $f) $Out -Force }
 Copy-Item (Join-Path $PSScriptRoot 'fonts') $Out -Recurse -Force
 # בלי זה גיטהאב מעביר את הקבצים דרך Jekyll
 [IO.File]::WriteAllText((Join-Path $Out '.nojekyll'), '', $utf8)
