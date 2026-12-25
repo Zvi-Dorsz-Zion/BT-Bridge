@@ -322,7 +322,7 @@ class Session(hr: HandshakeResult, val peerAddress: String, val initiator: Boole
                 val req = Rec.parseJson(p)
                 workers.execute { handleRequest(id, req) }
             }
-            Rec.RES -> pending.remove(id)?.complete(Rec.parseJson(p))
+            Rec.RES -> pending.remove(id)?.complete(Rec.parseAnswer(p))
             Rec.DONE -> done.remove(id)?.complete(Rec.parseJson(p))
             Rec.DATA -> sinks[id]?.also { touchData() }?.let { e ->
                 if (e.link == null) e.link = link

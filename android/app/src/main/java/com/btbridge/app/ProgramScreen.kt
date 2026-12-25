@@ -5,6 +5,8 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
@@ -99,6 +101,8 @@ private fun OutlineScreen(s: Session, target: RemoteTarget, asked: Boolean, onPi
     var busy by remember { mutableStateOf(false) }
     /** The field that is being written in. */
     var editing by remember { mutableStateOf<Pair<String, OutlineItem>?>(null) }
+    /** The headings whose lines aren't shown, by the keys of their rows. */
+    var folded by remember { mutableStateOf(emptySet<String>()) }
     val wake = remember { Channel<Unit>(Channel.CONFLATED) }
     BackHandler(onBack = onClose)
 
@@ -174,8 +178,9 @@ private fun OutlineScreen(s: Session, target: RemoteTarget, asked: Boolean, onPi
             if (now.admin) AdminNote(ADMIN_PROGRAM)
             if (now.items.isEmpty()) Text("התוכנה לא מספרת מה יש בחלון שלה. אפשר לראות אותו כתמונה, בכפתור למעלה.", Modifier.padding(16.dp))
             LazyColumn(Modifier.weight(1f), contentPadding = PaddingValues(vertical = 8.dp)) {
-                items(now.rows, key = { it.key }) { row ->
-                    if (row.items[0].isSmall) SmallOnes(row.items) { act(now.tag, it, "press") }
+                items(now.rows(folded), key = { it.key }) { row ->
+                    if (row.items[0].isSmall) SmallOnes(row.items, row.bar) { act(now.tag, it, "press") }
+                    else if (row.items[0].under > 0) Heading(row.items[0].text, row.key !in folded) { folded = if (row.key in folded) folded - row.key else folded + row.key }
                     else Line(row.items[0], onAct = { what -> act(now.tag, row.items[0], what) }, onEdit = { editing = now.tag to row.items[0] })
                 }
                 if (now.more) item(key = "more") {
@@ -202,12 +207,25 @@ internal fun AdminNote(text: String, modifier: Modifier = Modifier, onDismiss: (
         if (onDismiss != null) IconButton(onClick = onDismiss) { Icon(Icons.Filled.Close, "סגור", tint = color) }
     }
 
-/** Buttons, tabs and links that come one after the other. */
+/** A heading that folds what is under it. */
+@Composable
+private fun Heading(text: String, open: Boolean, onFold: () -> Unit) = Row(
+    Modifier.fillMaxWidth().clickable(onClick = onFold).padding(16.dp, 10.dp, 16.dp, 4.dp), verticalAlignment = Alignment.CenterVertically,
+) {
+    Text(text, Modifier.weight(1f), style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary)
+    Icon(if (open) Icons.Filled.ArrowDropUp else Icons.Filled.ArrowDropDown, if (open) "קפל" else "פתח", tint = MaterialTheme.colorScheme.primary)
+}
+
+/** Buttons, tabs and links that come one after the other. [bar]: in one line, that moves to the side, as in the program. */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun SmallOnes(items: List<OutlineItem>, onPress: (OutlineItem) -> Unit) = FlowRow(
-    Modifier.fillMaxWidth().padding(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp),
-) {
+private fun SmallOnes(items: List<OutlineItem>, bar: Boolean, onPress: (OutlineItem) -> Unit) {
+    if (bar) Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) { Small(items, onPress) }
+    else FlowRow(Modifier.fillMaxWidth().padding(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) { Small(items, onPress) }
+}
+
+@Composable
+private fun Small(items: List<OutlineItem>, onPress: (OutlineItem) -> Unit) {
     for (i in items) {
         val inside: @Composable () -> Unit = {
             Text(i.text, maxLines = 2, overflow = TextOverflow.Ellipsis)

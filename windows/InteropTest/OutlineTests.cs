@@ -35,6 +35,15 @@ static class OutlineTests
         int fails = 0, clicks = 0, opened = 0;
         void Check(string name, bool ok, string more = "") { Console.WriteLine($"{name} {(ok ? "ok" : "FAILED " + more)}"); if (!ok) fails++; }
         static bool Wait(Func<bool> f) { for (int i = 0; i < 40 && !f(); i++) Thread.Sleep(50); return f(); }
+        JsonObject Item(string kind, string text) => new() { ["k"] = kind, ["t"] = text };
+        var extra = Outline.Extra(new[]
+        {
+            Item("head", "קול"), Item("text", "קול"), Item("text", "קול"), Item("text", "עוצמה"), Item("check", "עוצמה"), Item("text", "0"), Item("text", "0"),
+            Item("button", "מזער"), Item("button", "הגדל"), Item("button", "סגור"), Item("button", "סגור"),
+        });
+        Check("OUT-EXTRA", extra.SequenceEqual(new[] { 1, 2, 3, 7, 8, 9 }), string.Join(",", extra));
+        var small = Rec.Zip(Rec.Json(Rec.Res, 5, new JsonObject { ["t"] = new string('א', 5000) }));
+        Check("OUT-ZIP", small.Length < 1000 && small[5] == 0 && Rec.Parse(small).Id == 5 && Rec.Zip(new byte[8]).Length == 8, small.Length.ToString());
         Window w1 = null!;
         TextBox box = null!;
         CheckBox tick = null!;

@@ -24,6 +24,8 @@ public static class Outline
         public readonly List<AutomationElement> Elements = new();
         public readonly JsonArray Items = new();
         public int Size, Actions;
+        /// <summary>The bar of buttons that is being read now, or 0, and how many there were.</summary>
+        public int Bar, Bars;
         public bool More;
     }
 
@@ -83,7 +85,7 @@ public static class Outline
         {
             AutomationElement.NameProperty, AutomationElement.ControlTypeProperty, AutomationElement.IsEnabledProperty, AutomationElement.IsPasswordProperty,
             AutomationElement.NativeWindowHandleProperty, AutomationElement.RuntimeIdProperty, AutomationElement.HelpTextProperty,
-            AutomationElement.IsInvokePatternAvailableProperty, AutomationElement.IsTextPatternAvailableProperty,
+            AutomationElement.AutomationIdProperty, AutomationElement.IsInvokePatternAvailableProperty, AutomationElement.IsTextPatternAvailableProperty,
             ValuePattern.ValueProperty, ValuePattern.IsReadOnlyProperty, TogglePattern.ToggleStateProperty, SelectionItemPattern.IsSelectedProperty,
             ExpandCollapsePattern.ExpandCollapseStateProperty, RangeValuePattern.ValueProperty, ScrollPattern.VerticallyScrollableProperty,
             ScrollPattern.VerticalScrollPercentProperty,
@@ -116,6 +118,11 @@ public static class Outline
             else Walk(root, shot, apart, 0);
         }
         Twice(shot);
+        foreach (var i in Extra(shot.Items.OfType<JsonObject>().ToList()).OrderDescending())
+        {
+            if (shot.Items[i]!["k"]!.GetValue<string>() == "button") shot.Actions--;
+            Drop(shot, i);
+        }
         shot.Tag = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(shot.Items.ToJsonString(Plain))), 0, 8);
         return shot;
     }
@@ -130,10 +137,43 @@ public static class Outline
         var inside = all.Skip(combo + 1).TakeWhile(o => Is(o, "item")).Select(o => o["t"]!.GetValue<string>()).ToHashSet();
         for (int i = combo - 1; i >= 0; i--)
             if (Is(all[i], "item") && all[i]["on"] == null && inside.Contains(all[i]["t"]!.GetValue<string>()))
+                Drop(shot, i);
+    }
+
+    private static void Drop(Shot shot, int i)
+    {
+        // The headings that it stands under have one line less.
+        for (int j = 0; j < i; j++)
+            if (shot.Items[j]!["n"]?.GetValue<int>() is { } n && j + n >= i) shot.Items[j]!["n"] = n - 1;
+        shot.Items.RemoveAt(i);
+        shot.Elements.RemoveAt(i);
+    }
+
+    private static readonly string[][] Frame = { new[] { "מזער", "Minimize" }, new[] { "הגדל", "שחזר", "שחזר למטה", "Maximize", "Restore", "Restore Down" }, new[] { "סגור", "Close" } };
+
+    /// <summary>
+    /// Lines that say nothing new: a text that is also the name of the heading or of the control beside it, and the three buttons of the
+    /// window's frame, in programs that draw it by themselves. Two texts that are the same stay: they may be two numbers of a table.
+    /// </summary>
+    internal static List<int> Extra(IReadOnlyList<JsonObject> all)
+    {
+        var extra = new List<int>();
+        string Kind(int i) => all[i]["k"]!.GetValue<string>();
+        string Name(int i) => all[i]["t"]!.GetValue<string>();
+        int before = -1; // the last one that stays
+        for (int i = 0; i < all.Count; i++)
+        {
+            if (i + 2 < all.Count && Enumerable.Range(0, 3).All(n => Kind(i + n) == "button" && Frame[n].Contains(Name(i + n))))
             {
-                shot.Items.RemoveAt(i);
-                shot.Elements.RemoveAt(i);
+                extra.AddRange(new[] { i, i + 1, i + 2 });
+                i += 2;
+                continue;
             }
+            bool twice = Kind(i) == "text" && all[i]["v"] == null && Name(i).Length > 0 &&
+                (before >= 0 && Kind(before) != "text" && Name(before) == Name(i) || i + 1 < all.Count && Kind(i + 1) != "text" && Name(i + 1) == Name(i));
+            if (twice) extra.Add(i); else before = i;
+        }
+        return extra;
     }
 
     private static T Get<T>(AutomationElement e, AutomationProperty p, T none) => e.GetCachedPropertyValue(p, true) is T v ? v : none;
@@ -175,12 +215,14 @@ public static class Outline
         var expand = e.GetCachedPropertyValue(ExpandCollapsePattern.ExpandCollapseStateProperty, true) as ExpandCollapseState?;
         if (expand == ExpandCollapseState.LeafNode) expand = null;
         bool secret = Get(e, AutomationElement.IsPasswordProperty, false);
+        int under = 0;
 
         void Put(string kind, string text, Action<JsonObject>? more = null, bool acts = true)
         {
             var o = new JsonObject { ["k"] = kind, ["t"] = Cut(text, MostText), ["r"] = Key(e) };
             if (acts && !Get(e, AutomationElement.IsEnabledProperty, true)) o["off"] = true;
             if (expand != null) o["x"] = expand != ExpandCollapseState.Collapsed;
+            if (shot.Bar > 0 && kind is "button" or "tab" or "menu" or "link") o["g"] = shot.Bar;
             more?.Invoke(o);
             shot.Items.Add(o);
             shot.Elements.Add(e);
@@ -233,7 +275,13 @@ public static class Outline
                 else if (toggle != null) o["on"] = toggle == ToggleState.On;
             });
             // An open menu, or the page of a tab, may be inside of it. The words of a button are already its name.
-            if (type == ControlType.MenuItem || type == ControlType.TabItem) foreach (var c in Inside(e)) if (!IsWords(c)) Add(c, shot, apart, depth + 1);
+            if (type == ControlType.MenuItem || type == ControlType.TabItem)
+            {
+                int bar = shot.Bar;
+                shot.Bar = 0;
+                foreach (var c in Inside(e)) if (!IsWords(c)) Add(c, shot, apart, depth + 1);
+                shot.Bar = bar;
+            }
             return;
         }
         else if (type == ControlType.ListItem || type == ControlType.TreeItem || type == ControlType.DataItem)
@@ -268,20 +316,30 @@ public static class Outline
             if (!string.IsNullOrEmpty(value)) Put("text", name, o => o["v"] = Cut(value, MostText), acts: false);
             if (type != ControlType.Spinner) return;
         }
-        else if (type == ControlType.Group && name.Length > 0 && Inside(e).Any()) Put("head", name, acts: false);
+        else if (type == ControlType.Group && name.Length > 0 && Inside(e).Any())
+        {
+            Put("head", name, acts: false);
+            under = shot.Items.Count;
+        }
         else if (press && name.Length > 0 && !Inside(e).Any())
         {
             Put("button", name);
             return;
         }
 
+        // What stands side by side there stays so on the phone.
+        int outer = shot.Bar;
+        if (type == ControlType.ToolBar || type == ControlType.MenuBar) shot.Bar = ++shot.Bars;
         Walk(e, shot, apart, depth + 1);
+        shot.Bar = outer;
         // There is more of it than what the program has ready now.
         if (Get(e, ScrollPattern.VerticallyScrollableProperty, false) && !shot.More)
         {
             double at = Get(e, ScrollPattern.VerticalScrollPercentProperty, 0d);
             Put("scroll", name, o => { o["up"] = at > .5; o["down"] = at < 99.5; }, acts: false);
         }
+        // How much belongs to the heading: the phone can fold it.
+        if (under > 0) shot.Items[under - 1]!["n"] = shot.Items.Count - under;
     }
 
     /// <summary>What is inside a row: its words were already taken, and what can be pressed there is a line of its own.</summary>
@@ -289,6 +347,8 @@ public static class Outline
     {
         var type = Get<ControlType?>(e, AutomationElement.ControlTypeProperty, null);
         if (type == ControlType.Edit && Get(e, ValuePattern.IsReadOnlyProperty, true)) return;
+        // The columns of Windows Explorer say that they can be written in, and they can't: the name of every file came twice.
+        if (type == ControlType.Edit && Get(e, AutomationElement.AutomationIdProperty, "").StartsWith("System.", StringComparison.Ordinal)) return;
         if (type == ControlType.Custom || type == ControlType.Pane || type == ControlType.Group || type == ControlType.Image)
         {
             foreach (var c in Inside(e)) if (!IsWords(c)) Rest(c, shot, apart, depth + 1);

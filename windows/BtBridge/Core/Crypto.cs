@@ -161,6 +161,19 @@ public static class Rec
 
     public static byte[] Json(byte type, uint id, JsonObject o) => Make(type, id, Text(o));
 
+    /// <summary>
+    /// The same record with its body made smaller (PROTOCOL.md section 3, "zip"): a zero, and then the JSON as raw deflate. JSON never begins
+    /// with a zero. What doesn't get smaller stays as it is.
+    /// </summary>
+    public static byte[] Zip(byte[] record)
+    {
+        using var m = new MemoryStream(record.Length / 2);
+        m.Write(record, 0, 5);
+        m.WriteByte(0);
+        using (var z = new System.IO.Compression.DeflateStream(m, System.IO.Compression.CompressionLevel.Fastest, leaveOpen: true)) z.Write(record, 5, record.Length - 5);
+        return m.Length < record.Length * 9L / 10 ? m.ToArray() : record;
+    }
+
     /// <summary>The body of a JSON record.</summary>
     public static byte[] Text(JsonObject o) => Crypto.Utf8(o.ToJsonString(Plain));
 

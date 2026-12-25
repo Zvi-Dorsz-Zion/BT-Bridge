@@ -110,7 +110,9 @@ object Handshake {
         // 0.16: news of a newer version, and that "what's new" was already seen here ("news", "news-seen", "news-answer").
         "news",
         // 0.16: the other device shows the settings of this one, and changes them ("settings-get", "settings-set").
-        "settings")
+        "settings",
+        // 0.16: long answers from the computer may come made smaller (PROTOCOL.md section 3).
+        "zip")
 
     /** PBKDF2 rounds a peer may ask for: fewer would make a captured proof easy to crack, more would freeze us. */
     const val MIN_ITER = 10_000

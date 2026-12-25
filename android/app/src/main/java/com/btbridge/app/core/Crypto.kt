@@ -187,6 +187,33 @@ object Rec {
     fun id(p: ByteArray): Int = ByteBuffer.wrap(p, 1, 4).int
     fun parseJson(p: ByteArray): JSONObject = JSONObject(String(p, 5, p.size - 5, Charsets.UTF_8))
 
+    /** The body of an answer: JSON, or a zero and then the JSON as raw deflate (PROTOCOL.md section 3, "zip"). */
+    fun parseAnswer(p: ByteArray): JSONObject {
+        if (p.size < 7 || p[5].toInt() != 0) return parseJson(p)
+        val z = java.util.zip.Inflater(true)
+        try {
+            z.setInput(p, 6, p.size - 6)
+            val out = java.io.ByteArrayOutputStream(p.size * 4)
+            val buf = ByteArray(16 * 1024)
+            var extra = false
+            while (!z.finished()) {
+                val n = z.inflate(buf)
+                out.write(buf, 0, n)
+                if (out.size() > MOST_JSON) throw ProtocolException("תשובה גדולה מדי")
+                if (n == 0 && !z.finished()) {
+                    // Without a header around it, some versions want one more byte at the end.
+                    if (extra || !z.needsInput()) throw ProtocolException("תשובה לא תקינה")
+                    extra = true
+                    z.setInput(ByteArray(1))
+                }
+            }
+            return JSONObject(String(out.toByteArray(), Charsets.UTF_8))
+        } finally {
+            z.end()
+        }
+    }
+    private const val MOST_JSON = 32 * 1024 * 1024
+
     fun check(p: ByteArray): ByteArray {
         if (p.size < 5) throw ProtocolException("רשומה קצרה מדי")
         return p

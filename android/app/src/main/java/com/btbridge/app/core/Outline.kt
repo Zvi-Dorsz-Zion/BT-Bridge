@@ -9,6 +9,10 @@ import org.json.JSONObject
 class OutlineItem(
     val at: Int, val kind: String, val text: String, val value: String, val id: String, val enabled: Boolean, val on: Boolean?, val open: Boolean?,
     val canOpen: Boolean, val readOnly: Boolean, val lines: Boolean, val secret: Boolean, val up: Boolean, val down: Boolean,
+    /** The bar of buttons that it stands in, or 0. */
+    val bar: Int = 0,
+    /** Of a heading: how many of the next ones belong to it. */
+    val under: Int = 0,
 ) {
     /** Small things that stand side by side. */
     val isSmall: Boolean get() = kind == "button" || kind == "tab" || kind == "menu" || kind == "link"
@@ -18,22 +22,27 @@ class OutlineItem(
             at, o.optString("k"), o.optString("t"), o.optString("v"), o.optString("r"), !o.optBoolean("off"),
             if (o.has("on")) o.optBoolean("on") else if (o.has("check")) o.optBoolean("check") else null,
             if (o.has("x")) o.optBoolean("x") else null, o.optBoolean("open"), o.optBoolean("ro"), o.optBoolean("ml"), o.optBoolean("secret"),
-            o.optBoolean("up"), o.optBoolean("down"),
+            o.optBoolean("up"), o.optBoolean("down"), o.optInt("g"), o.optInt("n"),
         )
     }
 }
 
 /** What is in a program's window. [good]: there is enough in it to work with. [admin]: Windows doesn't let it be controlled. The requests are blocking. */
 class Outline(val tag: String, val title: String, val items: List<OutlineItem>, val good: Boolean, val more: Boolean, val admin: Boolean) {
-    /** One line of the screen: one thing, or small ones that stand together. */
-    class Row(val key: String, val items: List<OutlineItem>)
+    /** One line of the screen: one thing, or small ones that stand together. [bar]: they are one bar in the program too. */
+    class Row(val key: String, val items: List<OutlineItem>) {
+        val bar: Boolean get() = items[0].isSmall && items[0].bar > 0
+    }
 
     /** For the screen. The same things keep their keys in the next list, so that the place in it isn't lost. */
     val rows: List<Row> by lazy {
         val out = mutableListOf<MutableList<OutlineItem>>()
+        // What is under a heading doesn't stand together with what comes after it.
+        val ends = items.filter { it.under > 0 }.map { it.at + it.under + 1 }.toSet()
         for (i in items) {
             val last = out.lastOrNull()
-            if (i.isSmall && last != null && last[0].isSmall && last.size < 12) last += i else out += mutableListOf(i)
+            if (i.isSmall && last != null && last[0].isSmall && last[0].bar == i.bar && last.size < (if (i.bar > 0) 60 else 12) && i.at !in ends) last += i
+            else out += mutableListOf(i)
         }
         val seen = HashMap<String, Int>()
         out.map { r ->
@@ -41,6 +50,18 @@ class Outline(val tag: String, val title: String, val items: List<OutlineItem>, 
             val n = (seen[k] ?: 0) + 1
             seen[k] = n
             Row(if (n == 1) k else "$k #$n", r)
+        }
+    }
+
+    /** Without what is under the headings of [folded], that are given by their keys. */
+    fun rows(folded: Set<String>): List<Row> {
+        if (folded.isEmpty()) return rows
+        var until = -1
+        return rows.filter { r ->
+            val at = r.items[0].at
+            if (at <= until) return@filter false
+            if (r.items[0].under > 0 && r.key in folded) until = at + r.items[0].under
+            true
         }
     }
 

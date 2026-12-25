@@ -307,10 +307,14 @@ public sealed class Session
             throw new RemoteException(e.GetValue<string>(), o["msg"]?.GetValue<string>() ?? e.GetValue<string>());
     }
 
+    /// <summary>From this size it is worth the work of making an answer smaller, for a phone that knows how to read it ("zip").</summary>
+    private const int ZipFrom = 1500;
+
     /// <param name="again">The first answer got lost on Wi-Fi, so this one goes over Bluetooth whatever its size.</param>
     public void Reply(uint id, JsonObject o, bool again = false)
     {
         var r = Rec.Json(Rec.Res, id, o);
+        if (r.Length >= ZipFrom && Has("zip")) r = Rec.Zip(r);
         (again ? Control : LinkFor(r)).Send(r);
     }
 
