@@ -24,16 +24,19 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.selection.SelectionContainer
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.AddToHomeScreen
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
@@ -80,6 +83,7 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.ListItem
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Scaffold
@@ -122,6 +126,7 @@ import com.btbridge.app.core.BrowserPages
 import com.btbridge.app.core.BrowserTab
 import com.btbridge.app.core.Choices
 import com.btbridge.app.core.Download
+import com.btbridge.app.core.EverydayTab
 import com.btbridge.app.core.Found
 import com.btbridge.app.core.Missing
 import com.btbridge.app.core.PageState
@@ -302,12 +307,18 @@ fun BrowserMenu(
 
 // ---------------------------------------------------------------------- tabs
 
-/** All the tabs, each with a small picture of how it looked last ([pictures], by the tab's id). */
+/**
+ * What else is open in the computer's everyday browser, under the tabs that are shown here. [tabs] is null while they are read, and
+ * [error] says why they weren't. [take]: a tap goes on in the tab itself, and not in a copy of its page.
+ */
+class OtherTabs(val tabs: List<EverydayTab>?, val error: String?, val take: Boolean, val onPick: (EverydayTab) -> Unit)
+
+/** All the tabs, each with a small picture of how it looked last ([pictures], by the tab's id). [others] can't be closed from here: they are the user's. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun BrowserTabs(
     tabs: List<BrowserTab>, pictures: Map<String, Bitmap>, canAdd: Boolean,
-    onPick: (BrowserTab) -> Unit, onCloseTab: (BrowserTab) -> Unit, onNew: () -> Unit, onDone: () -> Unit,
+    onPick: (BrowserTab) -> Unit, onCloseTab: (BrowserTab) -> Unit, onNew: () -> Unit, onDone: () -> Unit, others: OtherTabs? = null,
 ) {
     BackHandler(onBack = onDone)
     Scaffold(topBar = {
@@ -346,6 +357,31 @@ fun BrowserTabs(
                             if (pic != null) Image(pic.asImageBitmap(), null, Modifier.fillMaxSize(), alignment = Alignment.TopCenter, contentScale = ContentScale.Crop)
                             else Icon(Icons.Filled.Language, null, Modifier.size(40.dp), tint = MaterialTheme.colorScheme.outline)
                         }
+                    }
+                }
+                if (others != null) {
+                    item(key = "pc", span = { GridItemSpan(maxLineSpan) }) {
+                        Column(Modifier.fillMaxWidth().padding(4.dp, 8.dp)) {
+                            Text("פתוחות במחשב", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary)
+                            Text(
+                                when {
+                                    others.error != null -> others.error
+                                    others.tabs == null -> "טוען…"
+                                    others.tabs.isEmpty() -> "אין שם כרטיסיות נוספות של אתרים."
+                                    others.take -> "הקשה ממשיכה באותה כרטיסייה. בזמן הצפייה היא תיראה צרה גם במחשב."
+                                    else -> "הקשה פותחת את הדף שוב, ברקע. מה שפתוח במחשב לא משתנה."
+                                },
+                                style = MaterialTheme.typography.bodySmall,
+                                color = if (others.error != null) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
+                    items(others.tabs.orEmpty(), key = { "pc ${it.id}" }, span = { GridItemSpan(maxLineSpan) }) { t ->
+                        ListItem(
+                            headlineContent = { Text(t.title.ifBlank { t.url }, maxLines = 2, overflow = TextOverflow.Ellipsis) },
+                            supportingContent = { Text(BrowserPages.site(t.url) + if (t.active) " · מוצגת במחשב" else "", maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                            modifier = Modifier.clickable(enabled = canAdd) { others.onPick(t) },
+                        )
                     }
                 }
             }
@@ -453,6 +489,18 @@ private fun WayButton(name: String, about: String, onClick: () -> Unit) =
     Row(Modifier.fillMaxWidth().clickable(onClick = onClick).padding(end = 12.dp, top = 8.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
         Text(name, color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.bodyMedium)
         Text(about, Modifier.weight(1f).padding(start = 10.dp), color = MaterialTheme.colorScheme.onSecondaryContainer, style = MaterialTheme.typography.bodySmall)
+    }
+
+/** In place of the page: the tab went, on the computer, to one that can't be shown here. Covers what was seen before, which is no longer true. */
+@Composable
+fun AwayNote(onBack: () -> Unit) =
+    Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
+        Column(Modifier.verticalScroll(rememberScrollState()).padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+            Text("הדף שפתוח עכשיו במחשב לא ניתן להצגה כאן", textAlign = TextAlign.Center, style = MaterialTheme.typography.titleMedium)
+            Text("הדפדפן לא מרשה לתוספים לגשת אליו (למשל דף הגדרות, או חנות התוספים). כשהכרטיסייה תעבור לאתר רגיל, הצפייה תמשיך לבד.",
+                Modifier.padding(top = 8.dp), textAlign = TextAlign.Center, color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium)
+            TextButton(onClick = onBack, Modifier.padding(top = 8.dp)) { Text("חזור לדף הקודם") }
+        }
     }
 
 /** "The file is on the computer": open it here, or keep it on the phone. */

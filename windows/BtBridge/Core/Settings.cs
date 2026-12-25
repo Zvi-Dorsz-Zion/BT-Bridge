@@ -210,6 +210,14 @@ public sealed class AppSettings
         SaveQuietly();
     }
 
+    /// <summary>About newer versions (<see cref="News"/>): when it was last looked for, what the user was told, and what they answered.</summary>
+    public DateTime NewsChecked { get; set; }
+    public string NewsTold { get; set; } = "";
+    public DateTime NewsRemindAt { get; set; }
+    public string NewsSkipped { get; set; } = "";
+    /// <summary>The user saw what is new up to this version, here or on a phone. Empty: not since this is kept.</summary>
+    public string NewsSeen { get; set; } = "";
+
     /// <summary>The Google accounts of "גשר צ'אט", by their number in the separate browser (u/0, u/1...).</summary>
     public List<int> ChatAccounts { get; set; } = new() { 0 };
 

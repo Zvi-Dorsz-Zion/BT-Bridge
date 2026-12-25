@@ -248,6 +248,10 @@
             android:exported="false" />
 
         <receiver
+            android:name=".NewsReceiver"
+            android:exported="false" />
+
+        <receiver
             android:name=".BootReceiver"
             android:exported="true">
             <intent-filter>

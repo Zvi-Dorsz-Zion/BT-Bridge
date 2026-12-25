@@ -61,6 +61,8 @@ class BrowserPagesTest {
     fun newsOfThePage() {
         val p = PageState.of(JSONObject("""{"back":true,"fwd":false,"load":true,"sec":"secure","mobile":true}"""))
         assertEquals(PageState(back = true, forward = false, loading = true, secure = "secure", mobile = true), p)
+        assertFalse("a computer that doesn't say", p.away)
+        assertTrue(PageState.of(JSONObject("""{"back":true,"away":true}""")).away)
         val f = Found.of(JSONObject("""{"q":"שלום","n":3,"i":2,"more":false}"""))
         assertEquals(listOf("שלום", 3, 2, false), listOf(f.text, f.count, f.at, f.more))
         val c = Choices.of(JSONObject("""{"i":1,"items":[{"t":"א","off":false,"hide":true},{"t":"ב","off":false},{"t":"ג","off":true}]}"""))

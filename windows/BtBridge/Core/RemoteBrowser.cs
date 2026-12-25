@@ -54,7 +54,7 @@ public sealed class RemoteBrowser : IScreenGrabber, IInputSink, IDisposable
     /// <summary>The list of tabs changed: [{id, title, url, active}] (sent to the viewer).</summary>
     public event Action<JsonArray>? TabsChanged;
 
-    /// <summary>News for the browser's screen around the page: {"page":…}, {"edit":…}, {"select":…}, {"pull":…}, {"file":…}, {"date":…}, {"find":…} or {"download":…}.</summary>
+    /// <summary>News for the browser's screen around the page: {"page":…}, {"edit":…}, {"select":…}, {"pull":…}, {"file":…}, {"date":…}, {"find":…}, {"download":…}, {"stopped":true} or {"untaken":…}.</summary>
     public event Action<JsonObject>? PageNews;
 
     /// <summary>The browser ended by itself: there is nothing left to view.</summary>
@@ -127,26 +127,7 @@ public sealed class RemoteBrowser : IScreenGrabber, IInputSink, IDisposable
             : await _host.Attach(id, OnTabEvent).ConfigureAwait(false);
         try
         {
-            await c.Call("Emulation.setDeviceMetricsOverride", Size(c)).ConfigureAwait(false);
-            // Pages see a touch screen, as on a phone (some sites only answer touches).
-            if (_touch) await c.Call("Emulation.setTouchEmulationEnabled", new JsonObject { ["enabled"] = true, ["maxTouchPoints"] = 1 }).ConfigureAwait(false);
-            if (_ui)
-            {
-                c.Page.Watch = new PageWatch(c, o =>
-                {
-                    // Over a copy the viewer's finger moves the copy, and it knows by itself when that is at its top.
-                    if (c == _active && !(Copies(c) && o["pull"] != null)) PageNews?.Invoke(o);
-                }, shared: _host.IsBorrowed(c.Id), ask: _ask);
-                if (_live)
-                {
-                    c.Page.Live = new LivePage(c, Shrink);
-                    c.Page.Live.CantChanged += () => { if (c == _active) Show(c); };
-                    c.Page.Live.UncopiedChanged += () => { if (c == _active) PushLive(); };
-                    await c.Page.Live.StartAsync().ConfigureAwait(false);
-                }
-                await c.Page.Watch.StartAsync().ConfigureAwait(false);
-                c.Fire("Security.enable");
-            }
+            await Equip(c).ConfigureAwait(false);
             // The viewer left meanwhile: nobody would ever close this tab.
             lock (_tabs)
                 if (_disposed) throw new OperationCanceledException("הצפייה נסגרה");
@@ -161,10 +142,67 @@ public sealed class RemoteBrowser : IScreenGrabber, IInputSink, IDisposable
         }
     }
 
+    /// <summary>All that the browser is told about a tab for this viewer. It forgets this when the connection to the tab ends.</summary>
+    private async Task Equip(BrowserConn c)
+    {
+        await c.Call("Emulation.setDeviceMetricsOverride", Size(c)).ConfigureAwait(false);
+        // Pages see a touch screen, as on a phone (some sites only answer touches).
+        if (_touch) await c.Call("Emulation.setTouchEmulationEnabled", new JsonObject { ["enabled"] = true, ["maxTouchPoints"] = 1 }).ConfigureAwait(false);
+        if (!_ui) return;
+        c.Page.Watch = new PageWatch(c, o =>
+        {
+            // Over a copy the viewer's finger moves the copy, and it knows by itself when that is at its top.
+            if (c == _active && !(Copies(c) && o["pull"] != null)) PageNews?.Invoke(o);
+        }, shared: _host.IsBorrowed(c.Id), ask: _ask);
+        if (_live)
+        {
+            c.Page.Live = new LivePage(c, Shrink);
+            c.Page.Live.CantChanged += () => { if (c == _active) Show(c); };
+            c.Page.Live.UncopiedChanged += () => { if (c == _active) PushLive(); };
+            await c.Page.Live.StartAsync().ConfigureAwait(false);
+        }
+        await c.Page.Watch.StartAsync().ConfigureAwait(false);
+        c.Fire("Security.enable");
+    }
+
     /// <summary>Shows a tab that the user has open. It goes on from where it is: nothing is loaded again.</summary>
     private async Task Borrow(string id)
     {
         var c = await TakeTab(id).ConfigureAwait(false);
+        await ReadPage(c).ConfigureAwait(false);
+        Select(c);
+        await ReadHistory(c).ConfigureAwait(false);
+    }
+
+    /// <summary>One more tab that the user has open, itself, beside those that are shown already ("tab-take").</summary>
+    private async Task BorrowToo(string id)
+    {
+        bool had;
+        lock (_tabs)
+        {
+            had = _tabs.Any(x => x.Id == id);
+            if (!had && (_tabs.Count >= MaxTabs || !_attaching.Add(id))) return;
+        }
+        if (had)
+        {
+            SelectTab(id);
+            return;
+        }
+        try
+        {
+            if (_host.Lend(id)) await Borrow(id).ConfigureAwait(false);
+        }
+        catch (Exception ex)
+        {
+            Log.Write("browser tab: " + ex.Message);
+            PageNews?.Invoke(new JsonObject { ["untaken"] = ex is RemoteException ? ex.Message : "הכרטיסייה לא נפתחה" });
+        }
+        finally { lock (_tabs) _attaching.Remove(id); }
+    }
+
+    /// <summary>The page that was in the tab before it was connected to.</summary>
+    private static async Task ReadPage(BrowserConn c)
+    {
         var r = await c.Call("Page.getFrameTree").ConfigureAwait(false);
         if (r["frameTree"]?["frame"] is JsonObject frame)
         {
@@ -173,8 +211,59 @@ public sealed class RemoteBrowser : IScreenGrabber, IInputSink, IDisposable
             c.Page.Live?.OnEvent(null, "Page.frameNavigated", new JsonObject { ["frame"] = frame.DeepClone() });
         }
         c.Title = await c.Eval("document.title").ConfigureAwait(false);
-        Select(c);
-        await ReadHistory(c).ConfigureAwait(false);
+    }
+
+    /// <summary>The tab went to a page that can't be shown, and the connection to it ended. It stays in the list, and the viewer is told.</summary>
+    private void WentAway(BrowserConn c)
+    {
+        c.Page.Trips++;
+        c.Page.Away = true;
+        c.Page.Loading = c.Page.Fwd = false;
+        c.Page.Secure = "";
+        c.Page.Back = true; // to the page that was shown until now
+        c.Page.Live?.Stop();
+        if (c == _active) PushPage();
+    }
+
+    private readonly SemaphoreSlim _returning = new(1);
+
+    /// <summary>The tab is connected again, at another page. As if it had just been taken: nothing is left of what it was told before.</summary>
+    private async Task CameBack(BrowserConn c)
+    {
+        int trip = c.Page.Trips;
+        await _returning.WaitAsync().ConfigureAwait(false);
+        try
+        {
+            bool Here() { lock (_tabs) return !_disposed && _tabs.Contains(c) && c.Page.Trips == trip; }
+            if (!Here()) return;
+            c.Page.Live?.Dispose();
+            c.Page.Watch?.DropFiles();
+            c.OnFrameEvent = null;
+            c.Page.Mobile = false;
+            await Equip(c).ConfigureAwait(false);
+            // The page may send on to another one at this moment. Then the news of that one tells the rest.
+            try { await ReadPage(c).ConfigureAwait(false); }
+            catch (Exception ex) when (ex is IOException or TimeoutException) { }
+            if (!Here()) return;
+            c.Page.Away = false;
+            if (c == _active)
+            {
+                Show(c);
+                Url = c.Url;
+                PageChanged?.Invoke(c.Url, c.Title);
+                PushPage();
+            }
+            PushTabs();
+            // It was asked for as from a computer: the choice for its site was forgotten too.
+            if (AskAsChosen(c, c.Url))
+            {
+                c.Page.SwitchedAt = Environment.TickCount64;
+                c.Fire("Page.navigate", new JsonObject { ["url"] = c.Url });
+            }
+            await ReadHistory(c).ConfigureAwait(false);
+        }
+        catch (Exception ex) { Log.Write("browser tab: " + ex.Message); } // closed, or went away again, and that is told separately
+        finally { _returning.Release(); }
     }
 
     /// <summary>The user's own tab goes back to how it was before the phone.</summary>
@@ -223,6 +312,7 @@ public sealed class RemoteBrowser : IScreenGrabber, IInputSink, IDisposable
         lock (_showGate)
         {
             if (c != _active) return;
+            if (c.Page.Away) return; // nothing comes from it. When it comes back, this is called again.
             if (_resting)
             {
                 c.Fire("Page.stopScreencast");
@@ -483,6 +573,20 @@ public sealed class RemoteBrowser : IScreenGrabber, IInputSink, IDisposable
                 else PushTabs();
                 break;
             }
+            // These come only from the everyday browser (EverydayHost).
+            case "Tab.away" or "Tab.home":
+            {
+                var id = p["targetId"]?.GetValue<string>() ?? "";
+                BrowserConn? c;
+                lock (_tabs) c = _disposed ? null : _tabs.FirstOrDefault(x => x.Id == id);
+                if (c == null) return;
+                if (method == "Tab.away") WentAway(c);
+                else _ = CameBack(c);
+                break;
+            }
+            case "Tab.stopped":
+                PageNews?.Invoke(new JsonObject { ["stopped"] = true });
+                break;
         }
     }
 
@@ -596,6 +700,7 @@ public sealed class RemoteBrowser : IScreenGrabber, IInputSink, IDisposable
         if (!_ui) return;
         var p = _active.Page;
         var o = new JsonObject { ["back"] = p.Back, ["fwd"] = p.Fwd, ["load"] = p.Loading, ["sec"] = p.Secure, ["mobile"] = p.Mobile };
+        if (p.Away) o["away"] = true;
         var text = o.ToJsonString();
         lock (_tabs)
         {
@@ -629,6 +734,11 @@ public sealed class RemoteBrowser : IScreenGrabber, IInputSink, IDisposable
 
     private async Task Step(BrowserConn c, int by)
     {
+        if (c.Page.Away)
+        {
+            if (by < 0) _host.Steer(c.Id, null);
+            return;
+        }
         var (at, all) = await History(c).ConfigureAwait(false);
         if (PageAt(all, at + by) is not { } to) return;
         AskAsChosen(c, to["url"]?.GetValue<string>() ?? "");
@@ -663,6 +773,11 @@ public sealed class RemoteBrowser : IScreenGrabber, IInputSink, IDisposable
 
     private void Go(BrowserConn c, string url)
     {
+        if (c.Page.Away)
+        {
+            _host.Steer(c.Id, url);
+            return;
+        }
         AskAsChosen(c, url);
         c.Fire("Page.navigate", new JsonObject { ["url"] = url });
     }
@@ -815,7 +930,7 @@ public sealed class RemoteBrowser : IScreenGrabber, IInputSink, IDisposable
     public void Input(JsonObject ev, MonitorInfo mon, int x, int y, bool restoreCursor)
     {
         // Tabs (PROTOCOL.md section 7). In the background: this runs on the link's reader, and these wait for the browser.
-        if (ev["t"]?.GetValue<string>() is "tab-new" or "tab-select" or "tab-close")
+        if (ev["t"]?.GetValue<string>() is "tab-new" or "tab-select" or "tab-close" or "tab-take")
         {
             var what = ev["t"]!.GetValue<string>();
             var tab = ev["tab"]?.GetValue<string>() ?? "";
@@ -826,6 +941,7 @@ public sealed class RemoteBrowser : IScreenGrabber, IInputSink, IDisposable
                 {
                     if (what == "tab-new") await NewTab(url);
                     else if (what == "tab-select") SelectTab(tab);
+                    else if (what == "tab-take") await BorrowToo(tab);
                     else await CloseTab(tab);
                 }
                 catch (Exception ex) { Log.Write("browser tab: " + ex.Message); }

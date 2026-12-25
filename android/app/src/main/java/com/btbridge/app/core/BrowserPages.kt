@@ -29,8 +29,10 @@ class Download(val name: String, val path: String, val url: String, val at: Long
 
 enum class Safety { Secure, NotSecure, Unknown }
 
-/** The page that the browser's screen is around ("page" in "screen-info", PROTOCOL.md section 7). [mobile]: its site was asked for as a phone. */
-data class PageState(val back: Boolean = false, val forward: Boolean = false, val loading: Boolean = false, val secure: String = "", val mobile: Boolean = false) {
+/** The page that the browser's screen is around ("page" in "screen-info", PROTOCOL.md section 7). [mobile]: its site was asked for as a phone.
+ * [away]: the tab is on the computer at a page that can't be shown (the browser's settings, for example), and what is seen here is from before it. */
+data class PageState(val back: Boolean = false, val forward: Boolean = false, val loading: Boolean = false, val secure: String = "", val mobile: Boolean = false,
+                     val away: Boolean = false) {
     /** Is the connection to [url] safe? By what the browser says; an older computer says nothing, and then by the address. */
     fun safety(url: String): Safety = when {
         url.startsWith("http://", ignoreCase = true) || secure.startsWith("insecure") -> Safety.NotSecure
@@ -40,7 +42,7 @@ data class PageState(val back: Boolean = false, val forward: Boolean = false, va
     }
 
     companion object {
-        fun of(o: JSONObject) = PageState(o.optBoolean("back"), o.optBoolean("fwd"), o.optBoolean("load"), o.optString("sec"), o.optBoolean("mobile"))
+        fun of(o: JSONObject) = PageState(o.optBoolean("back"), o.optBoolean("fwd"), o.optBoolean("load"), o.optString("sec"), o.optBoolean("mobile"), o.optBoolean("away"))
     }
 }
 

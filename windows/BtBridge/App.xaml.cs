@@ -50,6 +50,8 @@ public partial class App : Application
         {
             var dlg = new SetPasswordWindow(firstRun: true);
             if (dlg.ShowDialog() != true) { Shutdown(); return; }
+            // Just installed: everything is new, and nothing changed.
+            Core.News.Seen(AppInfo.Version);
         }
         if (Identity.WasReset)
             MessageBox.Show("המפתח של המחשב לא נטען, ולכן נוצר מפתח חדש.\nהמכשירים המוכרים יבקשו את הסיסמה פעם אחת.",
@@ -57,6 +59,7 @@ public partial class App : Application
                 MessageBoxOptions.RtlReading | MessageBoxOptions.RightAlign);
         Core.Start();
         Core.Shared.Start();
+        Core.News.Start();
         try { _clipboard = new ClipboardWatcher(Core); }
         catch (Exception ex) { Log.Write("clipboard watcher: " + ex.Message); }
 
@@ -84,7 +87,12 @@ public partial class App : Application
             _notes?.Refresh();
         });
         // A click on a phone notification opens the list, to answer or open it; any other message opens the main window.
-        _tray.BalloonTipClicked += (_, _) => { if (_noteBalloon) ShowNotes(); else ShowMain(); };
+        _tray.BalloonTipClicked += (_, _) => { if (_noteBalloon) ShowNotes(); else { bool news = _newsBalloon; ShowMain(); if (news) ShowUpdate(); } };
+        Core.News.Found += r => Dispatcher.BeginInvoke(() =>
+        {
+            Balloon(NoticeKind.Updates, $"יצאה גרסה {r.Version}. לחץ כאן כדי לראות מה חדש ולהוריד.");
+            _newsBalloon = true;
+        });
 
         // The extension in the user's everyday browser, if they have it.
         Task.Run(EverydayBrowser.Resume);
@@ -105,7 +113,7 @@ public partial class App : Application
         _ = _main.SendFromShell(files);
     }
 
-    private bool _noteBalloon;
+    private bool _noteBalloon, _newsBalloon;
     private NotesWindow? _notes;
 
     /// <summary>The phone's notifications, with "answer", "open on the phone" and "close".</summary>
@@ -124,7 +132,7 @@ public partial class App : Application
     public void Balloon(NoticeKind kind, string msg, string title = "גשר בלוטוס")
     {
         if (_tray == null || msg.Length == 0 || !Core.Settings.Shows(kind)) return;
-        _noteBalloon = false;
+        _noteBalloon = _newsBalloon = false;
         _tray.BalloonTipTitle = title.Length > 60 ? title[..60] : title;
         _tray.BalloonTipText = msg.Length > 250 ? msg[..250] + "…" : msg;
         _tray.ShowBalloonTip(3000);
@@ -136,6 +144,18 @@ public partial class App : Application
         _main.Show();
         if (_main.WindowState == WindowState.Minimized) _main.WindowState = WindowState.Normal;
         _main.Activate();
+        // The first time after an update, unless it was already seen on the phone.
+        if (Core.News.Unseen() is { Count: > 0 } news)
+        {
+            Core.SawNews();
+            NewsWindow.WhatsNew(news).ShowOver(_main);
+        }
+    }
+
+    /// <summary>A newer version is out: what is new in it, and where to download it.</summary>
+    private void ShowUpdate()
+    {
+        if (Core.News.Newer is { Count: > 0 } newer) NewsWindow.Update(newer).ShowOver(_main!);
     }
 
     public void ExitApp()

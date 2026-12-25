@@ -307,7 +307,12 @@ public sealed class EverydayBrowser
         return r["r"];
     }
 
-    internal void Tell(string what, int tab) => _ = Send(new JsonObject { ["id"] = 0, ["do"] = what, ["tab"] = tab });
+    internal void Tell(string what, int tab, string? url = null)
+    {
+        var o = new JsonObject { ["id"] = 0, ["do"] = what, ["tab"] = tab };
+        if (url != null) o["url"] = url;
+        _ = Send(o);
+    }
 
     private readonly SemaphoreSlim _opening = new(1);
 
@@ -445,12 +450,26 @@ internal sealed class EverydayHost : TabHost
     internal override bool HasTab(string frame) { lock (_gate) return _conns.Values.Any(c => c.Frame == frame); }
     internal override bool IsBorrowed(string id) { lock (_gate) return _borrowed.Contains(id); }
 
+    internal override bool Lend(string id)
+    {
+        if (!int.TryParse(id, out _)) return false;
+        // One that was opened for the phone is never the user's: it closes with the phone.
+        lock (_gate) if (!_conns.ContainsKey(id)) _borrowed.Add(id);
+        return true;
+    }
+
     internal override void CloseTarget(string id)
     {
         bool given = IsBorrowed(id);
         _b.Tell(given ? "detach" : "close", int.Parse(id));
         // The tab stays, but not for the phone.
         if (given) Say("Target.targetDestroyed", new JsonObject { ["targetId"] = id });
+    }
+
+    internal override void Steer(string id, string? url)
+    {
+        // Never a file of this computer.
+        if (url == null || Uri.TryCreate(url, UriKind.Absolute, out var u) && u.Scheme is "http" or "https") _b.Tell("go", int.Parse(id), url);
     }
 
     internal override void Forget(BrowserConn c)
@@ -514,8 +533,18 @@ internal sealed class EverydayHost : TabHost
             case "removed" when known:
                 Say("Target.targetDestroyed", new JsonObject { ["targetId"] = id });
                 break;
-            case "detached" when known:
-                Log.Write("extension: stopped in the browser");
+            case "away" when known:
+                Log.Write("extension: at a page that can't be shown");
+                Say("Tab.away", new JsonObject { ["targetId"] = id });
+                break;
+            case "home" when known:
+                Log.Write("extension: shown again");
+                lock (_gate) if (_conns.TryGetValue(id, out var c) && o["frame"]?.GetValue<string>() is { } frame) c.Frame = frame;
+                Say("Tab.home", new JsonObject { ["targetId"] = id });
+                break;
+            case "detached" when known && !_over:
+                Log.Write($"extension: stopped in the browser ({o["why"]?.GetValue<string>()})");
+                Say("Tab.stopped", new JsonObject());
                 End();
                 break;
         }

@@ -318,6 +318,16 @@ class AndroidStore(val ctx: Context) : Store {
         version.value++
     }
 
+    /** The user saw what is new up to this version, here or on a computer. Empty: not since this is kept. */
+    var newsSeen: String
+        get() = prefs.getString("newsSeen", "") ?: ""
+        set(v) { if (com.btbridge.app.core.AppInfo.compare(v, newsSeen) > 0) prefs.edit().putString("newsSeen", v).apply() }
+
+    /** The last message about a newer version that was shown, as the computer named it. */
+    var newsTold: String
+        get() = prefs.getString("newsTold", "") ?: ""
+        set(v) { prefs.edit().putString("newsTold", v).apply() }
+
     /** The fingerprint of the device that was connected last, to go back to it after an update of the app. */
     var lastDevice: String
         get() = prefs.getString("lastDevice", "") ?: ""

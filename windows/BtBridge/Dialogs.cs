@@ -205,7 +205,7 @@ public sealed class SettingsWindow : DialogBase
         (NoticeKind.Connection, "חיבור", "כשמכשיר התחבר למחשב."),
         (NoticeKind.Control, "שליטה במחשב", "כשהטלפון מתחיל לצפות במסך או לשלוט בתוכנה. גם בלי ההודעה, אפשר לעצור מהתפריט של הסמל ליד השעון."),
         (NoticeKind.Files, "קבצים", "קבצים שהתקבלו, נשלחים או הועתקו."),
-        (NoticeKind.Updates, "עדכונים", "כשהעדכון של הטלפון נשלח."),
+        (NoticeKind.Updates, "עדכונים", "כשיוצאת גרסה חדשה של גשר בלוטוס, וכשהעדכון של הטלפון נשלח. כשזה כבוי, גם לא נבדק אם יצאה גרסה."),
         (NoticeKind.Tips, "טיפים והסברים", "למשל איך להעביר קבצים בכבל, או שהתוכנה ממשיכה לפעול ליד השעון."),
     };
     private readonly Dictionary<NoticeKind, CheckBox> _notices = new();
@@ -440,10 +440,37 @@ public sealed class SettingsWindow : DialogBase
         return p;
     }
 
-    private static StackPanel About()
+    private StackPanel About()
     {
         var p = NewPage("אודות");
         p.Children.Add(Text($"גשר בלוטוס, גרסה {AppInfo.Version}"));
+        var whatsNew = new Button { Content = "מה חדש…", Margin = new Thickness(0, 0, 8, 0) };
+        whatsNew.Click += (_, _) => NewsWindow.WhatsNew(News.Own).ShowOver(this);
+        var check = new Button { Content = "בדוק אם יש גרסה חדשה" };
+        var said = Look.Note("", 6);
+        check.Click += async (_, _) =>
+        {
+            check.IsEnabled = false;
+            said.Text = "בודק…";
+            try
+            {
+                await App.Core.News.UpdateAsync();
+                var newer = App.Core.News.Newer;
+                said.Text = newer.Count > 0 ? $"יצאה גרסה {newer[0].Version}." : "זו הגרסה החדשה ביותר.";
+                if (newer.Count > 0 && IsVisible) NewsWindow.Update(newer).ShowOver(this);
+            }
+            catch (Exception ex)
+            {
+                Log.Write("news: " + ex.Message);
+                said.Text = "אין עכשיו גישה לדף העדכונים. אפשר לנסות שוב אחר כך.";
+            }
+            finally { check.IsEnabled = true; }
+        };
+        var row = new WrapPanel { Margin = new Thickness(0, 10, 0, 0) };
+        row.Children.Add(whatsNew);
+        row.Children.Add(check);
+        p.Children.Add(row);
+        p.Children.Add(said);
         p.Children.Add(Text("ההעתק החי בדפדפן בנוי על rrweb (רישיון MIT, \u200fgithub.com/rrweb-io/rrweb).", top: 8));
         return p;
     }

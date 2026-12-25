@@ -94,6 +94,8 @@ import com.btbridge.app.core.Choices
 import com.btbridge.app.core.CopyState
 import com.btbridge.app.core.DateAsk
 import com.btbridge.app.core.Download
+import com.btbridge.app.core.EverydayTab
+import com.btbridge.app.core.EverydayTabs
 import com.btbridge.app.core.FileAsk
 import com.btbridge.app.core.Found
 import com.btbridge.app.core.Missing
@@ -172,8 +174,15 @@ fun RemoteScreen(s: Session, target: RemoteTarget?, start: String? = null, sides
     var profile by remember { mutableStateOf("auto") }
     var restoreCursor by remember { mutableStateOf(false) }
     val client = remember(s, reopen) { ScreenClient(s) }
+    /** The user's own tab in the everyday browser, that the stream opens with; and all of those that are shown in it. */
+    var pcTab by remember { mutableStateOf(target?.tab) }
+    val taken = remember(client) { mutableSetOf<Int>().apply { pcTab?.let { add(it) } } }
+    /** They are shown themselves, and not copies of their pages. */
+    val takes = target?.tab != null && !target.copy
     /** The stream that ended (or never opened) while this screen stayed. */
     var over by remember { mutableStateOf<ScreenClient?>(null) }
+    /** It ended because it was stopped in the browser on the computer. This comes on its own, before the end or right after it. */
+    var stopped by remember(client) { mutableStateOf(false) }
     var status by remember { mutableStateOf(if (target == null) "מתחבר למסך המחשב…" else "פותח את ${target.title}…") }
     /** The separate browser's page, and how taps reach the program ("uia" / "window"). */
     var pageUrl by remember { mutableStateOf("") }
@@ -265,7 +274,8 @@ fun RemoteScreen(s: Session, target: RemoteTarget?, start: String? = null, sides
     /** Opens the browser again (nothing is behind the picture any more), with this address or its first page. */
     fun openAgain(url: String?) {
         // The user's own tab is still where it was. Its address would load it anew, without what was written in it.
-        openNext = if (target?.tab != null && !target.copy && url == pageUrl) null else url
+        openNext = if (takes && url == pageUrl) null else url
+        if (takes && url == pageUrl) tabs.firstOrNull { it.active }?.id?.toIntOrNull()?.let { if (it in taken) pcTab = it }
         tabs = emptyList()
         version = 0
         bitmap = null
@@ -407,6 +417,8 @@ fun RemoteScreen(s: Session, target: RemoteTarget?, start: String? = null, sides
                     pageUrl = it
                 }
                 ev.optJSONObject("page")?.let { page = PageState.of(it) }
+                if (ev.optBoolean("stopped")) stopped = true
+                ev.optString("untaken").takeIf { it.isNotEmpty() }?.let { Toast.makeText(ctx, it, Toast.LENGTH_LONG).show() }
                 ev.optJSONObject("find")?.let { found = Found.of(it) }
                 ev.optJSONObject("select")?.let { choices = Choices.of(it) }
                 ev.optJSONObject("file")?.let {
@@ -522,7 +534,7 @@ fun RemoteScreen(s: Session, target: RemoteTarget?, start: String? = null, sides
                     }
                     if (target?.pc != null) {
                         put("pc", target.pc)
-                        if (target.tab != null) put("tab", target.tab).put("copy", target.copy)
+                        pcTab?.let { put("tab", it).put("copy", target.copy) }
                     }
                 }
             }
@@ -706,6 +718,43 @@ fun RemoteScreen(s: Session, target: RemoteTarget?, start: String? = null, sides
             val v = keysHolder.view
             if (keyboard && v != null) v.renew(field) else keyboard = true
         }
+    }
+
+    // What else is open in the everyday browser: read again each time that the tabs are shown.
+    var pcTabs by remember { mutableStateOf<List<EverydayTab>?>(null) }
+    var pcError by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(s, tabsOpen) {
+        val pc = target?.pc
+        if (pc == null || !tabsOpen) return@LaunchedEffect
+        pcTabs = null
+        pcError = null
+        try {
+            val all = withContext(Dispatchers.IO) { EverydayTabs.of(s) }
+            pcTabs = all.browsers.firstOrNull { it.id == pc }?.tabs.orEmpty()
+        } catch (e: Exception) {
+            pcError = com.btbridge.app.core.Heb.of(e)
+        }
+    }
+
+    fun pickOnComputer(t: EverydayTab) {
+        tabsOpen = false
+        when {
+            // Its page again, in the background, as the one that is shown now was opened.
+            !takes -> sides?.openComputer(t.url) ?: client.input("tab-new", extra = { put("url", t.url) })
+            over !== client && s.has("pctab") -> { taken += t.id; client.input("tab-take", extra = { put("tab", t.id.toString()) }) }
+            // Nothing is open any more, or an older computer: it can take a tab only when it opens.
+            else -> { openAgain(null); pcTab = t.id }
+        }
+    }
+
+    // What was asked about the page that isn't there any more.
+    LaunchedEffect(page.away) {
+        if (!page.away) return@LaunchedEffect
+        choices = null
+        dateAsk = null
+        fileAsk = null
+        keyboard = false
+        if (finding) closeFind()
     }
 
     LaunchedEffect(refreshing) {
@@ -1245,8 +1294,9 @@ fun RemoteScreen(s: Session, target: RemoteTarget?, start: String? = null, sides
                     }
                 }
 
-                if (status.isNotEmpty()) Column(Modifier.align(Alignment.Center).padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                    Text(status, color = Color.White)
+                if (page.away && over !== client) AwayNote { client.input("back") }
+                else if (status.isNotEmpty()) Column(Modifier.align(Alignment.Center).padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                    Text(if (stopped && over === client) "הצפייה נעצרה בדפדפן שבמחשב." else status, color = Color.White)
                     if (isBrowser && over === client) Row {
                         TextButton(onClick = { openAgain(pageUrl.ifEmpty { null }) }) { Text("פתח שוב") }
                         TextButton(onClick = { leave() }) { Text("סגור") }
@@ -1291,6 +1341,7 @@ fun RemoteScreen(s: Session, target: RemoteTarget?, start: String? = null, sides
             sides?.tabs ?: tabs, sides?.pictures ?: pictures, canAdd = sides?.canAdd() ?: (tabs.size < BrowserTab.MOST),
             onPick = { t -> tabsOpen = false; sides?.pick(t) }, onCloseTab = { t -> sides?.close(t) },
             onNew = { tabsOpen = false; act(BrowserAction.NEW_TAB) }, onDone = { tabsOpen = false },
+            others = if (target?.pc == null) null else OtherTabs(pcTabs?.filter { t -> tabs.none { it.id == t.id.toString() } }, pcError, takes) { pickOnComputer(it) },
         )
         if (info) PageInfoDialog(pageUrl, pageTitle, page) { info = false }
         homeSite?.let { (at, name) -> HomeSiteDialog(s, s.peerFp, at, name, there = true) { homeSite = null } }
