@@ -46,6 +46,14 @@ public partial class App : Application
 
         Core = new Bridge();
         Look.Start(Core.Settings.Theme);
+        // The whole name: "Startup" alone is an event of Application here.
+        Core.StartsWithWindows = (() => global::BtBridge.Startup.Enabled, on => global::BtBridge.Startup.Enabled = on);
+        // From the settings window, or from a phone (then on a worker thread).
+        Core.SettingsApplied += were => Dispatcher.BeginInvoke(() =>
+        {
+            Look.Apply(Core.Settings.Theme);
+            if (were.SendToMenu != Core.Settings.SendToMenu) ShellSend.Sync(Core.Settings.SendToMenu);
+        });
         if (!Core.Settings.HasPassword)
         {
             var dlg = new SetPasswordWindow(firstRun: true);

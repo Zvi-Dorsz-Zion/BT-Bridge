@@ -186,11 +186,7 @@ public sealed class SettingsWindow : DialogBase
     private readonly TextBox _name = new();
     private readonly TextBox _dir = new() { FlowDirection = FlowDirection.LeftToRight };
     private readonly ComboBox _cleanup = new() { MinWidth = 120, HorizontalAlignment = HorizontalAlignment.Left };
-    private static readonly (int Hours, string Label)[] CleanupChoices =
-        { (1, "שעה"), (6, "6 שעות"), (24, "יום"), (24 * 7, "שבוע") };
     private readonly ComboBox _look = new() { MinWidth = 160, HorizontalAlignment = HorizontalAlignment.Left };
-    private static readonly (string Value, string Label)[] LookChoices =
-        { ("auto", "כמו בווינדוס"), ("light", "בהיר"), ("dark", "כהה") };
     private readonly CheckBox _tray = Check("כשסוגרים את החלון, להמשיך לפעול ליד השעון");
     private readonly CheckBox _startup = Check("להפעיל יחד עם המחשב (מוסתר ליד השעון)");
     private readonly CheckBox _reconnect = Check("להתחבר לבד למכשירים מוכרים כשהם בטווח");
@@ -199,26 +195,25 @@ public sealed class SettingsWindow : DialogBase
     private readonly CheckBox _direct = Check("רשת ישירה, כשאין רשת משותפת");
     private readonly CheckBox _clip = Check("לוח הדבקה משותף");
     private readonly CheckBox _notif = Check("התראות שמופיעות בטלפון");
-    /// <summary>The kinds of messages that can be turned off.</summary>
-    private static readonly (NoticeKind Kind, string Label, string Detail)[] NoticeChoices =
-    {
-        (NoticeKind.Connection, "חיבור", "כשמכשיר התחבר למחשב."),
-        (NoticeKind.Control, "שליטה במחשב", "כשהטלפון מתחיל לצפות במסך או לשלוט בתוכנה. גם בלי ההודעה, אפשר לעצור מהתפריט של הסמל ליד השעון."),
-        (NoticeKind.Files, "קבצים", "קבצים שהתקבלו, נשלחים או הועתקו."),
-        (NoticeKind.Updates, "עדכונים", "כשיוצאת גרסה חדשה של גשר בלוטוס, וכשהעדכון של הטלפון נשלח. כשזה כבוי, גם לא נבדק אם יצאה גרסה."),
-        (NoticeKind.Tips, "טיפים והסברים", "למשל איך להעביר קבצים בכבל, או שהתוכנה ממשיכה לפעול ליד השעון."),
-    };
     private readonly Dictionary<NoticeKind, CheckBox> _notices = new();
     private readonly CheckBox _sendTo = Check("\"גשר בלוטוס\" בתפריט \"שלח אל\" של ווינדוס");
     private readonly ComboBox _siteList = new() { MinWidth = 220, HorizontalAlignment = HorizontalAlignment.Left, Margin = new Thickness(0, 8, 0, 0) };
-    private static readonly (string Value, string Label)[] SiteListChoices =
-        { ("auto", "להתעדכן לבד, פעם ביום"), ("manual", "להתעדכן רק כשלוחצים כאן"), ("off", "לא להשתמש ברשימה") };
     private readonly ListBox _trusted = new() { Height = 150, DisplayMemberPath = "Label" };
 
     private readonly ListBox _pages = new() { Width = 170, BorderThickness = new Thickness(0), Padding = new Thickness(8) };
     private readonly ContentControl _page = new() { Focusable = false };
 
     private sealed record TrustedRow(string Fp, string Label);
+
+    /// <summary>What the window shows. A phone may change settings while it is open, so "save" writes only what was changed in it.</summary>
+    private sealed record Shown(string Name, string Dir, bool Tray, int Cleanup, bool Reconnect, bool WifiOnly, bool Control, bool Direct, bool Clip,
+        bool Notifications, bool SendTo, int SiteList, int Look, bool Startup);
+    private readonly Shown _opened;
+    private readonly Dictionary<NoticeKind, bool> _openedNotices;
+
+    private Shown Read() => new(_name.Text.Trim(), _dir.Text.Trim(), _tray.IsChecked == true, _cleanup.SelectedIndex, _reconnect.IsChecked == true,
+        _wifiOnly.IsChecked == true, _control.IsChecked == true, _direct.IsChecked == true, _clip.IsChecked == true, _notif.IsChecked == true,
+        _sendTo.IsChecked == true, _siteList.SelectedIndex, _look.SelectedIndex, _startup.IsChecked == true);
 
     private static CheckBox Check(string text) => new() { Content = text, Margin = new Thickness(0, 12, 0, 0) };
 
@@ -239,6 +234,7 @@ public sealed class SettingsWindow : DialogBase
         Page("הודעות", "\uEA8F", Notices());
         Page("דפדפן", "\uE774", Browser());
         Page("מכשירים מוכרים", "\uE8EA", Devices());
+        Page("הגדרות הטלפון", "\uE90F", Phone());
         Page("אודות", "\uE946", About());
         _pages.SelectionChanged += (_, _) => _page.Content = (_pages.SelectedItem as ListBoxItem)?.Tag;
         _pages.SelectedIndex = 0;
@@ -251,6 +247,8 @@ public sealed class SettingsWindow : DialogBase
         Body.Children.Clear();
         Fill(root);
         LoadTrusted();
+        _opened = Read();
+        _openedNotices = _notices.ToDictionary(n => n.Key, n => n.Value.IsChecked == true);
     }
 
     /// <summary>The first subject, where typing begins.</summary>
@@ -304,14 +302,14 @@ public sealed class SettingsWindow : DialogBase
         p.Children.Add(dirRow);
 
         p.Children.Add(Text("קבצים שנפתחו רק לצפייה או הועתקו ללוח יימחקו אחרי", top: 12));
-        foreach (var c in CleanupChoices) _cleanup.Items.Add(c.Label);
-        _cleanup.SelectedIndex = Math.Max(0, Array.FindIndex(CleanupChoices, c => c.Hours == st.ViewCleanupHours));
+        foreach (var c in OwnSettings.Cleanup) _cleanup.Items.Add(c.Label);
+        _cleanup.SelectedIndex = Math.Max(0, Array.FindIndex(OwnSettings.Cleanup, c => c.Hours == st.ViewCleanupHours));
         p.Children.Add(_cleanup);
         p.Children.Add(Look.Note("קבצים שהורדת בכפתור \"הורד\" נשמרים בתיקיית ההורדות ולא נמחקים."));
 
         p.Children.Add(Text("צבעי התוכנה", top: 12));
-        foreach (var c in LookChoices) _look.Items.Add(c.Label);
-        _look.SelectedIndex = Math.Max(0, Array.FindIndex(LookChoices, c => c.Value == st.Theme));
+        foreach (var c in OwnSettings.Looks) _look.Items.Add(c.Label);
+        _look.SelectedIndex = Math.Max(0, Array.FindIndex(OwnSettings.Looks, c => c.Value == st.Theme));
         p.Children.Add(_look);
 
         _tray.IsChecked = st.CloseToTray;
@@ -363,7 +361,7 @@ public sealed class SettingsWindow : DialogBase
         var st = App.Core.Settings;
         var p = NewPage("הודעות");
         p.Children.Add(Look.Note("מה להציג ליד השעון. הודעות על תקלות ובקשות סיסמה מוצגות תמיד.", 0));
-        foreach (var (kind, label, detail) in NoticeChoices)
+        foreach (var (kind, label, detail) in OwnSettings.Notices)
         {
             var c = Check(label);
             c.IsChecked = st.Shows(kind);
@@ -394,8 +392,8 @@ public sealed class SettingsWindow : DialogBase
 
         p.Children.Add(Text("רשימת האתרים המשותפת", bold: true, top: 18));
         p.Children.Add(Look.Note("איך כדאי לפתוח אתרים מסוימים בטלפון, לפי מה שמשתמשים אחרים בחרו. מה שבחרת בעצמך לאתר תמיד קודם לה.", 0));
-        foreach (var c in SiteListChoices) _siteList.Items.Add(c.Label);
-        _siteList.SelectedIndex = Math.Max(0, Array.FindIndex(SiteListChoices, c => c.Value == App.Core.Settings.SiteListMode));
+        foreach (var c in OwnSettings.SiteList) _siteList.Items.Add(c.Label);
+        _siteList.SelectedIndex = Math.Max(0, Array.FindIndex(OwnSettings.SiteList, c => c.Value == App.Core.Settings.SiteListMode));
         p.Children.Add(_siteList);
         var shared = App.Core.Shared;
         string Now() => (shared.Count switch { 0 => "אין עדיין אתרים ברשימה", 1 => "אתר אחד ברשימה", var n => $"{n} אתרים ברשימה" })
@@ -437,6 +435,13 @@ public sealed class SettingsWindow : DialogBase
         p.Children.Add(forget);
         p.Children.Add(Text("טביעת האצבע של המחשב הזה", bold: true, top: 16));
         p.Children.Add(Text(Crypto.FingerprintDigits(App.Core.Me.Fp)));
+        return p;
+    }
+
+    private static StackPanel Phone()
+    {
+        var p = NewPage("הגדרות הטלפון");
+        p.Children.Add(new DeviceSettingsPanel());
         return p;
     }
 
@@ -489,38 +494,26 @@ public sealed class SettingsWindow : DialogBase
         catch { dirOk = false; }
         if (!dirOk) { _pages.SelectedIndex = 0; ShowError("תיקיית הקבצים שמתקבלים צריכה להיות נתיב מלא, שמתחיל באות של כונן. אפשר לבחור אותה בכפתור \"בחר…\"."); return false; }
         var st = App.Core.Settings;
-        st.DeviceName = _name.Text.Trim();
-        st.DownloadDir = _dir.Text.Trim();
-        st.CloseToTray = _tray.IsChecked == true;
-        st.ViewCleanupHours = CleanupChoices[Math.Max(0, _cleanup.SelectedIndex)].Hours;
-        st.AutoReconnect = _reconnect.IsChecked == true;
-        st.WifiOnly = _wifiOnly.IsChecked == true;
-        st.AllowControl = _control.IsChecked == true;
-        st.DirectMode = _direct.IsChecked == true ? "auto" : "off";
-        st.ShareClipboard = _clip.IsChecked == true;
-        st.ShowPhoneNotifications = _notif.IsChecked == true;
-        foreach (var (kind, c) in _notices) st.SetShows(kind, c.IsChecked == true);
-        bool sendToChanged = st.SendToMenu != (_sendTo.IsChecked == true);
-        st.SendToMenu = _sendTo.IsChecked == true;
-        var siteList = SiteListChoices[Math.Max(0, _siteList.SelectedIndex)].Value;
-        bool siteListChanged = st.SiteListMode != siteList;
-        st.SiteListMode = siteList;
-        st.Theme = LookChoices[Math.Max(0, _look.SelectedIndex)].Value;
+        var were = App.Core.SettingsNow();
+        var (now, old) = (Read(), _opened);
+        if (now.Name != old.Name) st.DeviceName = now.Name;
+        if (now.Dir != old.Dir) st.DownloadDir = now.Dir;
+        if (now.Tray != old.Tray) st.CloseToTray = now.Tray;
+        if (now.Cleanup != old.Cleanup) st.ViewCleanupHours = OwnSettings.Cleanup[Math.Max(0, now.Cleanup)].Hours;
+        if (now.Reconnect != old.Reconnect) st.AutoReconnect = now.Reconnect;
+        if (now.WifiOnly != old.WifiOnly) st.WifiOnly = now.WifiOnly;
+        if (now.Control != old.Control) st.AllowControl = now.Control;
+        if (now.Direct != old.Direct) st.DirectMode = now.Direct ? "auto" : "off";
+        if (now.Clip != old.Clip) st.ShareClipboard = now.Clip;
+        if (now.Notifications != old.Notifications) st.ShowPhoneNotifications = now.Notifications;
+        foreach (var (kind, c) in _notices) if (c.IsChecked == true != _openedNotices[kind]) st.SetShows(kind, c.IsChecked == true);
+        if (now.SendTo != old.SendTo) st.SendToMenu = now.SendTo;
+        if (now.SiteList != old.SiteList) st.SiteListMode = OwnSettings.SiteList[Math.Max(0, now.SiteList)].Value;
+        if (now.Look != old.Look) st.Theme = OwnSettings.Looks[Math.Max(0, now.Look)].Value;
         st.Save();
-        Look.Apply(st.Theme);
-        App.Core.ApplyWifiOnly();
-        if (siteListChanged) App.Core.Shared.Refresh();
-        if (sendToChanged) ShellSend.Sync(st.SendToMenu);
-        if (!st.AllowControl)
-        {
-            ScreenSource.StopAll();
-            foreach (var s in App.Core.Sessions)
-            {
-                s.Net?.StopAll(tell: true);
-                s.Apps.StopAll("השליטה במחשב הזה כבויה בהגדרות של גשר בלוטוס במחשב");
-            }
-        }
-        try { Startup.Enabled = _startup.IsChecked == true; }
+        App.Core.ApplySettings(were);
+        // Written also when it didn't change: the program may be in another place than the last time.
+        try { Startup.Enabled = now.Startup != old.Startup ? now.Startup : Startup.Enabled; }
         catch (Exception ex) { ShowError("לא הצלחתי לשנות את ההפעלה עם המחשב: " + Heb.Of(ex)); return false; }
         return true;
     }

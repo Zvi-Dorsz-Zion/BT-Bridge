@@ -98,7 +98,7 @@ class BridgeService : Service() {
         }
         scope.launch {
             var n = 100
-            b.notices.collect { m -> runCatching { nm.notify(n++, event(m.channel, m.text, openApp())) } }
+            b.notices.collect { m -> runCatching { nm.notify(m.id ?: n++, event(m.channel, m.text, openApp())) } }
         }
         scope.launch {
             var n = 1000

@@ -239,6 +239,20 @@ try
     await Task.Delay(500);
     sc.Close();
 
+    // The settings of the phone: it describes them, and one is changed.
+    Check(s.Has("settings"), "settings offered");
+    async Task<List<Setting>> PhoneSettings() =>
+        DeviceSettings.Parse(await s.RequestAsync(new System.Text.Json.Nodes.JsonObject { ["op"] = "settings-get" })).SelectMany(g => g.Items).ToList();
+    async Task SetThere(string id, object value) =>
+        await s.RequestAsync(new System.Text.Json.Nodes.JsonObject { ["op"] = "settings-set", ["id"] = id, ["value"] = DeviceSettings.Node(value) });
+    var shown = await PhoneSettings();
+    Check(shown.Count == 2 && shown[0] is { Id: "clipboard", Kind: DeviceSettings.Switch, Value: true } && shown[1] is { Kind: DeviceSettings.Info, Value: false }, "settings of the phone");
+    await SetThere("clipboard", false);
+    Check((await PhoneSettings())[0].Value is false, "setting changed");
+    try { await SetThere("clipboard", "no"); throw new Exception("bad value accepted"); }
+    catch (RemoteException ex) when (ex.Code == "bad") { }
+    Console.WriteLine("SETTINGS ok");
+
     // The log of the other side, for troubleshooting.
     var log = await s.RequestAsync(new System.Text.Json.Nodes.JsonObject { ["op"] = "log" });
     Check(log["text"] != null, "log");

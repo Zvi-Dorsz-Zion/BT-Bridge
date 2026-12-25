@@ -953,6 +953,7 @@ enum class SettingsPage(val title: String, val detail: String, val icon: ImageVe
     BROWSER("דפדפן וקישורים", "איך דפים מוצגים, ופתיחת קישורים דרך המחשב", Icons.Filled.Language),
     PERMISSIONS("הרשאות", "מה מאושר בטלפון, ולמה צריך אותו", Icons.Filled.VerifiedUser),
     DEVICES("מכשירים מוכרים", "מי מתחבר בלי סיסמה", Icons.Filled.Devices),
+    COMPUTER("הגדרות המחשב", "שינוי ההגדרות של התוכנה שבמחשב, מכאן", Icons.Filled.Computer),
     APPS("אפליקציות דרך הגשר", "גשר צ'אט, גשר מייל וחשבון גוגל", Icons.Filled.Apps),
     ABOUT("אודות", "גרסה, טביעת אצבע ורישיונות", Icons.Filled.Info),
 }
@@ -964,7 +965,9 @@ private fun SettingsScreen(resumed: Int, start: SettingsPage?, onBack: () -> Uni
     val b = App.bridge
     val ctx = LocalContext.current
     val v by b.store.version.collectAsState()
-    var name by remember { mutableStateOf(b.store.deviceName) }
+    // A computer may change the name while this is open.
+    val savedName = v.let { b.store.deviceName }
+    var name by remember(savedName) { mutableStateOf(savedName) }
     var changingPw by remember { mutableStateOf(false) }
     val perms = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { }
     // When Android no longer shows the question (refused before), the app's notification settings open instead.
@@ -1068,7 +1071,6 @@ private fun SettingsScreen(resumed: Int, start: SettingsPage?, onBack: () -> Uni
                         OutlinedTextField(name, { name = it }, label = { Text("שם הטלפון (כפי שיופיע במחשב)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
                         Button(enabled = name.isNotBlank() && name != b.store.deviceName, onClick = { b.store.setDeviceName(name.trim()) }) { Text("שמור שם") }
                         var cleanupMenu by remember { mutableStateOf(false) }
-                        val cleanupChoices = listOf(1 to "שעה", 6 to "6 שעות", 24 to "יום", 24 * 7 to "שבוע")
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Column(Modifier.weight(1f)) {
                                 Text("מחיקת קבצים שנפתחו רק לצפייה")
@@ -1076,10 +1078,10 @@ private fun SettingsScreen(resumed: Int, start: SettingsPage?, onBack: () -> Uni
                             }
                             Box {
                                 TextButton(onClick = { cleanupMenu = true }) {
-                                    Text("אחרי " + (cleanupChoices.firstOrNull { it.first == b.store.viewCleanupHours }?.second ?: "שעה"))
+                                    Text("אחרי " + (viewCleanupChoices.firstOrNull { it.first == b.store.viewCleanupHours }?.second ?: "שעה"))
                                 }
                                 androidx.compose.material3.DropdownMenu(cleanupMenu, { cleanupMenu = false }) {
-                                    cleanupChoices.forEach { (h, label) ->
+                                    viewCleanupChoices.forEach { (h, label) ->
                                         androidx.compose.material3.DropdownMenuItem(text = { Text(label) }, onClick = { cleanupMenu = false; b.store.viewCleanupHours = h })
                                     }
                                 }
@@ -1212,6 +1214,7 @@ private fun SettingsScreen(resumed: Int, start: SettingsPage?, onBack: () -> Uni
                             }
                         }
                     }
+                    SettingsPage.COMPUTER -> ComputerSettings()
                     SettingsPage.ABOUT -> {
                         Text("טביעת האצבע של הטלפון: ${com.btbridge.app.core.Crypto.fingerprintDigits(b.me.fp)}", style = MaterialTheme.typography.bodySmall)
                         Text("גרסה ${com.btbridge.app.core.AppInfo.version}", style = MaterialTheme.typography.bodySmall)

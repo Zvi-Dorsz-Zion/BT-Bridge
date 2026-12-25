@@ -120,6 +120,53 @@ public sealed class Bridge : IRequestHandler
 
     private Timer? _cleanup;
 
+    // ---------------------------------------------------------------- settings
+
+    /// <summary>Whether this program starts with Windows. Set by the UI; null in tests, which must not touch it.</summary>
+    public (Func<bool> Get, Action<bool> Set)? StartsWithWindows { get; set; }
+
+    /// <summary>The settings that do something only when they change, as they were before it.</summary>
+    public sealed record SettingsWere(bool SendToMenu, string SiteListMode);
+    public SettingsWere SettingsNow() => new(Settings.SendToMenu, Settings.SiteListMode);
+
+    /// <summary>For what belongs to the windows: the colors, and the "Send to" menu. May be raised on a worker thread.</summary>
+    public event Action<SettingsWere>? SettingsApplied;
+
+    /// <summary>After the settings were changed and saved, in the settings window or from a phone: makes them work now.</summary>
+    public void ApplySettings(SettingsWere were)
+    {
+        SettingsApplied?.Invoke(were);
+        ApplyWifiOnly();
+        if (were.SiteListMode != Settings.SiteListMode) Shared.Refresh();
+        if (Settings.AllowControl) return;
+        ScreenSource.StopAll();
+        foreach (var s in Sessions)
+        {
+            s.Net?.StopAll(tell: true);
+            s.Apps.StopAll("השליטה במחשב הזה כבויה בהגדרות של גשר בלוטוס במחשב");
+        }
+    }
+
+    private readonly object _setting = new();
+
+    /// <summary>"settings-set" (PROTOCOL.md section 4): the other device changes one setting here.</summary>
+    private JsonObject ChangeSetting(Session s, JsonObject req)
+    {
+        lock (_setting)
+        {
+            var were = SettingsNow();
+            // Turning off this very kind of message doesn't hide that it was turned off.
+            var kind = Settings.Shows(NoticeKind.Control) ? NoticeKind.Always : NoticeKind.Control;
+            var (what, changed) = DeviceSettings.Change(OwnSettings.Of(this), req["id"]?.GetValue<string>() ?? "", req["value"]);
+            if (!changed) return new JsonObject { ["ok"] = true };
+            Settings.Save();
+            ApplySettings(were);
+            Log.Write($"settings: {what.Id} was changed from {s.PeerName}");
+            Notice?.Invoke(kind, $"{DisplayName(s)} שינה כאן הגדרה: {what.Title}");
+            return new JsonObject { ["ok"] = true };
+        }
+    }
+
     /// <summary>Devices (by fingerprint) that the user disconnected, here or there: not connected by themselves until the next connection.</summary>
     private readonly ConcurrentDictionary<string, bool> _held = new();
     /// <summary>Phones that are installing an update now, and until when (Environment.TickCount64): tried every few seconds.</summary>
@@ -676,6 +723,14 @@ public sealed class Bridge : IRequestHandler
                 Notice?.Invoke(NoticeKind.Control, $"נפתח כאן, לבקשת {DisplayName(s)}: {name}");
                 return new JsonObject { ["ok"] = true };
             }
+            case "settings-get":
+                if (!Settings.AllowControl)
+                    throw new RemoteException("denied", "השליטה במחשב הזה כבויה בהגדרות של גשר בלוטוס במחשב");
+                return DeviceSettings.Json(OwnSettings.Of(this));
+            case "settings-set":
+                if (!Settings.AllowControl)
+                    throw new RemoteException("denied", "השליטה במחשב הזה כבויה בהגדרות של גשר בלוטוס במחשב");
+                return ChangeSetting(s, req);
             case "sites":
                 return SiteWays.Handle(Settings, Shared, s.PeerFp, req);
             case "direct":

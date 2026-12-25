@@ -105,6 +105,12 @@ class InteropTest {
         val received = CopyOnWriteArrayList<File>()
         val inputs = CopyOnWriteArrayList<String>()
         val clips = CopyOnWriteArrayList<String>()
+        /** Like the app: settings that the computer may change. */
+        @Volatile var shared = true
+        private fun settings() = listOf(SettingGroup("שיתוף", listOf(
+            Setting("clipboard", "לוח", DeviceSettings.SWITCH, shared, set = { shared = it as Boolean }),
+            Setting("", "הרשאה", DeviceSettings.INFO, false),
+        )))
         val files = FileService({ store.deviceName }, "android", File("."), { emptyList() }, { inbox }, { _, f, _ -> received += f })
         val wifi = WifiLinks({ sessions.filter { !it.closed } }, ::ips, WifiLinks::plainConnect, 0, ::hello).also { it.start() }
 
@@ -136,6 +142,11 @@ class InteropTest {
 
         override fun handle(s: Session, id: Int, req: JSONObject): JSONObject? {
             if (req.str("op") == "log") return JSONObject().put("ok", true).put("text", "יומן בדיקה")
+            if (req.str("op") == "settings-get") return DeviceSettings.json(settings())
+            if (req.str("op") == "settings-set") {
+                DeviceSettings.change(settings(), req.str("id") ?: "", req.opt("value"))
+                return JSONObject().put("ok", true)
+            }
             if (req.str("op") != "screen-open") return files.handle(s, id, req)
             val src = ScreenSource(s, id, FakePhoneScreen(), { ev, x, y, x2, y2 -> inputs += "${ev.str("t")} $x $y $x2 $y2" }, JvmCodec, req)
             s.reply(id, JSONObject().put("ok", true).put("kind", "android").put("monitors", org.json.JSONArray()))
@@ -219,6 +230,7 @@ class InteropTest {
         assertTrue("resumed download", out.contains("RESUME-DOWNLOAD ok"))
         assertTrue("search from windows", out.contains("SEARCH ok"))
         assertTrue("clip from windows: ${node.clips}", node.clips.contains("מהמחשב"))
+        assertTrue("settings from windows", out.contains("SETTINGS ok") && !node.shared)
 
         // "Send to device" from Windows landed in the phone's inbox, and "../" was refused.
         val got = File(File(node.inbox, "תת"), "מחשב.bin")
@@ -647,6 +659,34 @@ class InteropTest {
             val list = sites { put("list", "") }.getJSONObject("list")
             assertTrue(list.getString("tag").isNotEmpty() && list.has("sites"))
             assertTrue(!sites { put("list", list.getString("tag")) }.has("list"))
+
+            // The settings of the computer: it describes them itself. What must not be changed from here isn't among them.
+            assertTrue("caps ${s.peerCaps}", s.has("settings"))
+            fun settings() = DeviceSettings.parse(s.request(JSONObject().put("op", "settings-get"))).flatMap { it.items }.associateBy { it.id }
+            fun set(id: String, value: Any) = s.request(JSONObject().put("op", "settings-set").put("id", id).put("value", value))
+            val before = settings()
+            assertTrue("${before.keys}", before.keys.containsAll(listOf("name", "downloads", "theme", "wifionly", "clipboard", "notice-files", "sitelist")))
+            // "startup" needs the real program, and is left out in this test: it would write to the registry.
+            assertTrue("${before.keys}", before.keys.none { it.contains("password") || it.contains("control") && it != "notice-control" || it == "startup" })
+            assertEquals("מחשב-בדיקה", before["name"]!!.value)
+            assertTrue(before["wifionly"]!!.ask.isNotEmpty() && before["downloads"]!!.ltr)
+            set("theme", "dark"); set("clipboard", false); set("notice-files", false); set("name", "שם חדש"); set("cleanup", "24")
+            val after = settings()
+            assertEquals(listOf<Any>("dark", false, false, "שם חדש", "24"), listOf("theme", "clipboard", "notice-files", "name", "cleanup").map { after[it]!!.value })
+            assertEquals("bad", code { set("theme", "pink") })
+            assertEquals("bad", code { set("downloads", "relative\\folder") })
+            assertEquals("bad", code { set("downloads", File(dir, "אין כזו").path) })
+            assertEquals("unsupported", code { set("allowcontrol", true) })
+            assertEquals(before["downloads"]!!.value, settings()["downloads"]!!.value)
+            set("clipboard", true); set("name", "מחשב-בדיקה")
+            // With "let known devices control" off, they aren't even shown.
+            win.write("NET-OFF\n"); win.flush()
+            repeat(50) { if (winOut.none { it == "NET-OFF-DONE" }) Thread.sleep(50) }
+            assertEquals("denied", code { settings() })
+            assertEquals("denied", code { set("theme", "light") })
+            win.write("NET-ON\n"); win.flush()
+            repeat(50) { if (winOut.none { it == "NET-ON-DONE" }) Thread.sleep(50) }
+            assertEquals("dark", settings()["theme"]!!.value)
 
             // Session still healthy after all that.
             assertTrue(RemoteFs.list(s, dir.path).items.isNotEmpty())

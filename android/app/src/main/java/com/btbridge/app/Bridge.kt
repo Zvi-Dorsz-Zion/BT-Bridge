@@ -136,7 +136,7 @@ class Bridge(private val ctx: Context) : RequestHandler {
     /** Bumped while transfers run, so the UI redraws progress. */
     val tick = MutableStateFlow(0L)
     /** A message for the user. [channel] is one of the channels in [App]. */
-    class Notice(val channel: String, val text: String)
+    class Notice(val channel: String, val text: String, /** Takes the place of the one before with the same number. */ val id: Int? = null)
     val notices = MutableSharedFlow<Notice>(extraBufferCapacity = 8)
     private fun say(channel: String, text: String) { notices.tryEmit(Notice(channel, text)) }
     /** A newer version is out, says a computer. [key] is another one for each time that the user should be told. */
@@ -368,6 +368,22 @@ class Bridge(private val ctx: Context) : RequestHandler {
         toOpen.tryEmit(ToOpen(f, displayName(s)))
         return ok.put("asked", true)
     }
+
+    // ------------------------------------------------------------------ settings, from the computer
+
+    /** "settings-get" and "settings-set" (PROTOCOL.md section 4): the computer shows the settings of this phone, and changes them. */
+    private fun settings(s: Session, req: JSONObject): JSONObject {
+        if (!store.allowControl) throw RemoteException("denied", "השליטה בטלפון כבויה בהגדרות של גשר בלוטוס בטלפון")
+        if (req.str("op") == "settings-get") return com.btbridge.app.core.DeviceSettings.json(ownSettings(this, ctx))
+        synchronized(settingsLock) {
+            com.btbridge.app.core.DeviceSettings.change(ownSettings(this, ctx), req.str("id") ?: "", req.opt("value"))?.let {
+                Log.w("settings: ${it.id} was changed from ${s.peerName}")
+                notices.tryEmit(Notice(App.CHANNEL_CONTROL, "${displayName(s)} שינה כאן הגדרה: ${it.title}", id = 12))
+            }
+        }
+        return JSONObject().put("ok", true)
+    }
+    private val settingsLock = Any()
 
     // ------------------------------------------------------------------ clipboard, notifications, battery
 
@@ -804,6 +820,7 @@ class Bridge(private val ctx: Context) : RequestHandler {
         // The computer opens an app on the phone, and acts on the phone's notifications (PROTOCOL.md section 4).
         "apps" -> JSONObject().put("ok", true).put("items", PhoneApps.list(ctx))
         "launch" -> { PhoneApps.launch(ctx, req.str("pkg") ?: ""); JSONObject().put("ok", true) }
+        "settings-get", "settings-set" -> settings(s, req)
         "open" -> openHere(s, req.str("path") ?: throw RemoteException("bad", "חסר שדה: path"))
         "notif-reply", "notif-open", "notif-dismiss" -> {
             val key = req.str("key") ?: ""

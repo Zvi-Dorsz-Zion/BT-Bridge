@@ -57,7 +57,7 @@ import java.io.File
 
 // Sites with a way of their own (core/SiteWays.kt): choosing one from the browser, and the list of them in the settings.
 
-private fun wayName(w: BrowserWay) = when (w) {
+fun wayName(w: BrowserWay) = when (w) {
     BrowserWay.AUTO -> "אוטומטי"
     BrowserWay.LIVE -> "העתק חי"
     BrowserWay.PICTURE -> "תמונה"
