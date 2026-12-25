@@ -698,6 +698,18 @@ public sealed class Bridge : IRequestHandler
                 if (op == "word-do") return await WordDoc.DoAsync(h, req);
                 return await WordDoc.ReadAsync(h, req["at"]?.GetValue<int>() ?? 0, req["n"]?.GetValue<int>() ?? 40, req["have"]?.GetValue<string>(), req["first"]?.GetValue<bool>() == true);
             }
+            case "chat" or "chat-list" or "chat-do":
+            {
+                if (!Settings.AllowControl)
+                    throw new RemoteException("denied", "השליטה במחשב הזה כבויה בהגדרות של גשר בלוטוס במחשב");
+                var h = new IntPtr(req["h"]?.GetValue<long>() ?? 0);
+                return req["op"]!.GetValue<string>() switch
+                {
+                    "chat-list" => await ClaudeChat.ListAsync(h),
+                    "chat-do" => await ClaudeChat.DoAsync(h, req),
+                    _ => await ClaudeChat.ReadAsync(h, req["have"]?.GetValue<string>(), req["first"]?.GetValue<bool>() == true),
+                };
+            }
             case "pc-tabs":
                 if (!Settings.AllowControl)
                     throw new RemoteException("denied", "השליטה במחשב הזה כבויה בהגדרות של גשר בלוטוס במחשב");

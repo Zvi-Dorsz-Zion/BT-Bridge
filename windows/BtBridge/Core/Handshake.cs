@@ -75,6 +75,8 @@ public static class Handshake
         "outline",
         // 0.16: a document that is open in Word, to read and to change ("word", "word-do", "word-find").
         "word",
+        // 0.16: the conversation in the Claude program, to read and to write in ("chat", "chat-list", "chat-do").
+        "chat",
         // 0.10: apps on the phone that work through the bridge ("app-open", "app-fetch", the APP record), and signing in to the
         // account in a window that is opened from the phone ("account", "account-window").
         "app",

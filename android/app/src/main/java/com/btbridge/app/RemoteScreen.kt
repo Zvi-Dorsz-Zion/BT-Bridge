@@ -138,6 +138,8 @@ data class RemoteTarget(val title: String, val window: Long? = null, val browser
                         val pc: String? = null, val tab: Int? = null, val copy: Boolean = false) {
     /** Word: a document that is open in it has a screen of its own (WordScreen.kt). */
     val isWord: Boolean get() = window != null && app.lowercase() == "winword"
+    /** The Claude program: the conversation in it has a screen of its own (ClaudeScreen.kt). */
+    val isClaude: Boolean get() = window != null && app.lowercase() == "claude"
     /** The window is of a browser that people use: its page can also open in the separate one. */
     val isWebWindow: Boolean get() = window != null && app.lowercase() in setOf("chrome", "msedge", "firefox", "brave", "vivaldi", "opera")
 }

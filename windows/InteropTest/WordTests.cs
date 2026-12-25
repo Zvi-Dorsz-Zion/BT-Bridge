@@ -45,7 +45,7 @@ static class WordTests
         Check("WORD-SPLIT", s.SequenceEqual(new[] { "א", "ב", "ג", "", "ד" }), string.Join("|", s));
         bool Stale(string[] t, int at, string of) { try { WordDoc.Place(t, at, WordDoc.Mark(of)); return false; } catch (RemoteException ex) { return ex.Code == "stale"; } }
         Check("WORD-PLACE", WordDoc.Place(s, 1, WordDoc.Mark("ב")) == 1 && WordDoc.Place(s, 0, WordDoc.Mark("ד")) == 4 && Stale(s, 0, "ה") && Stale(new[] { "x", "x", "y" }, 2, "x"));
-        if (path == null) return fails;
+        if (path == null) return fails == 0 ? 0 : 1;
 
         // ---- a document that is open in Word
         var h = new IntPtr((await WordDoc.FindAsync(path))["h"]!.GetValue<long>());
@@ -107,6 +107,6 @@ static class WordTests
         Check("LIVE-UNDO", (await Page())["items"]!.ToJsonString() == before["items"]!.ToJsonString(), "not as before");
         // An alignment to the side may need two, when the document isn't in front of Word's others.
         Console.WriteLine($"{steps} changes, {undone} steps back");
-        return fails;
+        return fails == 0 ? 0 : 1;
     }
 }

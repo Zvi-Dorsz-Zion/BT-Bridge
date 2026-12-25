@@ -383,7 +383,7 @@ class Session(hr: HandshakeResult, val peerAddress: String, val initiator: Boole
 
         /** Seconds to wait before asking again, or 0 for a request that must not be sent twice. A search takes up to 20 by itself. */
         fun againAfter(op: String?): Long = when (op) {
-            "list", "info", "windows", "apps", "log", "pages", "pc-tabs", "window-url", "outline", "word", "word-find", "settings-get" -> askAgainSec
+            "list", "info", "windows", "apps", "log", "pages", "pc-tabs", "window-url", "outline", "word", "word-find", "chat", "chat-list", "settings-get" -> askAgainSec
             "search" -> askAgainSec + 20
             else -> 0
         }
