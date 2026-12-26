@@ -79,6 +79,9 @@ final class Md {
                 b.s = Tex.plain(c.toString());
                 if (!b.s.isEmpty()) all.add(b);
                 now = null;
+                // מה שכתוב אחרי הנוסחה באותה שורה
+                String rest = i >= l.length || e < 0 ? "" : (c.length() == e && in.startsWith(c.toString()) ? in : l[i]).substring(e + 2).trim();
+                if (rest.length() > 1) { now = new Block(TEXT); now.s = rest; all.add(now); }
             } else if (t.isEmpty()) {
                 // שורה ריקה בתוך פריט: מה שמוזח אחריה עוד שייך לו
                 if (now == null || now.kind != ITEM || i + 1 >= l.length || !l[i + 1].startsWith("  ") || LIST.matcher(l[i + 1]).matches() || FENCE.matcher(l[i + 1]).matches()) now = null;
@@ -194,6 +197,7 @@ final class Md {
                     continue;
                 }
             }
+            if (c == '$' && s.startsWith("$$", i) && (e = s.indexOf("$$", i + 2)) > i + 2) { math(s.substring(i + 2, e), b); i = e + 2; continue; }
             if (c == '$' && (e = s.indexOf('$', i + 1)) > i + 1 && s.charAt(i + 1) != ' ' && s.charAt(e - 1) != ' ' && !(e + 1 < n && Character.isDigit(s.charAt(e + 1))) && s.substring(i, e).indexOf('\n') < 0) {
                 math(s.substring(i + 1, e), b);
                 i = e + 1;

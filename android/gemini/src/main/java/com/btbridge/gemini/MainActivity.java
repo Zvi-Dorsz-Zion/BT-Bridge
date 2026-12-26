@@ -59,7 +59,7 @@ public final class MainActivity extends Screen implements Store.Listener, Link.L
     private final List<TurnView> shown = new ArrayList<>();
     private final List<JSONObject> picked = new ArrayList<>();
     private int copying;
-    private boolean wasReady, drawing, loading;
+    private boolean wasReady, drawing, loading, opened;
     private final Handler h = new Handler(Looper.getMainLooper());
 
     static boolean isShown(String c) { return visible != null && !visible.isEmpty() && (visible.equals(c) || Store.get(Link.context()).now(visible).equals(c)); }
@@ -347,7 +347,9 @@ public final class MainActivity extends Screen implements Store.Listener, Link.L
     // ---------------------------------------------------------------- השיחה
 
     private void go(String c) {
-        if (shown.size() > 0 || field.length() > 0) st.draft(chat, field.getText().toString());
+        // בפעם הראשונה עוד אין מה לשמור, והשדה הריק היה מוחק את הטיוטה
+        if (opened) st.draft(chat, field.getText().toString());
+        opened = true;
         chat = c;
         if (visible != null) visible = c;
         shown.clear();
@@ -358,7 +360,8 @@ public final class MainActivity extends Screen implements Store.Listener, Link.L
         Notifier.cancel(this, c);
         drawNow();
         toEnd();
-        refresh();
+        // לפני שהמסך מוצג אין צורך: onStart מביא הכול
+        if (visible != null) refresh();
     }
 
     /** מביא מה שהשתנה בשיחה. מה ששמור כבר מוצג. */
@@ -396,7 +399,8 @@ public final class MainActivity extends Screen implements Store.Listener, Link.L
     private void drawOlder() {
         String more = st.more(chat);
         boolean can = !Store.isNew(chat) && more != null && !more.isEmpty() && Link.ready();
-        older.setVisibility(loading && !Store.isNew(chat) || can ? View.VISIBLE : View.GONE);
+        // רענון של שיחה שכבר מוצגת לא מזיז אותה
+        older.setVisibility(loading && !Store.isNew(chat) && shown.isEmpty() || can ? View.VISIBLE : View.GONE);
         older.setText(loading ? "טוען…" : "שאלות קודמות");
         older.setEnabled(!loading);
     }

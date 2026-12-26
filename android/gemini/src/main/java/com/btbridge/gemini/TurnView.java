@@ -3,7 +3,6 @@ package com.btbridge.gemini;
 import android.annotation.SuppressLint;
 import android.content.Context;
 import android.view.Gravity;
-import android.view.View;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 
@@ -55,7 +54,7 @@ final class TurnView extends LinearLayout {
         answer.set(a);
         answer.setVisibility(a.isEmpty() ? GONE : VISIBLE);
         status(a.isEmpty() ? "אין כאן תשובה בטקסט. אפשר לראות אותה בג'מיני במחשב" : "", false, null);
-        String key = last + "/" + t.optString("m") + "/" + t.optJSONArray("next") + a.isEmpty();
+        String key = last + "/" + t.optString("m") + "/" + t.optJSONArray("next") + "/" + a.hashCode();
         if (key.equals(bottomKey)) return;
         bottomKey = key;
         bottom.removeAllViews();
@@ -138,6 +137,4 @@ final class TurnView extends LinearLayout {
         l.addView(t, Ui.margins(Ui.lp(Ui.WRAP, Ui.WRAP), Ui.dp(c, 6), 0, 0, 0));
         return l;
     }
-
-    static View space(Context c, int h) { View v = new View(c); v.setLayoutParams(Ui.lp(Ui.MATCH, h)); return v; }
 }
