@@ -34,6 +34,9 @@ public final class MainActivity extends Activity implements Store.Listener, Chat
     private boolean unreadOnly;
     private String query = "";
     private boolean createdDark;
+    /** כמה מסכים כאלה קיימים, ואם המסך הזה מיותר ונסגר מיד. */
+    private static int alive;
+    private boolean extra;
     private final List<Chat> shown = new ArrayList<>();
     private Adapter adapter;
     private ListView list;
@@ -48,6 +51,10 @@ public final class MainActivity extends Activity implements Store.Listener, Chat
     @Override
     protected void onCreate(Bundle b) {
         super.onCreate(b);
+        // "פתיחה" בסוף התקנה נראית לאנדרואיד אחרת מהקשה על הסמל, והוא מוסיף רשימה שנייה מעל מה שפתוח. נשאר מה שהיה
+        extra = b == null && alive > 0 && !isTaskRoot() && Intent.ACTION_MAIN.equals(getIntent().getAction());
+        if (extra) { finish(); return; }
+        alive++;
         Th.load(this);
         createdDark = Th.dark;
         Th.window(this);
@@ -376,6 +383,12 @@ public final class MainActivity extends Activity implements Store.Listener, Chat
         if (accs.length() == 0) s.text("החשבון יופיע כאן אחרי החיבור הראשון למחשב.");
         if (ChatLink.connected()) s.item(-1, "הוספת חשבון…", () -> ChatLink.addAccount(this));
         s.show();
+    }
+
+    @Override
+    protected void onDestroy() {
+        super.onDestroy();
+        if (!extra) alive--;
     }
 
     @Override

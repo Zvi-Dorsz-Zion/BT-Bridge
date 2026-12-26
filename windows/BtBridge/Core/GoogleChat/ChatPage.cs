@@ -162,41 +162,14 @@ namespace BtBridge.Core.GoogleChat
 
         // ---------------- kept for a moment
 
-        // Bluetooth drops and comes back. The page stays open for a while after the phone left, so it doesn't load again each time.
-        const int KeepMs = 2 * 60_000;
-        static readonly List<(ChatPage Page, long Until)> Kept = new();
-        static readonly Timer Sweep = new(_ => CloseOld(), null, 30_000, 30_000);
+        // Bluetooth drops and comes back, and so does the user. The page stays open for a while, so it doesn't load again each time.
+        static readonly KeptPages<ChatPage> Kept = new("chat page", p => p.Alive, p => p.Dispose());
 
-        /// <summary>Nobody needs it now, but somebody may soon.</summary>
-        public void Leave()
-        {
-            if (!Alive) { Dispose(); return; }
-            lock (Kept) Kept.Add((this, Environment.TickCount64 + KeepMs));
-            GC.KeepAlive(Sweep);
-        }
+        static string Name(string browser, int index) => browser + "/" + index;
 
-        static ChatPage Take(string browser, int index)
-        {
-            lock (Kept)
-            {
-                int i = Kept.FindIndex(k => k.Page.Alive && k.Page.Index == index && k.Page.Browser == browser);
-                if (i < 0) return null;
-                var p = Kept[i].Page;
-                Kept.RemoveAt(i);
-                return p;
-            }
-        }
+        /// <summary>Nobody needs it now, but somebody may soon. <paramref name="here"/>: as in <see cref="KeptPages{T}.Add"/>.</summary>
+        public void Leave(Func<bool> here) => Kept.Add(Name(Browser, Index), this, here);
 
-        static void CloseOld()
-        {
-            List<ChatPage> old;
-            lock (Kept)
-            {
-                old = Kept.Where(k => !k.Page.Alive || Environment.TickCount64 > k.Until).Select(k => k.Page).ToList();
-                Kept.RemoveAll(k => old.Contains(k.Page));
-            }
-            foreach (var p in old)
-                try { p.Dispose(); } catch (Exception ex) { Log.Write("chat page: " + ex.Message); }
-        }
+        static ChatPage Take(string browser, int index) => Kept.Take(Name(browser, index));
     }
 }

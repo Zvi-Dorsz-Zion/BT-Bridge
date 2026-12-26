@@ -174,13 +174,17 @@ class AppHub(private val s: Session) {
     private val all = ConcurrentHashMap<Int, AppChannel>()
     private val ids = AtomicInteger()
 
-    /** Opens a channel to the service [svc]. Messages may already come while this waits. Blocking. */
-    fun open(app: String, name: String, svc: String, sites: Collection<String>, onMessage: (String) -> Unit, onEnd: (String) -> Unit): AppChannel {
+    /**
+     * Opens a channel to the service [svc]. Messages may already come while this waits. Blocking. [background]: the user lets the app
+     * work in the background, so the computer keeps its page for a while after the app has left.
+     */
+    fun open(app: String, name: String, svc: String, sites: Collection<String>, onMessage: (String) -> Unit, onEnd: (String) -> Unit,
+             background: Boolean = false): AppChannel {
         val c = AppChannel(s, ids.incrementAndGet(), onMessage, onEnd)
         all[c.id] = c
         try {
             s.request(JSONObject().put("op", "app-open").put("ch", c.id).put("svc", svc).put("app", app).put("name", name)
-                .put("sites", JSONArray(sites)), timeoutSec = 30)
+                .put("sites", JSONArray(sites)).put("bg", background), timeoutSec = 30)
         } catch (e: Exception) {
             c.close()
             throw e

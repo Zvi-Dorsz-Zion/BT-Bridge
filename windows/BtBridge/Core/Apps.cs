@@ -49,6 +49,17 @@ public static class Apps
         }
     }
 
+    /// <summary>
+    /// For what a service leaves in <see cref="KeptPages{T}"/>: whether the phone is still connected, on this connection or on a newer
+    /// one. Null when the user doesn't let the app work in the background: then nothing of it should stay for long.
+    /// </summary>
+    internal static Func<bool>? StillHere(AppChannel c, Bridge b)
+    {
+        if (!c.Background) return null;
+        var fp = c.Session.PeerFp;
+        return () => b.Sessions.Any(s => s.PeerFp == fp);
+    }
+
     /// <summary>The state of the separate browser, without the account's own address: that stays on this computer.</summary>
     private static JsonObject Account(AppSettings st)
     {
@@ -65,6 +76,7 @@ public static class Apps
         var name = req["svc"]?.GetValue<string>() ?? "";
         if (!Services.TryGetValue(name, out var make)) throw new RemoteException("unsupported", "גרסת גשר בלוטוס במחשב לא מכירה את השירות הזה. צריך לעדכן אותה");
         var c = s.Apps.Add(req["ch"]!.GetValue<uint>(), req["app"]?.GetValue<string>() ?? "", req["name"]?.GetValue<string>() ?? "", WebAsk.SitesOf(req));
+        c.Background = req["bg"]?.GetValue<bool>() == true;
         try
         {
             var service = make(c, b);

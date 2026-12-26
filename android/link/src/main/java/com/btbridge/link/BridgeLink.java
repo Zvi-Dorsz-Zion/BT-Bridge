@@ -55,6 +55,8 @@ public final class BridgeLink {
 
     /** A text up to this many characters goes in the call itself; Android limits those. */
     private static final int MAX_TEXT = 60_000;
+    /** How long the connection stays after the last one let go. The user may not let the app work in the background: then only a moment. */
+    private static final long STAY = 60_000, STAY_FRONT = 5000;
 
     public interface Listener {
         /** On the main thread, after every change. */
@@ -121,10 +123,10 @@ public final class BridgeLink {
         });
     }
 
-    /** A few seconds after the last one let go, the connection to the bridge ends. */
+    /** A minute after the last one let go, the connection to the bridge ends: whoever comes back by then finds everything open. */
     public void release(Object who) {
         main.post(() -> {
-            if (holders.remove(who) && holders.isEmpty()) main.postDelayed(leave, 5000);
+            if (holders.remove(who) && holders.isEmpty()) main.postDelayed(leave, state.background ? STAY : STAY_FRONT);
         });
     }
 

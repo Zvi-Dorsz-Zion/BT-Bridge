@@ -33,6 +33,8 @@ import com.btbridge.link.IBridgeApp
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
 import org.json.JSONArray
 import org.json.JSONObject
@@ -80,6 +82,17 @@ data class LinkedApp(val pkg: String, val name: String, val sig: String, val ask
     }
 }
 
+/** What became of an app's work in the background. [log]: for the log. [text]: for the settings, or null when it is seen there anyway. */
+enum class Behind(val log: String, val text: String?, val wrong: Boolean = false) {
+    WORKING("held", "פועלת ברקע."),
+    STARTING("Android was asked to start it", "אנדרואיד עוד לא הפעיל אותה ברקע."),
+    STOPPED("its process ended", "הטלפון סגר אותה, ואנדרואיד אמור להפעיל אותה שוב. אם זה חוזר, כדאי לבדוק את החיסכון בסוללה בהגדרות הטלפון.", true),
+    REFUSED("Android refused to start it", "הטלפון לא מאפשר להפעיל אותה ברקע.", true),
+    NO_COMPUTER("not held: no computer", "לא פועלת ברקע עכשיו: אין מחשב מחובר."),
+    OFF("not held: switched off", null),
+    NOT_APPROVED("not held: not approved as it is now", null),
+}
+
 /**
  * Other apps on this phone that work through the bridge: who is approved, who is connected now, and what each may do. An app
  * talks to [AppLinkService]; the computer's side is PROTOCOL.md section 12.
@@ -97,6 +110,9 @@ object AppLinks {
     private val clients = ConcurrentHashMap<Int, AppClient>()
     private val held = HashMap<String, ServiceConnection>()
     private var lastReady = 0L
+    private val _behind = MutableStateFlow<Map<String, Behind>>(emptyMap())
+    /** By package, for the apps that ask to work in the background. */
+    val behind: StateFlow<Map<String, Behind>> = _behind
 
     fun start(c: Context) {
         ctx = c.applicationContext
@@ -215,13 +231,27 @@ object AppLinks {
             main.removeCallbacks(later)
             main.postDelayed(later, KEEP_MS)
         }
-        val wanted = if (!stay) emptySet() else b.store.linkedApps()
-            .filter { it.background && AppAsk.BACKGROUND in it.ask.uses && approved(it.pkg) != null }.map { it.pkg }.toSet()
+        val wanted = HashSet<String>()
+        val asking = b.store.linkedApps().filter { AppAsk.BACKGROUND in it.ask.uses }
+        for (a in asking) when {
+            !a.background -> mark(a.pkg, Behind.OFF)
+            !stay -> mark(a.pkg, Behind.NO_COMPUTER)
+            approved(a.pkg) == null -> mark(a.pkg, Behind.NOT_APPROVED)
+            else -> wanted += a.pkg
+        }
+        _behind.value = _behind.value.filterKeys { pkg -> asking.any { it.pkg == pkg } }
         for (pkg in held.keys - wanted) held.remove(pkg)?.let { runCatching { ctx.unbindService(it) } }
         for (pkg in wanted - held.keys) hold(pkg)
     }
 
     private val later = Runnable { refresh() }
+
+    /** Only a change is written in the log. On the main thread. */
+    private fun mark(pkg: String, now: Behind) {
+        if (_behind.value[pkg] == now) return
+        _behind.value = _behind.value + (pkg to now)
+        Log.w("app $pkg, in the background: ${now.log}")
+    }
 
     /**
      * Holding on to the app's own service (BridgeAppService in the library) keeps the app at work, like this one, for as long as a
@@ -229,16 +259,22 @@ object AppLinks {
      */
     private fun hold(pkg: String) {
         val c = object : ServiceConnection {
-            override fun onServiceConnected(name: ComponentName, binder: IBinder) {}
-            override fun onServiceDisconnected(name: ComponentName) {}
+            override fun onServiceConnected(name: ComponentName, binder: IBinder) { if (held[pkg] === this) mark(pkg, Behind.WORKING) }
+            override fun onServiceDisconnected(name: ComponentName) { if (held[pkg] === this) mark(pkg, Behind.STOPPED) }
             override fun onBindingDied(name: ComponentName) {
                 // The app was updated: its old service will not come back.
-                if (held[pkg] === this) { held.remove(pkg); runCatching { ctx.unbindService(this) }; main.postDelayed(later, 3000) }
+                if (held[pkg] === this) {
+                    mark(pkg, Behind.STOPPED)
+                    held.remove(pkg)
+                    runCatching { ctx.unbindService(this) }
+                    main.postDelayed(later, 3000)
+                }
             }
         }
         val ok = runCatching { ctx.bindService(Intent(APP_SERVICE).setPackage(pkg), c, Context.BIND_AUTO_CREATE) }
             .onFailure { Log.w("app $pkg: ${it.message}") }.getOrDefault(false)
         if (ok) held[pkg] = c else runCatching { ctx.unbindService(c) }
+        mark(pkg, if (ok) Behind.STARTING else Behind.REFUSED)
     }
 
     // ------------------------------------------------------------------ connected apps
@@ -370,7 +406,7 @@ internal class AppClient(private val ctx: Context, val uid: Int, val pkg: String
         val c = s.apps.open(pkg, me.name, svc, sitesOf(me), onMessage = { text -> message(ch, text) }, onEnd = { why ->
             channels.remove(ch)
             runCatching { app.closed(ch, why) }
-        })
+        }, background = me.background && AppAsk.BACKGROUND in me.ask.uses)
         channels[ch] = c
         // It ended before it was listed.
         if (!c.open) { channels.remove(ch); throw IOException("החיבור נסגר") }

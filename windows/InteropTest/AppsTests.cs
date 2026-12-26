@@ -58,14 +58,20 @@ static class AppsTests
     private static uint _channel = 1000;
 
     /// <summary>Opens a service from the phone's side. What it sends is added to <paramref name="got"/>.</summary>
-    internal static async Task<AppChannel> OpenOn(Session phone, string svc, List<JsonObject> got, params string[] sites)
+    internal static Task<AppChannel> OpenOn(Session phone, string svc, List<JsonObject> got, params string[] sites) => OpenOn(phone, svc, got, false, sites);
+
+    /// <param name="background">The user lets the app work in the background.</param>
+    internal static async Task<AppChannel> OpenOn(Session phone, string svc, List<JsonObject> got, bool background, params string[] sites)
     {
         uint ch = ++_channel;
         var c = phone.Apps.Add(ch, "test", "test", new HashSet<string>());
         c.OnMessage = m => { lock (got) got.Add(m); };
         c.Start();
         var list = new JsonArray(sites.Select(s => (JsonNode?)s).ToArray());
-        try { await phone.RequestAsync(new JsonObject { ["op"] = "app-open", ["ch"] = ch, ["svc"] = svc, ["app"] = "test", ["name"] = "בדיקה", ["sites"] = list }); }
+        var ask = new JsonObject { ["op"] = "app-open", ["ch"] = ch, ["svc"] = svc, ["app"] = "test", ["name"] = "בדיקה", ["sites"] = list };
+        // As a phone before 0.16, which doesn't tell.
+        if (background) ask["bg"] = true;
+        try { await phone.RequestAsync(ask); }
         catch { c.Finish(); throw; }
         return c;
     }

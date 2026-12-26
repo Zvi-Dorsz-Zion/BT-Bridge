@@ -44,6 +44,9 @@ public final class MainActivity extends Screen implements Store.Listener, MailLi
     private Folder before;
     private boolean typing;
     private static boolean warm;
+    /** כמה מסכים כאלה קיימים, ואם המסך הזה מיותר ונסגר מיד. */
+    private static int alive;
+    private boolean extra, offering;
 
     private Drawer drawer;
     private FrameLayout root;
@@ -69,6 +72,10 @@ public final class MainActivity extends Screen implements Store.Listener, MailLi
     @Override
     protected void onCreate(Bundle b) {
         super.onCreate(b);
+        // "פתיחה" בסוף התקנה נראית לאנדרואיד אחרת מהקשה על הסמל, והוא מוסיף רשימה שנייה מעל מה שפתוח. נשאר מה שהיה
+        extra = b == null && alive > 0 && !isTaskRoot() && Intent.ACTION_MAIN.equals(getIntent().getAction());
+        if (extra) { finish(); return; }
+        alive++;
         Ui.load(this);
         st = Store.get(this);
         if (b != null) folder = Folder.of(b.getString("q", "@primary"), labels());
@@ -225,6 +232,8 @@ public final class MainActivity extends Screen implements Store.Listener, MailLi
         load(false);
         refreshAll();
         ask();
+        Drafts.left = this::offer;
+        offer();
         // רכיב הדפדפן של ההודעות נטען לאט בפעם הראשונה. מתחילים כבר כאן, ברקע
         if (!warm) { warm = true; new Thread(() -> { try { android.webkit.WebSettings.getDefaultUserAgent(getApplicationContext()); } catch (Exception ignored) { } }).start(); }
     }
@@ -234,6 +243,28 @@ public final class MainActivity extends Screen implements Store.Listener, MailLi
         super.onStop();
         st.listen(this, false);
         MailLink.listen(this, false);
+        Drafts.left = null;
+    }
+
+    @Override protected void onDestroy() { super.onDestroy(); if (!extra) alive--; }
+
+    /** מסך כתיבה נסגר בלי "חזור", למשל כשפתחו התראה באמצע: מה שנכתב בו מחכה כאן. סגירת החלון משאירה את זה לפעם הבאה. */
+    private void offer() {
+        JSONObject o = offering || isFinishing() ? null : Drafts.waiting(this);
+        if (o == null) return;
+        offering = true;
+        String s = o.optString("s").isEmpty() ? o.optString("text").trim() : o.optString("s");
+        new AlertDialog.Builder(this).setTitle("הודעה שלא הסתיימה").setMessage(s.isEmpty() ? "(ללא נושא)" : s.length() > 80 ? s.substring(0, 80) + "…" : s)
+                .setPositiveButton("המשך כתיבה", (d, w) -> ComposeActivity.again(this, o))
+                .setNegativeButton("שמירה כטיוטה", (d, w) -> {
+                    try { o.put("at", 0); } catch (JSONException ignored) { }
+                    st.outAdd(o);
+                    Drafts.drop(this, o.optString("key"));
+                    MailLink.flush();
+                    if (!MailLink.ready()) MailLink.toast(this, "הטיוטה תישמר בג'ימייל כשיהיה חיבור למחשב");
+                })
+                .setNeutralButton("מחיקה", (d, w) -> Drafts.delete(this, o))
+                .setOnDismissListener(d -> offering = false).show();
     }
 
     @Override public void onMailChanged() { refreshAll(); }

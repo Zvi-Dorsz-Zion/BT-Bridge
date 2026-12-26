@@ -52,6 +52,8 @@ public final class ComposeActivity extends Screen implements MailLink.Listener {
     private boolean quoteOn, dirty, over, filling;
     /** מה שהיה כתוב כשהמסך נפתח. */
     private String base = "";
+    /** המזהה של ההודעה, אחרי שהמסך נבנה. */
+    private String key;
 
     static void again(Context c, JSONObject o) {
         back = o;
@@ -70,16 +72,33 @@ public final class ComposeActivity extends Screen implements MailLink.Listener {
         if (acc == null) { MailLink.toast(this, "עוד אין חשבון מחובר בגשר מייל"); finish(); return; }
         build();
         filling = true;
-        if (b != null && b.getString("mail") != null) restore(b.getString("mail"));
+        if (b != null && b.getString("mail") != null) { restore(b.getString("mail")); dirty = b.getBoolean("dirty"); }
         else start(getIntent());
         filling = false;
         base = written();
+        key = mail.optString("key");
+        Drafts.opened(key);
         look();
     }
 
     @Override protected void onStart() { super.onStart(); MailLink.listen(this, true); if (send != null && acc != null) sendIcon(); }
     @Override protected void onStop() { super.onStop(); MailLink.listen(this, false); }
+    @Override protected void onPause() { super.onPause(); keep(); }
     @Override public void onLinkChanged() { sendIcon(); }
+
+    @Override
+    protected void onDestroy() {
+        super.onDestroy();
+        if (key != null) Drafts.closed(key, isFinishing());
+    }
+
+    private boolean changed() { return dirty || !written().equals(base); }
+
+    /** עותק בטלפון של מה שכתוב עכשיו, למקרה שהמסך ייסגר בלי "חזור". כשההודעה הסתיימה, או כשאין מה לשמור, העותק נמחק. */
+    private void keep() {
+        if (key == null) return;
+        if (!over && changed() && !empty()) Drafts.keep(this, collect("draft")); else Drafts.drop(this, key);
+    }
 
     /** בלי חיבור: שעון על כפתור השליחה, כדי לדעת מראש שההודעה תחכה. */
     private void sendIcon() {
@@ -93,7 +112,9 @@ public final class ComposeActivity extends Screen implements MailLink.Listener {
     @Override
     protected void onSaveInstanceState(Bundle b) {
         super.onSaveInstanceState(b);
-        if (to != null && !over) b.putString("mail", collect("draft").toString());
+        if (to == null || over) return;
+        b.putBoolean("dirty", changed());
+        b.putString("mail", collect("draft").toString());
     }
 
     // ---------------------------------------------------------------- בנייה
@@ -394,6 +415,7 @@ public final class ComposeActivity extends Screen implements MailLink.Listener {
                 files.add(f);
                 dirty = true;
                 look();
+                keep();
                 long all = 0;
                 for (JSONObject x : files) all += x.optLong("sz");
                 if (all > MAX) MailLink.toast(this, "הקבצים יחד גדולים מ-25 מ״ב, וההודעה לא תישלח");
@@ -458,7 +480,8 @@ public final class ComposeActivity extends Screen implements MailLink.Listener {
         over = true;
         st.outAdd(o);
         MailLink.flush();
-        startActivity(new Intent(this, MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_SINGLE_TOP).putExtra("sent", o.optString("key")));
+        // NEW_TASK: כשהגענו משיתוף באפליקציה אחרת, הרשימה נפתחת אצלנו ולא בתוכה
+        startActivity(new Intent(this, MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_SINGLE_TOP).putExtra("sent", o.optString("key")));
         finish();
     }
 
@@ -485,7 +508,7 @@ public final class ComposeActivity extends Screen implements MailLink.Listener {
 
     @Override
     public void onBackPressed() {
-        if (!over && (dirty || !written().equals(base))) draft();
+        if (!over && changed()) draft();
         over = true;
         super.onBackPressed();
     }

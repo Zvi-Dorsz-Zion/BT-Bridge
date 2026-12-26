@@ -30,13 +30,15 @@ namespace BtBridge.Core.GoogleChat
         public static string SnipKey(ChatRow r) => r.Snippet == null ? "" : Json.Str(r.Snippet, "id") + (Json.Bool(r.Snippet, "del", false) ? "#del" : "");
 
         /// <param name="keep">The page is fine, and may be needed again soon.</param>
-        public void Drop(bool keep = false)
+        /// <param name="here">Whether the phone is still connected (Apps.StillHere). Only a page that works stays for longer because of it.</param>
+        public void Drop(bool keep = false, Func<bool> here = null)
         {
+            if (!Ok) here = null;
             Ok = false;
             var p = Page;
             Page = null;
             if (p == null) return;
-            if (keep) p.Leave(); else p.Dispose();
+            if (keep) p.Leave(here); else p.Dispose();
         }
     }
 
@@ -58,6 +60,7 @@ namespace BtBridge.Core.GoogleChat
 
         readonly AppChannel channel;
         readonly AppSettings settings;
+        readonly Func<bool> here;
         volatile bool running = true;
         bool Open => running && channel.Open;
 
@@ -90,6 +93,7 @@ namespace BtBridge.Core.GoogleChat
             if (!channel.Sites.Contains("chat.google.com")) throw new RemoteException("denied", "האפליקציה לא קיבלה אישור לצ'אט של גוגל");
             this.channel = channel;
             settings = bridge.Settings;
+            here = Apps.StillHere(channel, bridge);
             Spawn(GoogleLoop, "chat-google");
             Spawn(WorkLoop, "chat-work");
             Spawn(VideoLoop, "chat-video");
@@ -130,7 +134,7 @@ namespace BtBridge.Core.GoogleChat
                 wake.WaitOne(GOk ? 1000 : 2000);
             }
             // The phone left. The pages wait a little, in case it is back in a moment.
-            foreach (var a in Accounts) a.Drop(keep: true);
+            foreach (var a in Accounts) a.Drop(keep: true, here);
         }
 
         void EnsureAccounts()

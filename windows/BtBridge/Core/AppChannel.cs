@@ -31,6 +31,8 @@ public sealed class AppChannel : IDisposable
     /// <summary>The sites the user approved for it. Only the phone knows what was approved, and it is asked there.</summary>
     public IReadOnlySet<string> Sites { get; }
     public Session Session { get; }
+    /// <summary>The user lets the app work in the background, as the phone told when the channel was opened. False from a phone before 0.16.</summary>
+    public bool Background { get; internal set; }
 
     /// <summary>A message arrived. One at a time, in order, on a worker thread. Set before <see cref="Start"/>.</summary>
     public Action<JsonObject>? OnMessage;

@@ -14,6 +14,9 @@ public sealed class MailService : IAppService
     /// <summary>Makes the source of an account, by the browser, the downloads folder and the account's number. Settable for the tests.</summary>
     public static Func<string, string, int, IMailSource> Source { get; set; } = (browser, downloads, index) => new GmailSource(browser, downloads, index);
 
+    /// <summary>What the phone has just left, for when it comes back. By browser and account.</summary>
+    private static readonly KeptPages<IMailSource> Kept = new("mail page", s => s.Alive, s => s.Dispose());
+
     private const string Site = "mail.google.com";
     private const int InboxRows = 25, MaxFile = 25 * 1024 * 1024;
 
@@ -38,7 +41,9 @@ public sealed class MailService : IAppService
     private readonly AppChannel _channel;
     private readonly Bridge _bridge;
     private readonly AppSettings _settings;
+    private readonly Func<bool>? _here;
     private readonly CancellationTokenSource _stop = new();
+    private int _over;
     private readonly List<Account> _accounts = new();
     private readonly SemaphoreSlim _wake = new(0, 1), _reading = new(3);
     /// <summary>What changes something is done one after the other, in the order it was asked.</summary>
@@ -60,17 +65,27 @@ public sealed class MailService : IAppService
         _channel = channel;
         _bridge = bridge;
         _settings = bridge.Settings;
+        _here = Apps.StillHere(channel, bridge);
         _ = Task.Run(Loop);
         _ = Task.Run(Changes);
     }
 
     public void Dispose()
     {
+        // Once: a page that stays may already be in the hands of the next channel.
+        if (Interlocked.Exchange(ref _over, 1) != 0) return;
         _stop.Cancel();
         _changes.Writer.TryComplete();
         lock (_accounts)
-            foreach (var a in _accounts) a.Source?.Dispose();
+            foreach (var a in _accounts)
+            {
+                if (a.Source is not { } s) continue;
+                // Who doesn't let the app work in the background wants the browser closed when it isn't seen.
+                if (a.Ok && _here != null) Kept.Add(Name(a), s, _here); else s.Dispose();
+            }
     }
+
+    private static string Name(Account a) => a.Browser + "/" + a.Index;
 
     private List<Account> Accounts { get { lock (_accounts) return _accounts.ToList(); } }
 
@@ -160,10 +175,20 @@ public sealed class MailService : IAppService
         Tell();
         a.Source?.Dispose();
         a.Browser = _settings.Browser;
-        var source = Source(a.Browser, _settings.DownloadDir, a.Index);
-        a.Source = source;
-        var user = await source.OpenAsync(ct);
         ct.ThrowIfCancellationRequested();
+        var source = Kept.Take(Name(a)) ?? Source(a.Browser, _settings.DownloadDir, a.Index);
+        a.Source = source;
+        MailUser user;
+        try
+        {
+            user = await source.OpenAsync(ct);
+            ct.ThrowIfCancellationRequested();
+        }
+        catch when (ct.IsCancellationRequested)
+        {
+            source.Dispose(); // the phone left just now, and maybe before this one was listed
+            throw;
+        }
         if (Accounts.Any(o => o != a && o.Ok && o.User?.Email == user.Email)) throw new RemoteException("login", "החשבון הזה כבר ברשימה");
         a.User = user;
         a.Sent = new();

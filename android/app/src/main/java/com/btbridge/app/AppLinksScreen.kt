@@ -228,6 +228,7 @@ fun LinkedAppsScreen(onBack: () -> Unit) {
     val v by b.store.version.collectAsState()
     val apps = remember(v) { b.store.linkedApps() }
     val computers = remember(v) { b.store.trusted().filter { it.os == "windows" } }
+    val behind by AppLinks.behind.collectAsState()
     var removing by remember { mutableStateOf<LinkedApp?>(null) }
     BackHandler(onBack = onBack)
     Scaffold(topBar = {
@@ -259,6 +260,9 @@ fun LinkedAppsScreen(onBack: () -> Unit) {
                     Column(Modifier.weight(1f)) {
                         Text("פעולה ברקע")
                         Text("כל עוד מחשב מחובר. כשזה כבוי, היא עובדת רק כשהיא פתוחה.", style = MaterialTheme.typography.bodySmall)
+                        behind[a.pkg]?.let { now ->
+                            now.text?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = if (now.wrong) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant) }
+                        }
                     }
                     Switch(a.background, { AppLinks.setBackground(a.pkg, it) })
                 }

@@ -4,7 +4,8 @@ using BtBridge.Core.GoogleMail;
 
 /// <summary>
 /// "sendtest": a message that waited on the phone goes out once and only once, also after a break, after this program starts again
-/// and after a time without internet. No browser and no account: the mail comes from a pretend source.
+/// and after a time without internet. And a page that the phone left waits for it. No browser and no account: the mail comes from a
+/// pretend source.
 /// </summary>
 static class SendTests
 {
@@ -12,6 +13,8 @@ static class SendTests
     {
         public static readonly List<OutMail> Sent = new();
         public static int Uploads;
+        /// <summary>Of the first account, which is the one that works.</summary>
+        public static int Made, Closed;
         public static bool Offline;
 
         public bool Alive => true;
@@ -32,7 +35,7 @@ static class SendTests
             Sent.Add(m);
             return Task.FromResult(("t" + m.Key, "m" + m.Key));
         }
-        public void Dispose() { }
+        public void Dispose() { if (index == 0) Interlocked.Increment(ref Closed); }
     }
 
     public static async Task<int> Run()
@@ -80,8 +83,42 @@ static class SendTests
         first.Dispose();
         Check("BOOK-ONE-AT-A-TIME", waited && await Task.WhenAny(second, Task.Delay(2000)) == second);
 
+        // ---- pages that wait for the phone, by a clock of our own
+        const int minute = 60_000;
+        long clock = 0;
+        bool here = true;
+        var closed = new List<string>();
+        var pages = new KeptPages<string>("test", p => p != "dead", closed.Add, () => clock);
+        void After(int ms) { clock += ms; pages.Sweep(); }
+        pages.Add("a", "p1", () => here);
+        After(KeptPages<string>.HereMs - 1);
+        Check("KEPT-WHILE-CONNECTED", closed.Count == 0 && pages.Take("b") == null && pages.Take("a") == "p1" && pages.Take("a") == null);
+        pages.Add("a", "p1", () => here);
+        After(KeptPages<string>.HereMs);
+        Check("KEPT-NOT-FOR-EVER", string.Join(",", closed) == "p1" && pages.Take("a") == null);
+        closed.Clear();
+        pages.Add("a", "p2", () => here);
+        here = false;
+        After(minute); After(KeptPages<string>.AwayMs - 1);
+        bool still = closed.Count == 0;
+        // It came back, and the time without it is counted from the start.
+        here = true; After(minute);
+        here = false; After(minute); After(KeptPages<string>.AwayMs - 1);
+        still &= closed.Count == 0;
+        After(1);
+        Check("KEPT-AWAY", still && string.Join(",", closed) == "p2", string.Join(",", closed));
+        closed.Clear();
+        pages.Add("a", "p3", null);
+        After(KeptPages<string>.AwayMs - 1);
+        still = closed.Count == 0;
+        After(1);
+        Check("KEPT-SHORT-WITHOUT-BACKGROUND", still && string.Join(",", closed) == "p3");
+        closed.Clear();
+        pages.Add("a", "p4", null); pages.Add("a", "p5", null); pages.Add("b", "dead", null);
+        Check("KEPT-ONE-OF-A-NAME", string.Join(",", closed) == "p4,dead" && pages.Take("a") == "p5" && pages.Take("b") == null, string.Join(",", closed));
+
         // ---- the mail, on a real channel
-        MailService.Source = (_, _, i) => new FakeMail(i);
+        MailService.Source = (_, _, i) => { if (i == 0) Interlocked.Increment(ref FakeMail.Made); return new FakeMail(i); };
         var bridge = new Bridge();
         bridge.Settings.AllowControl = true;
         bridge.Settings.MailAccounts = new() { 0, 1 };
@@ -132,6 +169,21 @@ static class SendTests
             await Until(() => Status()?["ok"]?.GetValue<bool>() == true, 15);
             var s2 = await Ask("send", mail);
             Check("MAIL-ONCE", Ok(s2) && s2["msg"].Str() == s1["msg"].Str() && FakeMail.Sent.Count == 1, s2.ToJsonString());
+            // Without the background nothing stays. With it, the next channel gets the same page.
+            async Task Reopen()
+            {
+                c.Close();
+                await Task.Delay(500);
+                lock (got) got.Clear();
+                c = await AppsTests.OpenOn(phone, "gmail", got, true, "mail.google.com");
+                c.Send(new JsonObject { ["t"] = "sync" });
+                await Until(() => Status()?["ok"]?.GetValue<bool>() == true, 15);
+            }
+            await Reopen();
+            Check("MAIL-PAGE-CLOSED", FakeMail.Made == 3 && FakeMail.Closed == 2, $"{FakeMail.Made} {FakeMail.Closed}");
+            await Reopen();
+            Check("MAIL-PAGE-KEPT", FakeMail.Made == 3 && FakeMail.Closed == 2, $"{FakeMail.Made} {FakeMail.Closed}");
+            Check("MAIL-PAGE-WORKS", Ok(await Ask("list", new JsonObject { ["acc"] = "a@example.com", ["q"] = "@inbox", ["n"] = 25 })));
             var kept = new SentBook(Path.Combine(Log.Dir, "sent-mail.txt"));
             Check("MAIL-ONCE-AFTER-RESTART", kept.Done("a@example.com\nk1") == "tk1\nmk1");
             Check("MAIL-NO-ADDRESS-IN-BOOK", !File.ReadAllText(Path.Combine(Log.Dir, "sent-mail.txt")).Contains("example"));
