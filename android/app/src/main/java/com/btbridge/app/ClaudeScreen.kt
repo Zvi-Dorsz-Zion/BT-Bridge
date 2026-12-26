@@ -5,7 +5,6 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -21,7 +20,6 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
@@ -58,22 +56,10 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.text.AnnotatedString
-import androidx.compose.ui.text.LinkAnnotation
-import androidx.compose.ui.text.SpanStyle
-import androidx.compose.ui.text.TextLinkStyles
-import androidx.compose.ui.text.buildAnnotatedString
-import androidx.compose.ui.text.font.FontFamily
-import androidx.compose.ui.text.font.FontStyle
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextDirection
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.text.withLink
-import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import com.btbridge.app.core.ChatItem
@@ -271,20 +257,6 @@ private fun FieldText(name: String, value: String, onDone: (String) -> Unit, onD
 // ---------------------------------------------------------------- what was said
 
 @Composable
-private fun words(x: ChatItem): AnnotatedString {
-    val code = MaterialTheme.colorScheme.surfaceVariant
-    val link = TextLinkStyles(SpanStyle(color = MaterialTheme.colorScheme.primary, textDecoration = TextDecoration.Underline))
-    return remember(x, code, link) {
-        buildAnnotatedString {
-            for (r in x.runs) withStyle(SpanStyle(
-                fontWeight = if (r.bold) FontWeight.Bold else null, fontStyle = if (r.slanted) FontStyle.Italic else null,
-                fontFamily = if (r.code) FontFamily.Monospace else null, background = if (r.code) code else Color.Unspecified,
-            )) { if (r.link != null) withLink(LinkAnnotation.Url(r.link, link)) { append(r.text) } else append(r.text) }
-        }
-    }
-}
-
-@Composable
 private fun Line(x: ChatItem, enabled: Boolean, onPress: () -> Unit, onWrite: () -> Unit) {
     val colors = MaterialTheme.colorScheme
     val can = enabled && x.enabled
@@ -294,17 +266,7 @@ private fun Line(x: ChatItem, enabled: Boolean, onPress: () -> Unit, onWrite: ()
     // English and Hebrew each from its own side.
     val body = MaterialTheme.typography.bodyLarge.copy(color = ink, textDirection = TextDirection.Content, textAlign = TextAlign.Start)
     when (x.kind) {
-        "p", "row" -> SelectionContainer(base) { Text(words(x), Modifier.fillMaxWidth().padding(16.dp, 4.dp), style = if (x.kind == "row") body.copy(fontSize = MaterialTheme.typography.bodyMedium.fontSize) else body) }
-        "h" -> SelectionContainer(base) { Text(words(x), Modifier.fillMaxWidth().padding(16.dp, 12.dp, 16.dp, 4.dp), style = body.copy(fontWeight = FontWeight.Bold, fontSize = MaterialTheme.typography.titleMedium.fontSize)) }
-        "li" -> Row(base.padding(start = (16 + 14 * (x.level - 1).coerceIn(0, 5)).dp, end = 16.dp, top = 3.dp, bottom = 3.dp)) {
-            Text(x.mark.orEmpty(), Modifier.padding(end = 8.dp), style = body)
-            SelectionContainer(Modifier.weight(1f)) { Text(words(x), Modifier.fillMaxWidth(), style = body) }
-        }
-        "code" -> Box(base.padding(12.dp, 4.dp)) {
-            SelectionContainer(Modifier.fillMaxWidth().background(colors.surfaceVariant).horizontalScroll(rememberScrollState())) {
-                Text(x.text, Modifier.padding(10.dp, 8.dp), style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace, textDirection = TextDirection.Ltr, color = colors.onSurfaceVariant), softWrap = false)
-            }
-        }
+        in WRITTEN -> WrittenLine(x.kind, x.runs, x.text, x.mark, x.level, base, ink)
         // What Claude did there. A press opens its details, on the computer and here.
         "step" -> Text(x.text, base.clickable(enabled = can, onClick = onPress).padding(16.dp, 8.dp), style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant, maxLines = 2, overflow = TextOverflow.Ellipsis)
         "button" -> Box(base.padding(16.dp, 2.dp)) { FilledTonalButton(onClick = onPress, enabled = can) { Text(x.text, maxLines = 3, overflow = TextOverflow.Ellipsis) } }

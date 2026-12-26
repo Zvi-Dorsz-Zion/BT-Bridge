@@ -5,8 +5,15 @@ import org.json.JSONObject
 
 // The conversation in the Claude program on the computer (PROTOCOL.md section 7, "chat").
 
-/** A part of a line that looks the same all along. */
-data class ChatRun(val text: String, val bold: Boolean, val slanted: Boolean, val code: Boolean, val link: String?)
+/** A part of a line that looks the same all along. [press]: the number of a link that is pressed on the computer ("outline"), or -1. */
+data class ChatRun(val text: String, val bold: Boolean, val slanted: Boolean, val code: Boolean, val link: String?, val press: Int = -1) {
+    companion object {
+        fun list(a: JSONArray?): List<ChatRun> = if (a == null) emptyList() else (0 until a.length()).map { of(a.getJSONObject(it)) }
+
+        private fun of(o: JSONObject) = ChatRun(o.optString("t"), o.optBoolean("b"), o.optBoolean("i"), o.optBoolean("c"),
+            o.optString("a").takeIf { it.startsWith("https://", true) || it.startsWith("http://", true) }, o.optInt("l", -1))
+    }
+}
 
 /**
  * One line of the conversation. [mine]: the user wrote it. [first]: a message begins here. [asks]: it is a part of what waits for an answer.
@@ -19,14 +26,8 @@ class ChatItem(
     val text: String get() = if (runs.isEmpty()) said else runs.joinToString("") { it.text }
 
     companion object {
-        fun of(o: JSONObject): ChatItem {
-            val x = o.optJSONArray("x") ?: JSONArray()
-            return ChatItem(o.optString("k"), o.optBoolean("me"), o.optBoolean("new"), o.optBoolean("ask"), (0 until x.length()).map { run(x.getJSONObject(it)) },
-                o.optString("t"), if (o.has("m")) o.optString("m") else null, o.optInt("in"), if (o.has("on")) o.optBoolean("on") else null, !o.optBoolean("off"), o.optString("v"))
-        }
-
-        private fun run(o: JSONObject) = ChatRun(o.optString("t"), o.optBoolean("b"), o.optBoolean("i"), o.optBoolean("c"),
-            o.optString("a").takeIf { it.startsWith("https://", true) || it.startsWith("http://", true) })
+        fun of(o: JSONObject) = ChatItem(o.optString("k"), o.optBoolean("me"), o.optBoolean("new"), o.optBoolean("ask"), ChatRun.list(o.optJSONArray("x")),
+            o.optString("t"), if (o.has("m")) o.optString("m") else null, o.optInt("in"), if (o.has("on")) o.optBoolean("on") else null, !o.optBoolean("off"), o.optString("v"))
     }
 }
 

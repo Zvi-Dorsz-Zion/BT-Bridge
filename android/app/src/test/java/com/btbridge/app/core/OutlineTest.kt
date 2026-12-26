@@ -31,6 +31,17 @@ class OutlineTest {
         assertEquals(listOf(0, 1, 2, 3, 7), shown(2, 3))
     }
 
+    @Test fun linesOfAPage() {
+        val o = read("""{"k":"h","r":"1","x":[{"t":"כותרת"}]},{"k":"p","r":"2","x":[{"t":"ראו "},{"t":"כאן","l":3},{"t":" ושם","b":true}]},
+            {"k":"li","r":"3","m":"1.","in":2,"x":[{"t":"ראשון"}]},{"k":"row","t":"א | ב","r":"4"},{"k":"button","t":"ג","r":"5","x":true}""").items
+        assertEquals("ראו כאן ושם", o[1].text)
+        assertEquals(listOf(-1, 3, -1), o[1].runs.map { it.press })
+        assertTrue(o[1].runs[2].bold && o[1].open == null && o[1].mark == null)
+        assertEquals("1." to 2, o[2].mark to o[2].level)
+        assertEquals("א | ב", o[3].text)
+        assertTrue(o[3].runs.isEmpty() && o[4].open == true)
+    }
+
     @Test fun aSmallerAnswer() {
         val json = """{"ok":true,"t":"${"שלום ".repeat(3000)}"}"""
         val z = java.util.zip.Deflater(1, true)

@@ -13,17 +13,21 @@ class OutlineItem(
     val bar: Int = 0,
     /** Of a heading: how many of the next ones belong to it. */
     val under: Int = 0,
+    /** Of a line of a page (WrittenLine.kt): its parts, what stands before it in a list, and how deep the list is. */
+    val runs: List<ChatRun> = emptyList(), val mark: String? = null, val level: Int = 0,
 ) {
     /** Small things that stand side by side. */
     val isSmall: Boolean get() = kind == "button" || kind == "tab" || kind == "menu" || kind == "link"
 
     companion object {
-        fun of(at: Int, o: JSONObject) = OutlineItem(
-            at, o.optString("k"), o.optString("t"), o.optString("v"), o.optString("r"), !o.optBoolean("off"),
+        fun of(at: Int, o: JSONObject): OutlineItem = ChatRun.list(o.optJSONArray("x")).let { runs -> OutlineItem(
+            at, o.optString("k"), if (runs.isEmpty()) o.optString("t") else runs.joinToString("") { it.text }, o.optString("v"), o.optString("r"), !o.optBoolean("off"),
             if (o.has("on")) o.optBoolean("on") else if (o.has("check")) o.optBoolean("check") else null,
-            if (o.has("x")) o.optBoolean("x") else null, o.optBoolean("open"), o.optBoolean("ro"), o.optBoolean("ml"), o.optBoolean("secret"),
+            // In a line of a page "x" is its parts.
+            if (o.has("x") && o.optJSONArray("x") == null) o.optBoolean("x") else null, o.optBoolean("open"), o.optBoolean("ro"), o.optBoolean("ml"), o.optBoolean("secret"),
             o.optBoolean("up"), o.optBoolean("down"), o.optInt("g"), o.optInt("n"),
-        )
+            runs, if (o.has("m")) o.optString("m") else null, o.optInt("in"),
+        ) }
     }
 }
 
@@ -68,15 +72,17 @@ class Outline(val tag: String, val title: String, val items: List<OutlineItem>, 
     companion object {
         /** Null: nothing changed since [have]. [first]: the window may have to be brought back from the taskbar. */
         fun read(s: Session, window: Long, have: String?, first: Boolean): Outline? {
-            val o = JSONObject().put("op", "outline").put("h", window)
+            val o = JSONObject().put("op", "outline").put("h", window).put("rich", true)
             if (have != null) o.put("have", have)
             if (first) o.put("first", true)
             return of(s.request(o))
         }
 
-        fun act(s: Session, window: Long, tag: String, at: Int, what: String, text: String? = null) {
+        /** [link]: not the line, but a link inside of it. */
+        fun act(s: Session, window: Long, tag: String, at: Int, what: String, text: String? = null, link: Int = -1) {
             val o = JSONObject().put("op", "outline-do").put("h", window).put("tag", tag).put("i", at).put("a", what)
             if (text != null) o.put("s", text)
+            if (link >= 0) o.put("l", link)
             s.request(o)
         }
 

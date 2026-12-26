@@ -139,12 +139,12 @@ private fun OutlineScreen(s: Session, target: RemoteTarget, asked: Boolean, onPi
         }
     }
 
-    fun act(tag: String, i: OutlineItem, what: String, text: String? = null) {
+    fun act(tag: String, i: OutlineItem, what: String, text: String? = null, link: Int = -1) {
         if (busy) return
         busy = true
         scope.launch {
             try {
-                withContext(Dispatchers.IO) { Outline.act(s, window, tag, i.at, what, text) }
+                withContext(Dispatchers.IO) { Outline.act(s, window, tag, i.at, what, text, link) }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -185,6 +185,7 @@ private fun OutlineScreen(s: Session, target: RemoteTarget, asked: Boolean, onPi
                 items(now.rows(folded), key = { it.key }) { row ->
                     if (row.items[0].isSmall) SmallOnes(row.items, row.bar) { act(now.tag, it, "press") }
                     else if (row.items[0].under > 0) Heading(row.items[0].text, row.key !in folded) { folded = if (row.key in folded) folded - row.key else folded + row.key }
+                    else if (row.items[0].kind in WRITTEN) row.items[0].let { i -> WrittenLine(i.kind, i.runs, i.text, i.mark, i.level) { link -> act(now.tag, i, "press", link = link) } }
                     else Line(row.items[0], onAct = { what -> act(now.tag, row.items[0], what) }, onEdit = { editing = now.tag to row.items[0] })
                 }
                 if (now.more) item(key = "more") {

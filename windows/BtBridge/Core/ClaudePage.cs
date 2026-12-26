@@ -44,14 +44,10 @@ internal sealed class ClaudePage
     public readonly List<JsonObject> Items = new();
     public readonly List<UiNode?> Nodes = new();
 
-    // The words of the page's own roles, in English and in Hebrew.
-    private static readonly string[] Strong = { "strong", "חשוב" }, Slanted = { "emphasis", "הדגשה" }, Code = { "code", "קוד" }, Heading = { "heading", "כותרת" };
-
     /// <summary>Buttons around the place to write, that aren't a question of this moment.</summary>
     private static readonly string[] Around = { "Add", "Dictate", "Talk to Claude", "Send", "Stop", "Copy", "Chat mode" };
     private static readonly string[] AroundBegin = { "Folder:", "Environment:", "Model:", "Context ", "Show message actions" };
 
-    private static bool IsRole(UiNode n, string[] words) => words.Contains(n.Role);
     private static bool Hidden(UiNode n) => n.Class.Contains("sr-only", StringComparison.Ordinal);
     private static bool IsMessage(UiNode n) => n.Type == "Group" && (Regex.IsMatch(n.Name, @"^Message \d+$") || n.Name == "Currently streaming message");
     /// <summary>What the page says only to who listens to it.</summary>
@@ -128,26 +124,24 @@ internal sealed class ClaudePage
         Cut = true;
     }
 
-    /// <summary>
-    /// Goes over the page and writes it down as lines. The page doesn't tell where a paragraph ends, and a bold word in the middle of one
-    /// comes as a thing by itself. So what begins on the line where the last one ended goes on with it.
-    /// </summary>
-    private sealed class Writer(ClaudePage page)
+    /// <summary>Goes over the page and writes it down as lines (TextFlow.cs).</summary>
+    private sealed class Writer
     {
+        private readonly ClaudePage page;
+        private readonly TextFlow _flow;
         /// <summary>Now comes what waits for an answer.</summary>
         public bool Asks;
-        private JsonArray? _runs;
-        private JsonObject? _run;
-        private double _bottom;
         private bool _mine, _fresh = true;
-        private string _gap = "", _step = "";
-        private string _kind = "p";
-        private string? _mark;
-        private int _level;
-        private bool _table;
+        private string _step = "";
+
+        public Writer(ClaudePage page)
+        {
+            this.page = page;
+            _flow = new TextFlow(kind => Put(kind, null));
+        }
 
         /// <summary>What comes next isn't of the same paragraph.</summary>
-        public void Break() { _runs = null; _run = null; _gap = ""; }
+        public void Break() => _flow.Break();
 
         private JsonObject Put(string kind, UiNode? node)
         {
@@ -168,41 +162,6 @@ internal sealed class ClaudePage
             o["t"] = text;
             if (!n.Enabled) o["off"] = true;
             if (n.On is { } on) o["on"] = on;
-        }
-
-        private void Words(string text, double top, double bottom, bool bold, bool slanted, bool code, string? link)
-        {
-            if (text.Length == 0) return;
-            if (_runs == null || top >= _bottom - 4)
-            {
-                if (text.Trim().Length == 0) return;
-                var o = Put(_kind, null);
-                if (_mark != null) o["m"] = _mark;
-                if (_level > 0) o["in"] = _level;
-                // The next lines of the same item of a list have no mark of their own.
-                if (_mark != null) _mark = "";
-                o["x"] = _runs = new JsonArray();
-                _run = null;
-                _bottom = bottom;
-                text = text.TrimStart();
-            }
-            else
-            {
-                if (_gap.Length > 0 && _run?["t"]!.GetValue<string>() is { Length: > 0 } last && !char.IsWhiteSpace(last[^1])) text = _gap + text;
-                _bottom = Math.Max(_bottom, bottom);
-            }
-            _gap = "";
-            if (_run != null && (_run["b"] != null) == bold && (_run["i"] != null) == slanted && (_run["c"] != null) == code && _run["a"]?.GetValue<string>() == link)
-            {
-                _run["t"] = _run["t"]!.GetValue<string>() + text;
-                return;
-            }
-            _run = new JsonObject { ["t"] = text };
-            if (bold) _run["b"] = true;
-            if (slanted) _run["i"] = true;
-            if (code) _run["c"] = true;
-            if (link != null) _run["a"] = link;
-            _runs!.Add(_run);
         }
 
         public void Visit(UiNode n) => Visit(n, false, false, null);
@@ -226,30 +185,26 @@ internal sealed class ClaudePage
             switch (n.Type)
             {
                 case "Text":
-                    if (IsRole(n, Code)) { Block(n, bold); return; }
-                    if (IsRole(n, Heading))
+                    if (TextFlow.IsCode(n.Role))
                     {
-                        Break();
-                        _kind = "h";
-                        if (n.Kids.Count > 0) Inside(n, false, slanted, link); else Words(n.Name, n.Top, n.Bottom, false, false, false, null);
-                        _kind = "p";
-                        Break();
+                        _flow.Block(n.All().Where(k => k.Type == "Text" && k.Kids.Count == 0 && !Hidden(k)).Select(k => (k.Name, k.Top, k.Bottom)), n.Top, n.Bottom, bold);
                         return;
                     }
-                    if (n.Kids.Count > 0) Inside(n, bold || IsRole(n, Strong), slanted || IsRole(n, Slanted), link);
+                    if (TextFlow.IsHeading(n.Role))
+                    {
+                        _flow.Heading(() => { if (n.Kids.Count > 0) Inside(n, false, slanted, link); else _flow.Words(n.Name, n.Top, n.Bottom, false, false, false, null); });
+                        return;
+                    }
+                    if (n.Kids.Count > 0) Inside(n, bold || TextFlow.IsStrong(n.Role), slanted || TextFlow.IsSlanted(n.Role), link);
                     // A step says its name twice, once more for its details.
-                    else if (n.Name != _step && !n.Name.StartsWith(Hint, StringComparison.Ordinal) && !(Asks && IsAround(n.Name))) Words(n.Name, n.Top, n.Bottom, bold, slanted, false, link);
+                    else if (n.Name != _step && !n.Name.StartsWith(Hint, StringComparison.Ordinal) && !(Asks && IsAround(n.Name))) _flow.Words(n.Name, n.Top, n.Bottom, bold, slanted, false, link);
                     return;
                 case "Hyperlink":
                     var to = n.Value.StartsWith("http", StringComparison.OrdinalIgnoreCase) ? n.Value : null;
-                    if (n.Kids.Count > 0) Inside(n, bold, slanted, to ?? link); else Words(n.Name, n.Top, n.Bottom, bold, slanted, false, to);
+                    if (n.Kids.Count > 0) Inside(n, bold, slanted, to ?? link); else _flow.Words(n.Name, n.Top, n.Bottom, bold, slanted, false, to);
                     return;
                 case "List":
-                    Break();
-                    _level++;
-                    Inside(n, false, false, null);
-                    _level--;
-                    Break();
+                    _flow.List(() => Inside(n, false, false, null));
                     return;
                 case "ListItem":
                     Item(n);
@@ -266,17 +221,12 @@ internal sealed class ClaudePage
                     if (n.Name.Length > 0) { Break(); Put("img", null)["t"] = n.Name; }
                     return;
                 case "Table" or "DataGrid":
-                    Break();
-                    (_table, _kind) = (true, "row");
-                    Inside(n, false, false, null);
-                    (_table, _kind) = (false, "p");
-                    Break();
+                    _flow.Table(() => Inside(n, false, false, null));
                     return;
             }
-            // Beside each other, and not one word: the cells of a table, or parts that the page puts in one line.
-            _gap = _table ? " | " : " ";
+            _flow.Gap();
             Inside(n, bold, slanted, link);
-            _gap = _table ? " | " : " ";
+            _flow.Gap();
         }
 
         private void Inside(UiNode n, bool bold, bool slanted, string? link) { foreach (var k in n.Kids) Visit(k, bold, slanted, link); }
@@ -284,39 +234,8 @@ internal sealed class ClaudePage
         /// <summary>The name of a list item mixes up words and numbers from right to left. What is inside of it is right.</summary>
         private void Item(UiNode n)
         {
-            Break();
-            var (kind, mark) = (_kind, _mark);
-            _kind = "li";
-            _mark = "•";
-            IEnumerable<UiNode> kids = n.Kids;
-            if (n.Kids.FirstOrDefault() is { Type: "Text", Kids.Count: 0 } first && Mark(first.Name) is { } m) { _mark = m; kids = n.Kids.Skip(1); }
-            foreach (var k in kids) Visit(k, false, false, null);
-            (_kind, _mark) = (kind, mark);
-            Break();
-        }
-
-        /// <summary>What a list writes before its item, or null when it is a part of the text.</summary>
-        private static string? Mark(string s)
-        {
-            if (Regex.IsMatch(s, @"^\s*[•◦▪‣○■]\s*$")) return "•";
-            return Regex.Match(s, @"^[\s.)]*(\d{1,4})[\s.)]*$") is { Success: true } m && s.Trim().Length > m.Groups[1].Length ? m.Groups[1].Value + "." : null;
-        }
-
-        /// <summary>A word of code inside the text, or a block of lines.</summary>
-        private void Block(UiNode n, bool bold)
-        {
-            var text = new System.Text.StringBuilder();
-            double bottom = double.NaN;
-            foreach (var k in n.All().Where(k => k.Type == "Text" && k.Kids.Count == 0 && !Hidden(k)))
-            {
-                if (k.Top >= bottom - 4 && (text.Length == 0 || text[^1] != '\n')) text.Append('\n');
-                text.Append(k.Name);
-                bottom = double.IsNaN(bottom) ? k.Bottom : Math.Max(bottom, k.Bottom);
-            }
-            var s = text.ToString().Trim('\n');
-            if (!s.Contains('\n')) { Words(s, n.Top, n.Bottom, bold, false, true, null); return; }
-            Break();
-            Put("code", null)["t"] = s;
+            var mark = n.Kids.FirstOrDefault() is { Type: "Text", Kids.Count: 0 } first ? TextFlow.Mark(first.Name) : null;
+            _flow.Item(mark, () => { foreach (var k in n.Kids.Skip(mark != null ? 1 : 0)) Visit(k, false, false, null); });
         }
 
         private static string Label(UiNode n) => n.Name.Length > 0 ? n.Name : string.Join(" ", n.All().Where(k => k.Type == "Text" && k.Kids.Count == 0).Select(k => k.Name)).Trim();

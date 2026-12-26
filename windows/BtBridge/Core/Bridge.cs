@@ -681,12 +681,13 @@ public sealed class Bridge : IRequestHandler
             case "outline":
                 if (!Settings.AllowControl)
                     throw new RemoteException("denied", "השליטה במחשב הזה כבויה בהגדרות של גשר בלוטוס במחשב");
-                return await Outline.ReadAsync(new IntPtr(req["h"]?.GetValue<long>() ?? 0), req["have"]?.GetValue<string>(), req["first"]?.GetValue<bool>() == true);
+                return await Outline.ReadAsync(new IntPtr(req["h"]?.GetValue<long>() ?? 0), req["have"]?.GetValue<string>(), req["first"]?.GetValue<bool>() == true,
+                    req["rich"]?.GetValue<bool>() == true);
             case "outline-do":
                 if (!Settings.AllowControl)
                     throw new RemoteException("denied", "השליטה במחשב הזה כבויה בהגדרות של גשר בלוטוס במחשב");
                 await Outline.DoAsync(new IntPtr(req["h"]?.GetValue<long>() ?? 0), req["tag"]?.GetValue<string>() ?? "", req["i"]?.GetValue<int>() ?? -1,
-                    req["a"]?.GetValue<string>() ?? "", req["s"]?.GetValue<string>());
+                    req["a"]?.GetValue<string>() ?? "", req["s"]?.GetValue<string>(), req["l"]?.GetValue<int>() ?? -1);
                 return new JsonObject { ["ok"] = true };
             case "word" or "word-do" or "word-find":
             {

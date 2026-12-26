@@ -42,6 +42,27 @@ static class OutlineTests
             Item("button", "מזער"), Item("button", "הגדל"), Item("button", "סגור"), Item("button", "סגור"),
         });
         Check("OUT-EXTRA", extra.SequenceEqual(new[] { 1, 2, 3, 7, 8, 9 }), string.Join(",", extra));
+        // The lines of a page: what goes on in the same line of the screen is one paragraph.
+        var lines = new List<JsonObject>();
+        var flow = new TextFlow(kind => { var o = new JsonObject { ["k"] = kind }; lines.Add(o); return o; });
+        flow.Heading(() => flow.Words("כותרת", 0, 20, false, false, false, null));
+        flow.Words("ראו ", 30, 50, false, false, false, null);
+        flow.Words("כאן", 30, 50, false, false, false, null, 0);
+        flow.Words(" ושם", 30, 50, false, false, false, null);
+        flow.Words("עוד", 30, 50, true, false, false, null);
+        flow.Words("שורה חדשה", 52, 72, false, false, false, null);
+        flow.Gap();
+        flow.Words("לידה", 52, 72, false, false, false, null);
+        flow.List(() => { flow.Item(TextFlow.Mark("1. "), () => { flow.Words("א", 80, 100, false, false, false, null); flow.Words("ב", 102, 122, false, false, false, null); flow.List(() => flow.Item(null, () => flow.Words("ג", 124, 144, false, false, false, null))); }); });
+        flow.Block(new[] { ("x", 150d, 160d), ("y", 162d, 172d) }, 150, 172, false);
+        flow.Words("סוף", 180, 200, false, false, false, null);
+        string Of1(JsonObject o) => o["k"] + ":" + o["m"] + o["in"] + (o["x"] is JsonArray x ? string.Join("/", x.Select(r => r!["t"] + (r["l"] != null ? "*" : "") + (r["b"] != null ? "!" : ""))) : o["t"]!.ToString());
+        var written = string.Join(";", lines.Select(Of1)).Replace('\n', '~');
+        Check("OUT-PAGE", written == "h:כותרת;p:ראו /כאן*/ ושם/עוד!;p:שורה חדשה לידה;li:1.1א;li:1ב;li:•2ג;code:x~y;p:סוף", written);
+        Check("OUT-MARKS", TextFlow.Mark("• ") == "•" && TextFlow.Mark(" .3") == "3." && TextFlow.Mark("2026") == null && TextFlow.Mark("א") == null);
+        extra = Outline.Extra(new[] { Item("head", "קול"), new JsonObject { ["k"] = "h", ["x"] = new JsonArray(new JsonObject { ["t"] = "קול" }) }, new JsonObject { ["k"] = "p", ["x"] = new JsonArray(new JsonObject { ["t"] = "עוצמה" }) }, Item("check", "עוצמה"),
+            new JsonObject { ["k"] = "p", ["x"] = new JsonArray(new JsonObject { ["t"] = "עוצמה", ["l"] = 0 }) } });
+        Check("OUT-PAGE-EXTRA", extra.SequenceEqual(new[] { 1, 2 }), string.Join(",", extra));
         var small = Rec.Zip(Rec.Json(Rec.Res, 5, new JsonObject { ["t"] = new string('א', 5000) }));
         Check("OUT-ZIP", small.Length < 1000 && small[5] == 0 && Rec.Parse(small).Id == 5 && Rec.Zip(new byte[8]).Length == 8, small.Length.ToString());
         Window w1 = null!;

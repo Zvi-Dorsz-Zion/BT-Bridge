@@ -117,8 +117,7 @@ public static class ClaudeChat
         {
             Type = (Get<ControlType?>(AutomationElement.ControlTypeProperty, null)?.ProgrammaticName ?? "").Replace("ControlType.", ""),
             Name = Get(AutomationElement.NameProperty, ""), Class = Get(AutomationElement.ClassNameProperty, ""), Value = Get(ValuePattern.ValueProperty, ""),
-            // Windows puts signs of direction around it.
-            Role = Get(AutomationElement.LocalizedControlTypeProperty, "").Trim('\u200e', '\u200f', '\u202a', '\u202b', '\u202c', ' ').ToLowerInvariant(),
+            Role = TextFlow.Role(Get(AutomationElement.LocalizedControlTypeProperty, "")),
             Top = box.Top, Bottom = box.Bottom, Enabled = Get(AutomationElement.IsEnabledProperty, true), Element = e,
             On = e.GetCachedPropertyValue(TogglePattern.ToggleStateProperty, true) is ToggleState t ? t == ToggleState.On
                 : e.GetCachedPropertyValue(SelectionItemPattern.IsSelectedProperty, true) as bool?,
