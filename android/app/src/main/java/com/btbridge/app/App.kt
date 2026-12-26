@@ -56,6 +56,7 @@ class App : Application() {
                 }.getOrElse { "היומן לא נקרא: ${it.message}" }
             }
         }
+        logCrashes()
         com.btbridge.app.core.AppInfo.version = runCatching { packageManager.getPackageInfo(packageName, 0).versionName }.getOrNull() ?: "0"
         // Notification channels exist from Android 8.0; before it the notifications simply have no channel.
         if (Build.VERSION.SDK_INT >= 26) {
@@ -72,6 +73,31 @@ class App : Application() {
             if (p.firstInstallTime == p.lastUpdateTime) bridge.store.newsSeen = com.btbridge.app.core.AppInfo.version
         }
         AppLinks.start(this)
+    }
+
+    /**
+     * A crash is written to the log, which the computer can show, and then goes on to Android as always. Only where it happened: what an
+     * error says may hold an address or something that was written. Errors of the app's own build (LinkageError) hold only names of code.
+     * The names are the shortened ones of R8, and mapping.txt of the same version translates them.
+     */
+    private fun logCrashes() {
+        val next = Thread.getDefaultUncaughtExceptionHandler()
+        Thread.setDefaultUncaughtExceptionHandler { thread, error ->
+            runCatching {
+                val text = StringBuilder("קריסה, גרסה ${com.btbridge.app.core.AppInfo.version}, אנדרואיד ${Build.VERSION.RELEASE}, ${thread.name}")
+                var e: Throwable? = error
+                var depth = 0
+                while (e != null && depth < 4) {
+                    text.append("\n  ").append(e.javaClass.name)
+                    if (e is LinkageError) text.append(": ").append(e.message)
+                    e.stackTrace.take(20).forEach { text.append("\n    ").append(it) }
+                    e = e.cause
+                    depth++
+                }
+                Log.w(text.toString())
+            }
+            next?.uncaughtException(thread, error)
+        }
     }
 }
 
