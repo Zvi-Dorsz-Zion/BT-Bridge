@@ -81,6 +81,7 @@ public sealed class SeparateBrowserWindow : Window
     {
         App.Core.Settings.Browser = kind;
         App.Core.Settings.Save();
+        KeptBrowsers.CloseAll(); // they are in the other one
         Refresh();
     }
 

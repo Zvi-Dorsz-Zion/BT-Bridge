@@ -608,6 +608,8 @@ public sealed class Bridge : IRequestHandler
                 ScreenSource src;
                 string mode = "screen";
                 bool cancelled = false, admin = false;
+                Action? joined = null;
+                int waited = 0;
                 if (req["browser"]?.GetValue<bool>() == true)
                 {
                     // A separate browser that only the other device sees (PROTOCOL.md section 7).
@@ -617,20 +619,35 @@ public sealed class Bridge : IRequestHandler
                         vh = Math.Clamp(req["vh"]?.GetValue<int>() ?? 860, ui ? RemoteBrowser.MinH : 400, RemoteBrowser.MaxH);
                     // Opening takes seconds. A viewer that gave up meanwhile must not leave the browser open behind it.
                     s.ExpectCancel(id, () => Volatile.Write(ref cancelled, true));
+                    bool live = req["live"]?.GetValue<bool>() == true;
+                    // "keep": the tabs stay when the viewer leaves, and the next stream goes on with them.
+                    bool keep = ui && req["keep"]?.GetValue<bool>() == true && req["pc"] == null
+                        && req["touch"]?.GetValue<bool>() == true && req["tabs"]?.GetValue<bool>() == true;
+                    var mark = KeptBrowsers.Mark(s.PeerFp);
+                    var kept = keep ? KeptBrowsers.Take(s.PeerFp, Settings.Browser) : null;
                     RemoteBrowser b;
                     try
                     {
                         // "pc": the user's everyday browser, through the extension in it, and not the separate one.
-                        if (req["pc"]?.GetValue<string>() is { } pc)
+                        if (kept != null)
+                        {
+                            b = kept;
+                            b.Rejoin(vw, vh, live);
+                            waited = b.Count;
+                        }
+                        else if (req["pc"]?.GetValue<string>() is { } pc)
                             b = await EverydayBrowser.ViewAsync(pc, req["tab"]?.GetValue<int>(), req["copy"]?.GetValue<bool>() == true, Settings.BrowserHome, vw, vh,
                                 touch: req["touch"]?.GetValue<bool>() == true, ui: ui, sites: new SiteChoices(Settings.IsMobileSite, Settings.SetMobileSite),
-                                live: req["live"]?.GetValue<bool>() == true, ask: req["ask"]?.GetValue<bool>() == true);
+                                live: live, ask: req["ask"]?.GetValue<bool>() == true);
                         else b = await RemoteBrowser.StartAsync(Settings.Browser, Settings.DownloadDir, Settings.BrowserHome, vw, vh,
                             touch: req["touch"]?.GetValue<bool>() == true, withTabs: req["tabs"]?.GetValue<bool>() == true,
-                            ui: ui, sites: new SiteChoices(Settings.IsMobileSite, Settings.SetMobileSite), live: req["live"]?.GetValue<bool>() == true,
-                            ask: req["ask"]?.GetValue<bool>() == true);
+                            ui: ui, sites: new SiteChoices(Settings.IsMobileSite, Settings.SetMobileSite), live: live,
+                            ask: req["ask"]?.GetValue<bool>() == true, keep: keep);
                     }
                     catch { s.ForgetCancel(id); throw; }
+                    // Tabs that already waited wait again, whatever happens from here. A new browser, that nobody has seen yet, doesn't.
+                    if (kept != null) KeptBrowsers.Join(b, this, s.PeerFp, mark);
+                    else if (keep) joined = () => KeptBrowsers.Join(b, this, s.PeerFp, mark);
                     src = new ScreenSource(s, id, b, b, Codec, req) { Program = req["pc"] != null ? "הדפדפן הרגיל" : "דפדפן נפרד", Owned = b };
                     b.PageChanged += (url, title) => src.Info(new JsonObject { ["url"] = url, ["title"] = title });
                     b.TabsChanged += tabs => src.Info(new JsonObject { ["tabs"] = tabs });
@@ -656,6 +673,7 @@ public sealed class Bridge : IRequestHandler
                 var opened = new JsonObject { ["ok"] = true, ["kind"] = "windows", ["monitors"] = mons, ["mode"] = mode };
                 if (admin) opened["admin"] = true;
                 if (src.Owned is RemoteBrowser { OffersLive: true }) opened["live"] = true;
+                if (waited > 0) opened["kept"] = waited;
                 src.Listen();
                 try { s.Reply(id, opened); }
                 catch { src.Stop(); throw; }
@@ -668,6 +686,7 @@ public sealed class Bridge : IRequestHandler
                         src.Stop();
                         return null;
                     }
+                    joined?.Invoke();
                     rb.PushTabs(force: true); // the viewer is listening only now
                     rb.PushAddress();
                     rb.PushPage(force: true);
@@ -676,6 +695,11 @@ public sealed class Bridge : IRequestHandler
                 Notice?.Invoke(NoticeKind.Control, src.IsFullScreen ? $"{DisplayName(s)} צופה במסך ושולט בו" : $"{DisplayName(s)} שולט ב: {src.Program}");
                 return null;
             }
+            case "tabs-kept":
+                return new JsonObject { ["ok"] = true, ["n"] = KeptBrowsers.Count(s.PeerFp) };
+            case "tabs-close":
+                KeptBrowsers.Close(s.PeerFp);
+                return new JsonObject { ["ok"] = true };
             case "windows":
                 return new JsonObject { ["ok"] = true, ["items"] = AppWindows.List(), ["browser"] = BrowserHost.FindBrowser(Settings.Browser) != null };
             case "outline":

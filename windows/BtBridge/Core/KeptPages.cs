@@ -1,7 +1,7 @@
 namespace BtBridge.Core;
 
 /// <summary>
-/// Pages of the separate browser that an app on the phone has just left. They wait here for a while, so whoever comes back in a moment
+/// Pages of the separate browser that an app on the phone has just left (or all the tabs of its own browser, <see cref="KeptBrowsers"/>). They wait here for a while, so whoever comes back in a moment
 /// doesn't wait for the site to load again. Each has a name (the browser and the account), and only one of a name is kept.
 /// <para>While the phone is connected they stay longer than after it went away. A page takes memory for as long as it stays.</para>
 /// </summary>
@@ -23,13 +23,18 @@ public sealed class KeptPages<T> where T : class
     private readonly Func<T, bool> _alive;
     private readonly Action<T> _close;
     private readonly Func<long> _now;
+    private readonly long _hereMs, _awayMs;
     private readonly List<Item> _all = new();
     private readonly Timer _timer;
 
     /// <param name="what">For the log.</param>
     /// <param name="now">The time in milliseconds. Settable for the tests.</param>
-    public KeptPages(string what, Func<T, bool> alive, Action<T> close, Func<long>? now = null)
+    /// <param name="hereMs">How long a page stays while the phone is connected.</param>
+    /// <param name="awayMs">And after it went away.</param>
+    public KeptPages(string what, Func<T, bool> alive, Action<T> close, Func<long>? now = null, long hereMs = HereMs, long awayMs = AwayMs)
     {
+        _hereMs = hereMs;
+        _awayMs = awayMs;
         _what = what;
         _alive = alive;
         _close = close;
@@ -66,6 +71,23 @@ public sealed class KeptPages<T> where T : class
         return null;
     }
 
+    /// <summary>The page of this name, which goes on waiting, or null.</summary>
+    public T? Find(string name) { lock (_all) return _all.Find(x => x.Name == name)?.Page; }
+
+    public bool Any { get { lock (_all) return _all.Count > 0; } }
+
+    /// <summary>Closes the page of this name now, or (null) all of them.</summary>
+    public void Drop(string? name = null)
+    {
+        List<Item> old;
+        lock (_all)
+        {
+            old = _all.Where(i => name == null || i.Name == name).ToList();
+            _all.RemoveAll(old.Contains);
+        }
+        foreach (var i in old) Close(i.Page);
+    }
+
     /// <summary>Closes whatever has waited long enough. By itself every half a minute.</summary>
     internal void Sweep()
     {
@@ -84,10 +106,10 @@ public sealed class KeptPages<T> where T : class
     {
         if (!_alive(i.Page)) return true;
         long now = _now();
-        if (i.Here == null) return now - i.Left >= AwayMs;
+        if (i.Here == null) return now - i.Left >= _awayMs;
         if (i.Here()) i.Away = -1;
         else if (i.Away < 0) i.Away = now;
-        return now - i.Left >= HereMs || i.Away >= 0 && now - i.Away >= AwayMs;
+        return now - i.Left >= _hereMs || i.Away >= 0 && now - i.Away >= _awayMs;
     }
 
     private void Close(T page)

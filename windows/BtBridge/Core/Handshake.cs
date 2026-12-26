@@ -65,6 +65,8 @@ public static class Handshake
         "web",
         // 0.7: the phone's own browser screen uses this computer's internet (PROTOCOL.md section 11).
         "net",
+        // 0.16: the separate browser's tabs stay when the phone leaves them ("keep" in screen-open, "tabs-kept", "tabs-close").
+        "keep",
         // 0.8: the separate browser's page as a live copy, which the phone draws itself ("live" in screen-open).
         "live",
         // 0.9: the computer's everyday browser ("window-url", "pc-tabs", and "pc" in screen-open).

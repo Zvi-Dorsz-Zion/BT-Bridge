@@ -485,6 +485,7 @@ public sealed class AppSettings
     {
         lock (Gate) Trusted.RemoveAll(t => t.Fp == fp);
         Save();
+        KeptBrowsers.Close(fp);
     }
 
     /// <summary>"Remove device": forgets it and everything kept for it here (nickname, saved places, sort choices).</summary>
@@ -503,6 +504,7 @@ public sealed class AppSettings
                 foreach (var k in Sorts.Keys.Where(k => k.StartsWith(fp + "|", StringComparison.Ordinal)).ToList()) Sorts.Remove(k);
         }
         Save();
+        if (fp.Length > 0) KeptBrowsers.Close(fp);
     }
 }
 

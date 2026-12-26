@@ -28,7 +28,9 @@ public sealed class RemoteBrowser : IScreenGrabber, IInputSink, IDisposable
     private readonly bool _ui;
     private readonly SiteChoices? _sites;
     /// <summary>The viewer can draw the page itself from what it is made of (PROTOCOL.md section 7, "live").</summary>
-    private readonly bool _live;
+    private volatile bool _live;
+    /// <summary>The tabs are ready for such a viewer. When they stay after this viewer, the next one may be like that even if this one isn't.</summary>
+    private readonly bool _liveReady;
     private string _lastPage = "";
     private byte[]? _frame;
     /// <summary>The page's size in the picture that is shown now.</summary>
@@ -67,7 +69,7 @@ public sealed class RemoteBrowser : IScreenGrabber, IInputSink, IDisposable
 
     public string Url { get; private set; } = "";
 
-    private RemoteBrowser(TabHost host, string home, bool withTabs, int vw, int vh, bool touch, bool ui, SiteChoices? sites, bool live, bool ask)
+    private RemoteBrowser(TabHost host, string home, bool withTabs, int vw, int vh, bool touch, bool ui, SiteChoices? sites, bool live, bool ask, bool keep)
     {
         _ask = ask && ui;
         _host = host;
@@ -79,6 +81,7 @@ public sealed class RemoteBrowser : IScreenGrabber, IInputSink, IDisposable
         _ui = ui;
         _sites = sites;
         _live = live && ui && touch;
+        _liveReady = _live || keep && ui && touch;
     }
 
     /// <summary>
@@ -89,16 +92,17 @@ public sealed class RemoteBrowser : IScreenGrabber, IInputSink, IDisposable
     /// <paramref name="ui"/>: the viewer has a browser's own screen around the page, and gets <see cref="PageNews"/> for it.
     /// <paramref name="live"/>: it draws a live copy of the page instead of pictures. Only together with touch and ui.
     /// <paramref name="ask"/>: it can answer when a page asks for a file or a date. Only together with ui.
+    /// <paramref name="keep"/>: the tabs may stay after it left (<see cref="KeptBrowsers"/>).
     /// </summary>
     public static async Task<RemoteBrowser> StartAsync(string prefer, string downloadDir, string startUrl, int vw, int vh, bool touch = false,
-        bool withTabs = false, bool ui = false, SiteChoices? sites = null, bool live = false, bool ask = false) =>
-        await StartIn(await BrowserHost.UseAsync(prefer, downloadDir), startUrl, vw, vh, touch, withTabs, ui, sites, live, ask: ask).ConfigureAwait(false);
+        bool withTabs = false, bool ui = false, SiteChoices? sites = null, bool live = false, bool ask = false, bool keep = false) =>
+        await StartIn(await BrowserHost.UseAsync(prefer, downloadDir), startUrl, vw, vh, touch, withTabs, ui, sites, live, ask: ask, keep: keep).ConfigureAwait(false);
 
     /// <summary>The same in this browser. <paramref name="first"/>: the first page, if not the usual one. <paramref name="tab"/>: a tab that is open there already.</summary>
     internal static async Task<RemoteBrowser> StartIn(TabHost host, string startUrl, int vw, int vh, bool touch, bool withTabs, bool ui,
-        SiteChoices? sites, bool live, string? first = null, string? tab = null, bool ask = false)
+        SiteChoices? sites, bool live, string? first = null, string? tab = null, bool ask = false, bool keep = false)
     {
-        var b = new RemoteBrowser(host, startUrl, withTabs, vw, vh, touch, ui, sites, live, ask);
+        var b = new RemoteBrowser(host, startUrl, withTabs, vw, vh, touch, ui, sites, live, ask, keep);
         try
         {
             b._host.Listen(b.OnBrowserEvent);
@@ -154,10 +158,10 @@ public sealed class RemoteBrowser : IScreenGrabber, IInputSink, IDisposable
             // Over a copy the viewer's finger moves the copy, and it knows by itself when that is at its top.
             if (c == _active && !(Copies(c) && o["pull"] != null)) PageNews?.Invoke(o);
         }, shared: _host.IsBorrowed(c.Id), ask: _ask);
-        if (_live)
+        if (_liveReady)
         {
             c.Page.Live = new LivePage(c, Shrink);
-            c.Page.Live.CantChanged += () => { if (c == _active) Show(c); };
+            c.Page.Live.CantChanged += () => { if (_live && c == _active) Show(c); };
             c.Page.Live.UncopiedChanged += () => { if (c == _active) PushLive(); };
             await c.Page.Live.StartAsync().ConfigureAwait(false);
         }
@@ -289,7 +293,7 @@ public sealed class RemoteBrowser : IScreenGrabber, IInputSink, IDisposable
     // ---------------------------------------------------------------- picture or live copy
 
     /// <summary>This tab is shown as a copy, and not as pictures.</summary>
-    private static bool Copies(BrowserConn c) => c.Page.Live is { Cant: null } && !c.Page.AsPicture;
+    private bool Copies(BrowserConn c) => _live && c.Page.Live is { Cant: null } && !c.Page.AsPicture;
 
     /// <summary>The viewer asked for live copies.</summary>
     internal bool OffersLive => _live;
@@ -1088,6 +1092,78 @@ public sealed class RemoteBrowser : IScreenGrabber, IInputSink, IDisposable
         Fire("Input.dispatchKeyEvent", new JsonObject { ["type"] = "keyUp", ["key"] = key, ["code"] = key, ["windowsVirtualKeyCode"] = vk });
     }
 
+    // ---------------------------------------------------------------- between viewers
+
+    /// <summary>Takes this browser to wait for the next viewer (<see cref="KeptBrowsers"/>). False: its tabs close. Null: they always do.</summary>
+    internal Func<bool>? Keep;
+
+    private bool _parked;
+
+    /// <summary>How many tabs there are.</summary>
+    internal int Count { get { lock (_tabs) return _tabs.Count; } }
+
+    /// <summary>The viewer left. The tabs stay for the next one, or close.</summary>
+    internal void ViewerLeft()
+    {
+        if (Keep is { } keep && Alive)
+        {
+            Park();
+            if (keep()) return;
+        }
+        Dispose();
+    }
+
+    /// <summary>Nobody looks: the pages go on, and nothing of them is sent or heard.</summary>
+    private void Park()
+    {
+        BrowserConn[] mine;
+        lock (_tabs)
+        {
+            if (_disposed || _parked) return;
+            _parked = true;
+            mine = _tabs.ToArray();
+        }
+        PageChanged = null;
+        TabsChanged = null;
+        PageNews = null;
+        Ended = null;
+        _resting = true;
+        Show(_active);
+        lock (_frameGate) _frame = null;
+        foreach (var c in mine) c.Page.Watch?.Quiet();
+        _host.Idle(true);
+    }
+
+    /// <summary>A viewer came back to the tabs. Afterwards it is told everything, as when they had just opened.</summary>
+    internal void Rejoin(int vw, int vh, bool live)
+    {
+        lock (_tabs)
+        {
+            _parked = false;
+            _lastTabs = _lastPage = "";
+            // Chosen for the page that was there then. The viewer chooses again when it has to.
+            foreach (var x in _tabs) x.Page.AsPicture = false;
+        }
+        _host.Idle(false);
+        Ended = null;
+        _live = live && _liveReady;
+        lock (_showGate) _lastLive = "";
+        lock (_frameGate)
+        {
+            _frame = null;
+            _frameW = vw;
+            _frameH = vh;
+        }
+        _vw = vw;
+        _vh = vh;
+        _sizedAt = Environment.TickCount64;
+        _resting = false;
+        var c = _active;
+        if (c.Page.W != vw || c.Page.H != vh) c.Fire("Emulation.setDeviceMetricsOverride", Size(c));
+        _host.Front(c);
+        Show(c);
+    }
+
     private bool _disposed;
 
     /// <summary>The viewer left: its tabs close. The browser closes too, unless someone else still uses it.</summary>
@@ -1099,6 +1175,7 @@ public sealed class RemoteBrowser : IScreenGrabber, IInputSink, IDisposable
             if (_disposed) return;
             _disposed = true;
             mine = _tabs.ToArray();
+            if (_parked) _host.Idle(false);
         }
         foreach (var c in mine)
         {

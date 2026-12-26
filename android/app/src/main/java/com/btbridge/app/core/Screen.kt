@@ -277,6 +277,9 @@ class ScreenClient(private val s: Session) : StreamSink {
      * the frame is really on screen, so frames can't pile up while drawing lags behind (PROTOCOL.md section 7, flow control).
      */
     @Volatile var manualAck = false
+    /** How many tabs of the separate browser were still there from before, when the stream opened (PROTOCOL.md section 7, "keep"). */
+    @Volatile var kept = 0
+        private set
     /** [close] was called; an [open] still waiting for its answer cancels the stream as soon as it opens. */
     @Volatile private var closed = false
 
@@ -309,6 +312,7 @@ class ScreenClient(private val s: Session) : StreamSink {
             kind = res.str("kind") ?: ""
             mode = res.str("mode") ?: "screen"
             admin = res.optBoolean("admin")
+            kept = res.optInt("kept")
             val arr = res.optJSONArray("monitors") ?: JSONArray()
             monitors = (0 until arr.length()).map { arr.getJSONObject(it) }
             // The viewer left while the other side was still opening: it started streaming after our cancel went out.

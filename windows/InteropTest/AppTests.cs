@@ -170,7 +170,7 @@ static class AppTests
         return fails == 0 ? 0 : 1;
     }
 
-    /// <param name="part">One part of the test ("first", "login", "tabs", "shared", "pages", "web", "live", "touch"), or "" for all of it.</param>
+    /// <param name="part">One part of the test ("first", "login", "tabs", "keep", "shared", "pages", "web", "live", "touch"), or "" for all of it.</param>
     public static async Task<int> RunBrowser(string prefer, string part = "")
     {
         // Never the real profile: the user's logins live there.
@@ -179,6 +179,7 @@ static class AppTests
         foreach (var (name, run) in new (string, Func<Task<int>>)[]
         {
             ("first", () => RunBrowserFirst(prefer)), ("login", () => RunBrowserKeepsLogin(prefer)), ("tabs", () => RunBrowserTabs(prefer)),
+            ("keep", () => RunBrowserKeep(prefer)),
             ("shared", () => RunBrowserShared(prefer)), ("pages", () => RunBrowserPages(prefer)), ("web", () => RunBrowserWeb(prefer)), ("live", () => LiveTests.Run(prefer)),
             ("touch", async () => await RunBrowserTouch(prefer) + await RunBrowserShrunk(prefer, touch: true) + await RunBrowserShrunk(prefer, touch: false)),
         })
@@ -673,6 +674,88 @@ static class AppTests
     /// One browser for everyone (0.7): two phones at once and a tab in the background. Each sees only its own tabs, both
     /// pictures move together, the login is shared, and the browser closes only after the last one has left.
     /// </summary>
+    /// <summary>The viewer leaves and comes back: every tab is as it was left. And all the ways in which they do close.</summary>
+    private static async Task<int> RunBrowserKeep(string prefer)
+    {
+        int fails = 0;
+        void Check(string name, bool ok, string more = "") { Console.WriteLine($"{name} {(ok ? "ok" : "FAILED " + more)}"); if (!ok) fails++; }
+        bool Wait(Func<bool> f, int tenths = 80) { for (int i = 0; i < tenths && !f(); i++) Thread.Sleep(100); return f(); }
+        static string Read(Func<Task<string>> f) { try { return f().Result; } catch { return ""; } }
+        var site = new System.Net.Sockets.TcpListener(System.Net.IPAddress.Loopback, 0);
+        site.Start();
+        var at = "http://127.0.0.1:" + ((System.Net.IPEndPoint)site.LocalEndpoint).Port;
+        _ = Serve(site, req => Page($"<meta name=viewport content='width=device-width'><title>{req.Split(' ')[1].Trim('/')}</title><input id=i><div style='height:4000px'>x</div>"));
+        var dir = Path.Combine(Path.GetTempPath(), "btb-browser-test");
+        var exe = BrowserHost.FindBrowser(prefer)!;
+        // Never the settings of the program that is installed here.
+        var log = Log.Dir;
+        Log.Dir = Path.Combine(Path.GetTempPath(), "btb-keep-test");
+        Directory.CreateDirectory(Log.Dir);
+        var bridge = new Bridge(); // without any phone connected
+        RemoteBrowser? b = null;
+        async Task<RemoteBrowser> Open()
+        {
+            var mark = KeptBrowsers.Mark("fp");
+            var n = await RemoteBrowser.StartAsync(prefer, dir, at + "/a", 400, 700, touch: true, withTabs: true, ui: true, keep: true);
+            KeptBrowsers.Join(n, bridge, "fp", mark);
+            Wait(() => Read(() => n.Eval("document.title+document.readyState")) == "acomplete");
+            return n;
+        }
+        try
+        {
+            b = await Open();
+            b.Input(new JsonObject { ["t"] = "tab-new", ["url"] = at + "/b" }, b.Monitors()[0], 0, 0, false);
+            Check("KEEP-TWO", Wait(() => b.Count == 2 && Read(() => b.Eval("document.title+document.readyState")) == "bcomplete"));
+            Read(() => b.Eval("i.value='typed';scrollTo(0,1500);''"));
+            bool told = false;
+            b.TabsChanged += _ => told = true;
+            Check("KEEP-IN-USE", BrowserHost.AnyUsed);
+            b.ViewerLeft();
+            Check("KEEP-WAITS", KeptBrowsers.Count("fp") == 2 && KeptBrowsers.Any && b.Alive && KeptBrowsers.Count("other") == 0);
+            // The browser runs, but nobody uses it: a big file may go over the phone's own network.
+            Check("KEEP-NOT-IN-USE", !BrowserHost.AnyUsed && BrowserHost.IsUsed(exe));
+            b.PushTabs(force: true);
+            Check("KEEP-NOTHING-TOLD", !told);
+            var same = KeptBrowsers.Take("fp", prefer);
+            Check("KEEP-SAME", same == b && KeptBrowsers.Count("fp") == 0);
+            JsonArray? tabs = null;
+            b.TabsChanged += t => tabs = t;
+            b.Rejoin(500, 600, live: false);
+            b.PushTabs(force: true);
+            Check("KEEP-LIST", tabs?.Count == 2 && tabs[1]!["active"]!.GetValue<bool>() && BrowserHost.AnyUsed);
+            Check("KEEP-AS-LEFT", Read(() => b.Eval("i.value+' '+scrollY")) == "typed 1500", Read(() => b.Eval("i.value+' '+scrollY")));
+            Check("KEEP-NEW-SIZE", Wait(() => Read(() => b.Eval("innerWidth+'x'+innerHeight")) == "500x600"));
+            Check("KEEP-PICTURE", Wait(() => b.Grab(0, 100, 120) != null));
+
+            // Closed while it is looked at: it doesn't wait afterwards.
+            KeptBrowsers.Close("fp");
+            b.ViewerLeft();
+            Check("KEEP-CLOSED", KeptBrowsers.Count("fp") == 0 && Wait(() => !BrowserHost.IsUsed(exe)));
+            BrowserHost.WaitClosed(TimeSpan.FromSeconds(15));
+            // And while it waits, by "stop the control".
+            b = await Open();
+            b.ViewerLeft();
+            ScreenSource.StopAll();
+            Check("KEEP-STOPPED", !KeptBrowsers.Any && Wait(() => !BrowserHost.IsUsed(exe)));
+            BrowserHost.WaitClosed(TimeSpan.FromSeconds(15));
+            // A viewer that didn't ask for it, as an older phone.
+            b = await Open();
+            b.Keep = null;
+            b.ViewerLeft();
+            Check("KEEP-NOT-ASKED", !KeptBrowsers.Any && Wait(() => !BrowserHost.IsUsed(exe)));
+        }
+        catch (Exception ex) { Console.WriteLine("KEEP FAILED " + ex); fails++; }
+        finally
+        {
+            KeptBrowsers.CloseAll();
+            b?.Dispose();
+            site.Stop();
+            Log.Dir = log;
+        }
+        BrowserHost.WaitClosed(TimeSpan.FromSeconds(15));
+        return fails;
+    }
+
     private static async Task<int> RunBrowserShared(string prefer)
     {
         // A page that keeps changing (its picture must keep changing too), with a cookie set by its address.

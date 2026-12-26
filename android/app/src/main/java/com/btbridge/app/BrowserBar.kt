@@ -47,6 +47,7 @@ import androidx.compose.material.icons.filled.AccountCircle
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Bolt
 import androidx.compose.material.icons.filled.Bookmarks
+import androidx.compose.material.icons.filled.ClearAll
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Computer
 import androidx.compose.material.icons.filled.Devices
@@ -230,6 +231,8 @@ private fun SafetyIcon(safety: Safety) = when (safety) {
 enum class BrowserAction {
     BACK, FORWARD, STAR, INFO, RELOAD, STOP, NEW_TAB, BOOKMARKS, HISTORY, RECENT, DOWNLOADS, SHARE, HOME_SCREEN, FIND, MOBILE,
     KEYBOARD, KEYS, QUALITY, ZOOM, HIDE_BAR, EXIT,
+    /** Every tab closes. Leaving alone keeps them. */
+    CLOSE_ALL,
     /** The same page another way: as pictures or as a copy in the same tab, or in the other browser (the phone's own, the computer's). */
     AS_PICTURE, AS_COPY, FAST, COMPUTER,
     /** A way for all the pages of this site, also the next time. */
@@ -241,12 +244,13 @@ enum class BrowserAction {
 /**
  * The ⋮ menu. [web], [pages], [newTab]: what this computer's version can do; the rest isn't offered. [picture]: the page is a
  * picture from the computer, and not drawn by the phone. [ways]: other ways to see this page now. [home]: an icon of the home
- * screen can open this page again.
+ * screen can open this page again. [closeAll]: the tabs stay when the browser is left, so closing them is a choice of its own.
  */
 @Composable
 fun BrowserMenu(
     open: Boolean, onDismiss: () -> Unit, url: String, page: PageState, web: Boolean, pages: Boolean, tabs: Boolean, newTab: Boolean,
-    zoomed: Boolean, picture: Boolean = true, downloads: Boolean = true, ways: List<BrowserAction> = emptyList(), home: Boolean = true, act: (BrowserAction) -> Unit,
+    zoomed: Boolean, picture: Boolean = true, downloads: Boolean = true, ways: List<BrowserAction> = emptyList(), home: Boolean = true, closeAll: Boolean = false,
+    act: (BrowserAction) -> Unit,
 ) = DropdownMenu(open, onDismiss) {
     fun go(a: BrowserAction) { onDismiss(); act(a) }
     val site = BrowserPages.isWeb(url)
@@ -302,7 +306,8 @@ fun BrowserMenu(
     }
     if (zoomed) line(Icons.Filled.ZoomOutMap, "חזרה לגודל רגיל", BrowserAction.ZOOM)
     line(Icons.Filled.ExpandLess, "הסתר את הסרגל", BrowserAction.HIDE_BAR)
-    line(Icons.AutoMirrored.Filled.ExitToApp, "סגור את הדפדפן", BrowserAction.EXIT)
+    if (closeAll) line(Icons.Filled.Close, "סגור את כל הכרטיסיות", BrowserAction.CLOSE_ALL)
+    line(Icons.AutoMirrored.Filled.ExitToApp, if (closeAll) "יציאה מהדפדפן" else "סגור את הדפדפן", BrowserAction.EXIT)
 }
 
 // ---------------------------------------------------------------------- tabs
@@ -319,13 +324,24 @@ class OtherTabs(val tabs: List<EverydayTab>?, val error: String?, val take: Bool
 fun BrowserTabs(
     tabs: List<BrowserTab>, pictures: Map<String, Bitmap>, canAdd: Boolean,
     onPick: (BrowserTab) -> Unit, onCloseTab: (BrowserTab) -> Unit, onNew: () -> Unit, onDone: () -> Unit, others: OtherTabs? = null,
+    onCloseAll: (() -> Unit)? = null,
 ) {
     BackHandler(onBack = onDone)
+    var sure by remember { mutableStateOf(false) }
+    if (sure && onCloseAll != null) AlertDialog(
+        onDismissRequest = { sure = false },
+        title = { Text(if (tabs.size == 1) "לסגור את הכרטיסייה?" else "לסגור את כל ${tabs.size} הכרטיסיות?") },
+        confirmButton = { TextButton(onClick = { sure = false; onCloseAll() }) { Text("סגור") } },
+        dismissButton = { TextButton(onClick = { sure = false }) { Text("ביטול") } },
+    )
     Scaffold(topBar = {
         TopAppBar(
             title = { Text(if (tabs.size == 1) "כרטיסייה אחת" else "${tabs.size} כרטיסיות") },
             navigationIcon = { IconButton(onClick = onDone) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "חזרה לדף") } },
-            actions = { IconButton(onClick = onNew, enabled = canAdd) { Icon(Icons.Filled.Add, "כרטיסייה חדשה") } },
+            actions = {
+                if (onCloseAll != null) IconButton(onClick = { sure = true }) { Icon(Icons.Filled.ClearAll, "סגור את כל הכרטיסיות") }
+                IconButton(onClick = onNew, enabled = canAdd) { Icon(Icons.Filled.Add, "כרטיסייה חדשה") }
+            },
         )
     }) { pad ->
         Column(Modifier.padding(pad).fillMaxSize()) {

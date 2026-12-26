@@ -198,6 +198,13 @@ private class EverydayPick(tab: Int?) {
     var error by mutableStateOf<String?>(null)
 }
 
+/** The computer's half of the browser ([Browsers]) stays when its screen doesn't. What is asked of it meanwhile waits until its tabs are here ([ready]). */
+@Composable
+private fun KeptHalf(side: BrowserSide, ready: Boolean) {
+    LaunchedEffect(ready) { if (ready) side.back() }
+    DisposableEffect(Unit) { onDispose { side.away() } }
+}
+
 /**
  * The computer's screen on the phone.
  * The computer's screen or one program: tap = click, double tap = double click, one finger drag = scroll,
@@ -320,6 +327,20 @@ fun RemoteScreen(s: Session, target: RemoteTarget?, start: String? = null, sides
     /** Ends the computer's browser. When the phone's own has tabs, those are seen then; otherwise the whole screen closes. */
     fun leave() { if (sides?.endComputer() != true) onClose() }
 
+    /** A small copy of the picture, for the screen of tabs. */
+    fun keepPicture(tab: String?) {
+        copyShown()?.let { w -> if (tab != null) w.small(300)?.let { pictures[tab] = it }; return }
+        val bmp = bitmap ?: return
+        if (tab == null || version == 0) return
+        pictures[tab] = Bitmap.createScaledBitmap(bmp, 300, maxOf(1, 300 * bmp.height / bmp.width), true)
+    }
+
+    /** Leaves. The tabs stay, when the computer can keep them. */
+    fun exit() {
+        keepPicture(tabs.firstOrNull { it.active }?.id)
+        onClose()
+    }
+
     /** As in a browser on the phone: back closes what is open over the page, then goes back in it, and at last leaves. */
     fun back() {
         val now = System.currentTimeMillis()
@@ -335,9 +356,10 @@ fun RemoteScreen(s: Session, target: RemoteTarget?, start: String? = null, sides
             // Like an app: only what the icon opened closes, and the home screen is seen again. The other tabs stay for later.
             sides != null && bare && all > 1 -> {
                 sides.bare = false
-                if (tabs.size > 1 && tab != null) client.input("tab-close", extra = { put("tab", tab.id) }) else leave()
+                if (tabs.size > 1 && tab != null) client.input("tab-close", extra = { put("tab", tab.id) }) else if (!sides.closeComputer()) onClose()
                 (ctx as? Activity)?.moveTaskToBack(true)
             }
+            sides?.keeps == true -> exit()
             // The last one here, and there are others that the phone draws by itself: only this one closes.
             tabs.size <= 1 && all > tabs.size -> leave()
             // Leaving closes all the tabs: not by one press too many.
@@ -357,14 +379,6 @@ fun RemoteScreen(s: Session, target: RemoteTarget?, start: String? = null, sides
         // The computer lays out at least 320 wide: on a narrower phone the height grows by the same ratio, so the picture
         // still fills the space.
         return w.roundToInt() to (viewSize.height / density * (maxOf(w, 320f) / w)).roundToInt()
-    }
-
-    /** A small copy of the picture, for the screen of tabs. */
-    fun keepPicture(tab: String?) {
-        copyShown()?.let { w -> if (tab != null) w.small(300)?.let { pictures[tab] = it }; return }
-        val bmp = bitmap ?: return
-        if (tab == null || version == 0) return
-        pictures[tab] = Bitmap.createScaledBitmap(bmp, 300, maxOf(1, 300 * bmp.height / bmp.width), true)
     }
 
     // The screen stays on.
@@ -532,7 +546,9 @@ fun RemoteScreen(s: Session, target: RemoteTarget?, start: String? = null, sides
 
         try {
             // The separate browser's page is laid out for the space under its bars: wait until that space is known.
-            val pageH = if (isBrowser) snapshotFlow { viewSize }.first { it.height > 0 }.height else 0
+            // While a tab of the phone's own is seen, this one has the same space as that.
+            val pageH = if (isBrowser) snapshotFlow { if (viewSize.height > 0 || sides?.phoneShown != true) viewSize else sides?.area ?: viewSize }.first { it.height > 0 }
+                .also { if (viewSize.height == 0) viewSize = it }.height else 0
             if (drawer != null) {
                 // Asked for only when it can really be drawn here. Too old, or it doesn't even open: pictures.
                 if (withTimeoutOrNull(8000) { ready.await() } != true) noCopy()
@@ -547,6 +563,7 @@ fun RemoteScreen(s: Session, target: RemoteTarget?, start: String? = null, sides
                         web -> {
                             val (vw, vh) = pageSize()
                             put("browser", true).put("vw", vw).put("vh", vh).put("ui", true).put("touch", true).put("tabs", true).put("ask", true)
+                            if (sides?.keeps == true) put("keep", true)
                         }
                         isBrowser -> {
                             // The page is laid out for this phone's screen, as a phone browser would.
@@ -605,8 +622,10 @@ fun RemoteScreen(s: Session, target: RemoteTarget?, start: String? = null, sides
         val fresh = tabs.isEmpty() && version == 0
         snapshotFlow { tabs.isNotEmpty() || version > 0 }.first { it }
         if (!Links.pending.compareAndSet(l, null)) return@LaunchedEffect
-        sides?.opening(l, sides.computer, fresh)
-        client.input(if (fresh || !s.has("tabs") || tabs.size >= BrowserTab.MOST) "navigate" else "tab-new", extra = { put("url", l.url) })
+        // Or they are the tabs that the computer kept.
+        val first = fresh && client.kept == 0
+        sides?.opening(l, sides.computer, first)
+        client.input(if (first || !s.has("tabs") || tabs.size >= BrowserTab.MOST) "navigate" else "tab-new", extra = { put("url", l.url) })
         // The browser was already open, with copies of the pages: this one tab turns to pictures once it is there.
         // Not in this effect: it ends as soon as the link was taken.
         if (l.picture && st.copy != null) scope.launch {
@@ -619,7 +638,9 @@ fun RemoteScreen(s: Session, target: RemoteTarget?, start: String? = null, sides
         val url = openNext ?: return@LaunchedEffect
         snapshotFlow { tabs.isNotEmpty() || version > 0 }.first { it }
         openNext = null
-        client.input("navigate", extra = { put("url", url) })
+        // The computer kept the tabs: this one gets its own, or is there already.
+        if (client.kept > 0 && url == pageUrl) return@LaunchedEffect
+        client.input(if (client.kept > 0 && tabs.size < BrowserTab.MOST) "tab-new" else "navigate", extra = { put("url", url) })
     }
 
     // The phone turned, its keyboard opened, or the bar was hidden: the page gets the new size. Not for what only covers it.
@@ -628,9 +649,13 @@ fun RemoteScreen(s: Session, target: RemoteTarget?, start: String? = null, sides
     // What the other half of the browser may ask for.
     if (sides != null) SideEffect {
         val side = sides.computer
-        side.tabs = tabs
-        side.pick = { id -> if (tabs.none { it.id == id && it.active }) client.input("tab-select", extra = { put("tab", id) }) }
-        side.close = { id -> if (tabs.size > 1 || !sides.endComputer()) client.input("tab-close", extra = { put("tab", id) }) }
+        // Until the computer tells which tabs there are, they are those that were here before.
+        if (tabs.isEmpty() && (version == 0 && over !== client || s.closed)) side.away()
+        else {
+            side.tabs = tabs
+            side.pick = { id -> if (tabs.none { it.id == id && it.active }) client.input("tab-select", extra = { put("tab", id) }) }
+            side.close = { id -> if (tabs.size > 1 || !sides.closeComputer()) client.input("tab-close", extra = { put("tab", id) }) }
+        }
         side.open = { url, _ ->
             when {
                 over === client -> openAgain(url)
@@ -650,6 +675,7 @@ fun RemoteScreen(s: Session, target: RemoteTarget?, start: String? = null, sides
         }
         sides.settle(side)
     }
+    if (sides != null) KeptHalf(sides.computer, tabs.isNotEmpty())
     // Nobody sees the computer's tabs: they go on there, and the link is free for the phone's own browser.
     if (web && s.has("live")) LaunchedEffect(client, shown, st.asked == null) {
         if (st.asked != null) client.input("rest", extra = { put("on", !shown) })
@@ -1025,7 +1051,8 @@ fun RemoteScreen(s: Session, target: RemoteTarget?, start: String? = null, sides
             BrowserAction.COMPUTER -> {} // it is
             BrowserAction.ALWAYS -> always = pageUrl
             BrowserAction.SIGN_IN -> ctx.startActivity(android.content.Intent(ctx, AppLoginActivity::class.java))
-            BrowserAction.EXIT -> onClose()
+            BrowserAction.EXIT -> exit()
+            BrowserAction.CLOSE_ALL -> sides?.closeAll?.invoke()
         }
     }
 
@@ -1048,7 +1075,7 @@ fun RemoteScreen(s: Session, target: RemoteTarget?, start: String? = null, sides
                             if (sides?.canFast == true && BrowserPages.isWeb(pageUrl)) add(BrowserAction.FAST)
                             if (sides != null && target?.pc == null) add(BrowserAction.ALWAYS)
                             if (target?.pc == null && s.has("app")) add(BrowserAction.SIGN_IN)
-                        }, home = target?.pc == null, act = { act(it) })
+                        }, home = target?.pc == null, closeAll = sides?.stays == true, act = { act(it) })
                     keysMenu()
                     qualityMenu()
                 },
@@ -1064,7 +1091,7 @@ fun RemoteScreen(s: Session, target: RemoteTarget?, start: String? = null, sides
                     onPicture = { chosen(BrowserWay.PICTURE); asPicture() }, onDismiss = { st.missing = null })
             }
             // Cut at its edges: an enlarged page must not cover the bar.
-            Box(Modifier.fillMaxWidth().weight(1f).clipToBounds().onSizeChanged { viewSize = it; pan = clampPan(pan, scale) }) {
+            Box(Modifier.fillMaxWidth().weight(1f).clipToBounds().onSizeChanged { viewSize = it; sides?.area = it; pan = clampPan(pan, scale) }) {
                 // Always here while it exists, also under a picture: a component that isn't on the screen doesn't draw.
                 st.copy?.let { w ->
                     key(w) {
@@ -1364,6 +1391,7 @@ fun RemoteScreen(s: Session, target: RemoteTarget?, start: String? = null, sides
             sides?.tabs ?: tabs, sides?.pictures ?: pictures, canAdd = sides?.canAdd() ?: (tabs.size < BrowserTab.MOST),
             onPick = { t -> tabsOpen = false; sides?.pick(t) }, onCloseTab = { t -> sides?.close(t) },
             onNew = { tabsOpen = false; act(BrowserAction.NEW_TAB) }, onDone = { tabsOpen = false },
+            onCloseAll = if (sides?.stays == true) ({ sides.closeAll() }) else null,
             others = if (target?.pc == null) null else OtherTabs(everyday.tabs?.filter { t -> tabs.none { it.id == t.id.toString() } }, everyday.error, takes) { pickOnComputer(it) },
         )
         if (info) PageInfoDialog(pageUrl, pageTitle, page) { info = false }

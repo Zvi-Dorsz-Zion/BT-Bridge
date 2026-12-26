@@ -93,6 +93,9 @@ object FastWeb {
         p.close()
     }
 
+    /** This is still the way that everything goes. Another computer may have taken its place. */
+    fun holds(p: LocalProxy?) = p != null && proxy === p
+
     // ------------------------------------------------------------------ how sites see it
 
     /** The component's version, which sites are told too. */

@@ -377,6 +377,7 @@ class AndroidStore(val ctx: Context) : Store {
     @Synchronized
     fun forget(fp: String) {
         saveTrusted(trusted().filterNot { it.fp == fp })
+        KeptTabs.drop(fp)
         // What the pages of its browser looked like goes with it. It may be a lot of files.
         val kept = liveFolder(fp)
         Thread { kept.deleteRecursively() }.start()

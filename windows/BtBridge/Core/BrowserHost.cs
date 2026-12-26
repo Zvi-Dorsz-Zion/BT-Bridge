@@ -42,6 +42,8 @@ public abstract class TabHost
     internal abstract void Unlisten(Action<string, JsonObject> on);
     /// <summary>One user less. Returns true when the browser closes now, together with all of its tabs.</summary>
     public abstract bool Leave();
+    /// <summary>One of its users only waits for now (<see cref="KeptBrowsers"/>), or is back.</summary>
+    internal virtual void Idle(bool on) { }
 
     /// <summary>For <see cref="Identify"/>: what this browser says of itself, or what Chrome on a phone does.</summary>
     private protected static JsonObject Identity(string userAgent, bool phone)
@@ -104,6 +106,7 @@ public sealed class BrowserHost : TabHost
 
     private readonly object _gate = new();
     private int _users = 1; // the one it was started for
+    private int _idle; // of them
     private Task? _closing;
     private readonly List<BrowserConn> _conns = new();
     private readonly List<Action<string, JsonObject>> _listeners = new();
@@ -246,8 +249,18 @@ public sealed class BrowserHost : TabHost
         return IsHeld(profile);
     }
 
-    /// <summary>A separate browser is open now, for a viewer, a tab in the background or a download.</summary>
-    public static bool AnyUsed { get { lock (Hosts) return Hosts.Values.Any(h => h._alive); } }
+    /// <summary>A separate browser is used now, by a viewer, a tab in the background or a download. Tabs that only wait for their phone don't count.</summary>
+    public static bool AnyUsed
+    {
+        get
+        {
+            BrowserHost[] all;
+            lock (Hosts) all = Hosts.Values.ToArray();
+            return all.Any(h => { lock (h._gate) return h._alive && h._users > h._idle; });
+        }
+    }
+
+    internal override void Idle(bool on) { lock (_gate) _idle += on ? 1 : -1; }
 
     /// <summary>Someone is using this browser now (without a window).</summary>
     public static bool IsUsed(string exe)

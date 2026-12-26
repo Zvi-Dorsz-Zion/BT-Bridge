@@ -218,16 +218,19 @@ public sealed class ScreenSource
 
     private void OnSessionClosed(Session _) => Stop();
 
+    private int _stopped;
+
     public void Stop()
     {
-        if (_cts.IsCancellationRequested) return;
+        // Once: the browser may already be with the next viewer.
+        if (Interlocked.Exchange(ref _stopped, 1) != 0) return;
         _cts.Cancel();
         _ackSignal.Set();
         Active.TryRemove((Session, Id), out _);
         // Let go of the session: otherwise every past stream stays in memory and counts as "active" for as long as it lives.
         Session.ForgetCancel(Id);
         Session.OnClosed -= OnSessionClosed;
-        try { Owned?.Dispose(); } catch (Exception ex) { Log.Write("screen source close: " + ex.Message); }
+        try { if (Owned is RemoteBrowser b) b.ViewerLeft(); else Owned?.Dispose(); } catch (Exception ex) { Log.Write("screen source close: " + ex.Message); }
     }
 
     /// <summary>News for the viewer about this stream (PROTOCOL.md section 7, "screen-info"): the page address, the way taps work.</summary>
@@ -242,8 +245,10 @@ public sealed class ScreenSource
     public static RemoteBrowser? BrowserOf(Session s) =>
         Active.Values.Where(x => x.Session == s).Select(x => x.Owned).OfType<RemoteBrowser>().FirstOrDefault();
 
+    /// <param name="s">Only what this device sees. Null: everything stops, and tabs that wait for their phone close too.</param>
     public static void StopAll(Session? s = null)
     {
+        if (s == null) KeptBrowsers.CloseAll();
         foreach (var src in Active.Values)
             if (s == null || src.Session == s) src.Stop();
     }

@@ -117,6 +117,23 @@ static class SendTests
         pages.Add("a", "p4", null); pages.Add("a", "p5", null); pages.Add("b", "dead", null);
         Check("KEPT-ONE-OF-A-NAME", string.Join(",", closed) == "p4,dead" && pages.Take("a") == "p5" && pages.Take("b") == null, string.Join(",", closed));
 
+        // The browser's own tabs: no end while the phone is here, and another time after it.
+        closed.Clear();
+        here = true;
+        var tabs = new KeptPages<string>("test", _ => true, closed.Add, () => clock, hereMs: long.MaxValue, awayMs: 15 * minute);
+        tabs.Add("a", "t1", () => here); tabs.Add("b", "t2", () => here);
+        clock += 48 * 60 * minute; tabs.Sweep();
+        still = closed.Count == 0 && tabs.Find("a") == "t1" && tabs.Any;
+        here = false; tabs.Sweep(); clock += 15 * minute - 1; tabs.Sweep();
+        still &= closed.Count == 0;
+        clock += 1; tabs.Sweep();
+        Check("KEPT-TABS", still && closed.Count == 2 && !tabs.Any);
+        tabs.Add("a", "t3", null); tabs.Add("b", "t4", null);
+        tabs.Drop("a");
+        still = string.Join(",", closed.Skip(2)) == "t3" && tabs.Find("b") == "t4";
+        tabs.Drop();
+        Check("KEPT-DROP", still && string.Join(",", closed.Skip(2)) == "t3,t4" && !tabs.Any);
+
         // ---- the mail, on a real channel
         MailService.Source = (_, _, i) => { if (i == 0) Interlocked.Increment(ref FakeMail.Made); return new FakeMail(i); };
         var bridge = new Bridge();

@@ -81,7 +81,11 @@ fun DeviceScreen(
     // Only what this computer's version can do.
     val tiles = buildList {
         add(Tile(Icons.Filled.Folder, "קבצים", "עיון, הורדה והעלאה", onFiles))
-        if (s.has("browser") || FastWeb.offered(s)) add(Tile(Icons.Filled.Language, "גלישה", "אינטרנט דרך המחשב", onBrowse))
+        if (s.has("browser") || FastWeb.offered(s)) add(Tile(Icons.Filled.Language, "גלישה", when (val n = KeptTabs.count(s.peerFp)) {
+            0 -> "אינטרנט דרך המחשב"
+            1 -> "כרטיסייה אחת פתוחה"
+            else -> "$n כרטיסיות פתוחות"
+        }, onBrowse))
         if (s.has("window") || s.has("browser")) add(Tile(Icons.Filled.Apps, "תוכנות", "תוכנה אחת, בלי להשתלט על המסך", onApps))
         add(Tile(Icons.Filled.DesktopWindows, "מסך המחשב", "צפייה ושליטה", onScreen))
     }

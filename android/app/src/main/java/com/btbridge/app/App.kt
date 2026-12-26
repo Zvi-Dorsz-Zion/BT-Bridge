@@ -73,6 +73,14 @@ class App : Application() {
             if (p.firstInstallTime == p.lastUpdateTime) bridge.store.newsSeen = com.btbridge.app.core.AppInfo.version
         }
         AppLinks.start(this)
+        KeptTabs.start()
+    }
+
+    /** From Android 14 only the last of these is still told. When the app only leaves the screen (UI_HIDDEN) nothing has to close. */
+    override fun onTrimMemory(level: Int) {
+        super.onTrimMemory(level)
+        @Suppress("DEPRECATION")
+        if (level == TRIM_MEMORY_RUNNING_CRITICAL || level >= TRIM_MEMORY_BACKGROUND) KeptTabs.sleep()
     }
 
     /**

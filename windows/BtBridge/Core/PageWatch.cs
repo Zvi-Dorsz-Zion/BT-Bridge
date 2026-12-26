@@ -188,6 +188,15 @@ internal sealed class PageWatch
             _ = Run(at, "window.btbFind&&btbFind('',0);window.btbOff=1").ContinueWith(t => t.Exception, TaskContinuationOptions.OnlyOnFaulted);
     }
 
+    /// <summary>Nobody sees the page for now: a film or a song in it stops, also in its frames, and doesn't go on by itself afterwards.</summary>
+    public void Quiet()
+    {
+        Place[] all;
+        lock (_places) all = _places.ToArray();
+        foreach (var at in all)
+            _ = Run(at, "document.querySelectorAll('video,audio').forEach(e=>{if(!e.paused)e.pause()})").ContinueWith(t => t.Exception, TaskContinuationOptions.OnlyOnFaulted);
+    }
+
     /// <summary>
     /// Marks <paramref name="text"/> in the page and goes to the first place from what is shown, or
     /// <paramref name="step"/> places on. Returns {n: how many, i: which one is shown, more: there are more than n}.
