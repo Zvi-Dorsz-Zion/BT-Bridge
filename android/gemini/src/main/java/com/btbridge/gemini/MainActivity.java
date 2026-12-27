@@ -325,7 +325,10 @@ public final class MainActivity extends Screen implements Store.Listener, Link.L
         e.setText(st.title(c));
         e.setSelectAllOnFocus(true);
         e.setTextAlignment(View.TEXT_ALIGNMENT_VIEW_START);
-        new AlertDialog.Builder(this).setTitle("שינוי שם").setView(e).setPositiveButton("שמירה", (d, w) -> {
+        FrameLayout box = new FrameLayout(this);
+        box.setPadding(Ui.dp(this, 20), Ui.dp(this, 8), Ui.dp(this, 20), 0);
+        box.addView(e);
+        new AlertDialog.Builder(this).setTitle("שינוי שם").setView(box).setPositiveButton("שמירה", (d, w) -> {
             String s = e.getText().toString().trim();
             if (s.isEmpty()) return;
             try { Link.ask("name", new JSONObject().put("c", c).put("s", s), (a, err) -> { if (err == null) st.rename(c, s); else Link.toast(this, "השם לא השתנה: " + err); }); } catch (JSONException ignored) { }

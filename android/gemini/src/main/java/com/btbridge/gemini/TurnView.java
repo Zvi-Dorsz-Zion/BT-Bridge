@@ -67,7 +67,7 @@ final class TurnView extends LinearLayout {
         TextView m = Ui.line(Ui.text(c, t.optString("m"), 12, Ui.SUB, false));
         row.addView(m, Ui.margins(Ui.grow(), Ui.dp(c, 8), 0, 0, 0));
         // הסמל הראשון מיושר עם הטקסט, ולא עם השוליים של הכפתור
-        bottom.addView(row, Ui.margins(Ui.lp(Ui.MATCH, Ui.WRAP), -Ui.dp(c, 12), Ui.dp(c, 2), 0, 0));
+        bottom.addView(row, Ui.margins(Ui.lp(Ui.MATCH, Ui.WRAP), -Ui.dp(c, Ui.narrow(c) ? 8 : 12), Ui.dp(c, 2), 0, 0));
         JSONArray next = t.optJSONArray("next");
         for (int i = 0; last && next != null && i < next.length(); i++) {
             JSONArray n = next.optJSONArray(i);
@@ -92,7 +92,8 @@ final class TurnView extends LinearLayout {
             case "sending": status(a.isEmpty() ? "חושב…" : "", false, null); break;
             case "held": status("לא נשלחה. הקש כדי לשלוח", false, tap); break;
             case "failed": status(x.optString("err") + "\nהקש לניסיון נוסף", true, tap); break;
-            default: status(Link.when(), false, tap);
+            // התשובה נקטעה בניתוק: השאלה כבר נשלחה, והמחשב יביא את התשובה ולא ישאל שוב
+            default: status(a.isEmpty() || Link.ready() ? Link.when() : "התשובה נקטעה. היא תושלם כשהמחשב יתחבר", false, tap);
         }
     }
 
