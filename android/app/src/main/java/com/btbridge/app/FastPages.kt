@@ -331,7 +331,7 @@ internal class FastPages(private val fp: String, private val sides: Browsers, fi
         w.setFindListener { at, count, done -> if (done) t.found = Found(t.finding, count, if (count == 0) 0 else at + 1, false) }
         w.setDownloadListener { link, agent, disposition, mime, _ ->
             if (!BrowserPages.isWeb(link)) toast("הקובץ הזה נוצר בתוך הדף. אפשר להוריד אותו בדפדפן שבמחשב.")
-            else toast("יורד אל: ${b.store.downloadLabel}\n" + FastWeb.download(fp, link, disposition, mime, agent, t.url))
+            else FastWeb.download(fp, link, disposition, mime, agent, t.url) // the strip at the bottom tells the rest
             // A tab that a link opened only for the file has nothing to show.
             if (t.child && t.url.isEmpty()) closeTab(t)
         }

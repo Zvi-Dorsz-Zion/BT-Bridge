@@ -210,5 +210,5 @@ private fun howFar(t: Transfer): String {
     }
     val done = t.done.get()
     val size = if (t.total > 0) Transfer.formatSize(done) + " מתוך " + Transfer.formatSize(t.total) else if (done > 0) Transfer.formatSize(done) else ""
-    return listOf(what, size, if (t.speed > 0) Transfer.formatSize(t.speed) + " בשנייה" else "").filter { it.isNotEmpty() }.joinToString(" · ")
+    return listOf(what, size, if (t.speed > 0) Transfer.formatSize(t.speed) + "/ש'" else "").filter { it.isNotEmpty() }.joinToString(" · ")
 }

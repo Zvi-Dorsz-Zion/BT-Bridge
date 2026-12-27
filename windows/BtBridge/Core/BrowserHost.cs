@@ -146,6 +146,8 @@ public sealed class BrowserHost : TabHost
     {
         var exe = FindBrowser(prefer) ?? throw new RemoteException("notfound", "לא נמצא במחשב דפדפן אדג' או כרום");
         var profile = ProfileFor(exe);
+        // The browser takes only a path in its plain form, and otherwise every download fails.
+        downloadDir = Path.GetFullPath(downloadDir);
         Directory.CreateDirectory(downloadDir);
         await StartGate.WaitAsync().ConfigureAwait(false);
         try

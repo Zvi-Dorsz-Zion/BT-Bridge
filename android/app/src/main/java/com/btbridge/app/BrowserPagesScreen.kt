@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.LazyListState
@@ -18,6 +19,7 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.InsertDriveFile
 import androidx.compose.material.icons.filled.BookmarkAdd
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Computer
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.Refresh
@@ -295,9 +297,9 @@ private fun HistoryList(s: Session?, q: String, reload: Int, loading: (Boolean) 
         rows.forEachIndexed { i, (v, day, time) ->
             if (i == 0 || rows[i - 1].second != day) header(day)
             item {
-                PageRow(v.url, v.title, if (v.pc) "$time · במחשב" else time, onOpen, onLong = {
+                PageRow(v.url, v.title, time, onOpen, onLong = {
                     if (v.pc) Toast.makeText(ctx, "הדף הזה בהיסטוריה של הדפדפן שבמחשב, ואפשר למחוק אותו רק שם", Toast.LENGTH_LONG).show() else removing = v
-                })
+                }, action = if (v.pc) ({ Icon(Icons.Filled.Computer, "מהדפדפן שבמחשב", Modifier.size(16.dp), tint = MaterialTheme.colorScheme.outline) }) else null)
             }
         }
         if (list.items.isEmpty()) hint(if (q.isEmpty()) "ההיסטוריה ריקה." else "לא נמצאו דפים מתאימים.")
