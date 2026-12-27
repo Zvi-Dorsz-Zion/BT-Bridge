@@ -292,7 +292,7 @@ public static class WordDoc
         var value = req["v"]?.GetValue<string>() ?? "";
         // One thing in Word, and so one step to undo.
         if (act == "text") Write(doc, range, texts, p, from, len, value);
-        else AsOne(doc, () => Change(doc, range, texts[p], act, from, len, value));
+        else AsOne((object)doc, () => Change(doc, range, texts[p], act, from, len, value));
         var now = Split((string)doc.Content.Text);
         var res = new JsonObject { ["ok"] = true, ["p"] = p, ["count"] = now.Length };
         if (p < now.Length) res["r"] = Mark(now[p]);
