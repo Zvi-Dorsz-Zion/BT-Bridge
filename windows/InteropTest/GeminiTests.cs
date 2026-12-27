@@ -93,8 +93,11 @@ static class GeminiTests
         Check("TURN", t1 is { Chat: "c_1a", Id: "r_7", Question: "שאלה", Answer: "תשובה", Model: "3 דגם", Time: 1700000000000 } && t1.Files.Count == 1 && t1.Files[0] == ("א.txt", "text/plain"), t1?.ToString() ?? "none");
         Check("ANSWER-EMPTY", GeminiAnswers.Of("[[\"wrb.fr\",\"GzXR5e\",null,null,null,null,\"generic\"]]", "GzXR5e") is JsonArray { Count: 0 });
         Check("ANSWER-REFUSED", GeminiAnswers.Of("[[\"wrb.fr\",\"GzXR5e\",null,null,null,[3],\"generic\"]]", "GzXR5e") == null);
+        Check("ANSWER-WHY", GeminiAnswers.Wrong("[[\"wrb.fr\",\"hNvQHb\",null,null,null,[5],\"generic\"]]", "hNvQHb") == 5 && GeminiAnswers.Wrong(text, "hNvQHb") == 0);
 
         // ---- the service
+        // The service looks whether the browser has a window open: never at the user's own.
+        BrowserHost.ProfileDir = Path.Combine(Log.Dir, "profile");
         GeminiService.Source = (_, _) => new FakeGemini();
         var bridge = new Bridge();
         bridge.Settings.AllowControl = true;

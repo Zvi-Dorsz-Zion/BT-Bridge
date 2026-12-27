@@ -167,4 +167,21 @@ public static class GeminiAnswers
         }
         return null;
     }
+
+    /// <summary>The number that Google gives for why it didn't answer (5: there is no such thing), or 0.</summary>
+    public static long Wrong(string text, string rpc)
+    {
+        foreach (var line in text.Split('\n'))
+        {
+            if (!line.StartsWith('[')) continue;
+            try
+            {
+                if (JsonNode.Parse(line, null, new JsonDocumentOptions { MaxDepth = 256 }) is not JsonArray all) continue;
+                foreach (var x in all)
+                    if (x is JsonArray { Count: > 5 } a && a[0]?.ToString() == "wrb.fr" && a[1]?.ToString() == rpc && a[5] is JsonArray { Count: > 0 } why && why[0] is JsonValue v && v.TryGetValue<long>(out var n)) return n;
+            }
+            catch (JsonException) { }
+        }
+        return 0;
+    }
 }

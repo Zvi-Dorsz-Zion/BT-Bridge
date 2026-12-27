@@ -342,7 +342,9 @@ internal sealed class GeminiPage(string browser, string downloads) : IGemini
             var (status, text) = await Fetch(tab, url, keys.Headers, body, ct);
             if (status == 200 && GeminiAnswers.Of(text, rpc) is { } a) return a;
             if (text.Contains("netfree", StringComparison.OrdinalIgnoreCase)) throw new RemoteException("io", "נטפרי חסמה את הבקשה לג'מיני");
-            Log.Write($"gemini: {rpc} answered {status}, {text.Length}");
+            long wrong = status == 200 ? GeminiAnswers.Wrong(text, rpc) : 0;
+            Log.Write($"gemini: {rpc} answered {status}, {text.Length}, {wrong}");
+            if (wrong == 5) throw new RemoteException("notfound", "השיחה לא נמצאה בג'מיני. ייתכן שנמחקה");
             // What it carried is old, or somebody else is signed in now. Once only: a request that is wrong stays wrong.
             if (turn > 0 || status == 200 || _going != null) throw new RemoteException("io", $"ג'מיני לא קיבל את הבקשה ({status})");
             await Full(ct, again: true);

@@ -25,7 +25,7 @@ if (mode == "makertest") return await MakerTests.Run(args.Length > 1 ? args[1] :
 if (mode == "appstest") return await AppsTests.Run(args.Length > 1 ? args[1] : "");
 if (mode == "mailtest") return await MailTests.Run(args.Length > 1 ? args[1] : "");
 if (mode == "sendtest") return await SendTests.Run();
-if (mode == "geminitest") return await GeminiTests.Run();
+if (mode == "geminitest") return args.Length > 3 ? await GeminiLive.Run(args[1], args[2], args[3]) : await GeminiTests.Run();
 if (mode == "webtest") return await NoAppTests.RunWeb();
 if (mode == "obextest") return await NoAppTests.RunObex();
 if (mode == "explorertest") return AppTests.RunExplorer(args[1]);
