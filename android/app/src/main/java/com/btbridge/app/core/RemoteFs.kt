@@ -36,7 +36,15 @@ class Transfer(val name: String, val upload: Boolean, val peerFp: String = "", v
     @Volatile var attempts = 0
     /** The connection dropped in the middle: it continues by itself when the device connects again. */
     @Volatile var interrupted = false
-    val canResume: Boolean get() = !active && work != null && (interrupted || status.startsWith("שגיאה"))
+    val canResume: Boolean get() = !active && work != null && (interrupted || asks || status.startsWith("שגיאה"))
+    /** The number of a file that the computer's browser downloads for this phone (PROTOCOL.md section 7, "dl"). */
+    @Volatile var pc: String? = null
+    /** Such a file that is still on its way to the computer. Its [job], bringing it from there, comes after. */
+    val onComputer: Boolean get() = pc != null && job == null
+    /** It is on the computer, and waits for the user to say that it should come here. */
+    @Volatile var asks = false
+    /** The browser's screen shows it at the bottom. */
+    @Volatile var web = false
 
     /** Runs once, when the transfer finally finished (true = succeeded). */
     @Volatile var after: ((Boolean) -> Unit)? = null
@@ -56,6 +64,7 @@ class Transfer(val name: String, val upload: Boolean, val peerFp: String = "", v
         cancel = CancelToken()
         succeeded = false
         interrupted = false
+        asks = false
         active = true
         status = "ממתין"
     }
@@ -67,7 +76,7 @@ class Transfer(val name: String, val upload: Boolean, val peerFp: String = "", v
     @Volatile var linkKind = ""
     @Volatile var active = true
     /** Its turn came and it is moving data now (or about to), not only waiting in the queue. */
-    val running: Boolean get() = active && status == "מעביר…"
+    val running: Boolean get() = active && (status == "מעביר…" || onComputer)
     @Volatile var resultPath: String? = null
     @Volatile var speed = 0L
     private var lastDone = 0L
@@ -79,6 +88,7 @@ class Transfer(val name: String, val upload: Boolean, val peerFp: String = "", v
 
     /** Called about once a second to update [speed] (bytes/second). */
     fun tick() {
+        if (onComputer) return // the computer says how fast
         val now = System.currentTimeMillis()
         val dt = now - lastTime
         if (dt < 900) return

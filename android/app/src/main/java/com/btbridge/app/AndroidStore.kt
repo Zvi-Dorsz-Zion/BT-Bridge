@@ -128,6 +128,27 @@ class AndroidStore(val ctx: Context) : Store {
         get() = BrowserWay.of(prefs.getString("browserWay", null))
         set(v) { prefs.edit().putString("browserWay", v.id).apply(); version.value++ }
 
+    /** A file that the browser on the computer downloaded: comes to the phone by itself ("auto"), after a question ("ask"), or stays there ("never"). */
+    var browserFiles: String
+        get() = prefs.getString("browserFiles", "auto") ?: "auto"
+        set(v) { prefs.edit().putString("browserFiles", v).apply(); version.value++ }
+
+    /** The numbers of such files that were already dealt with, so that none comes twice. Null: never asked a computer yet. */
+    @Volatile var downloadsSeen: Set<String>? = prefs.getString("downloadsSeen", null)?.split(' ')?.filter { it.isNotEmpty() }?.toSet()
+        private set
+
+    @Synchronized fun sawDownloads(ids: List<String>) {
+        // The newest at the end.
+        val all = LinkedHashSet(downloadsSeen ?: emptySet()).apply { removeAll(ids.toSet()); addAll(ids) }.toList().takeLast(300)
+        downloadsSeen = LinkedHashSet(all)
+        prefs.edit().putString("downloadsSeen", all.joinToString(" ")).apply()
+    }
+
+    /** The pages of the fast way are kept in the phone's own history. */
+    var keepHistory: Boolean
+        get() = prefs.getBoolean("keepHistory", true)
+        set(v) { prefs.edit().putBoolean("keepHistory", v).apply(); version.value++ }
+
     /** The sites with a way of their own. Until 0.14 there were two lists; they stay as they were, and aren't read again. */
     val sites = SiteWays(prefs.getString("sites", null) ?: SiteWays.ofOld(
         prefs.getStringSet("computerSites", null) ?: emptySet(),

@@ -402,6 +402,16 @@ static class AppTests
                     await slow.Task;
                     await st.WriteAsync(System.Text.Encoding.ASCII.GetBytes(new string('y', 3_000_000)));
                     return;
+                case "/stopfile":
+                    await st.WriteAsync(System.Text.Encoding.ASCII.GetBytes("HTTP/1.1 200 OK\r\nContent-Type: application/octet-stream\r\n"
+                        + "Content-Disposition: attachment; filename=btb-stop.bin\r\nContent-Length: 9000000\r\nConnection: close\r\n\r\n"));
+                    for (int part = 0; part < 6; part++)
+                    {
+                        await st.WriteAsync(System.Text.Encoding.ASCII.GetBytes(new string('z', 1_000_000)));
+                        await Task.Delay(700);
+                    }
+                    await Task.Delay(20_000);
+                    return;
                 case "/never": await Task.Delay(30_000); return;
                 default: body = head + "<title>ua</title>" + (req.Contains("Mobile Safari") && req.Contains("sec-ch-ua-mobile: ?1", StringComparison.OrdinalIgnoreCase) ? "phone" : "computer"); break;
             }
@@ -580,7 +590,22 @@ static class AppTests
             Check("WEB-CHILD-CLOSED", Wait(() => tabs.Count == 2 && Title() == "link"));
 
             Forget();
+            // For the phone itself, also when it doesn't look: that it moves on, and stopping it from there ("dl").
+            b.Phone = "phone-1";
+            var told = new List<string>();
+            void OnNews(BrowserHost.Download d) { lock (told) told.Add($"{d.Name} {d.State} {d.Got} {d.Total} {d.Speed > 0}"); }
+            BrowserHost.DownloadNews += OnNews;
+            Send("navigate", o => o["url"] = at + "/stopfile");
+            bool Told(Func<string, bool> f) { lock (told) return told.Any(f); }
+            string AllTold() { lock (told) return string.Join(" | ", told); }
+            Check("DL-MOVES", Wait(() => Told(t => t.StartsWith("btb-stop") && t.Contains(" run ") && t.EndsWith(" 9000000 True")), 200), AllTold());
+            var mine = BrowserHost.DownloadsOwned("phone-1");
+            Check("DL-OWNED", mine.Count == 1 && BrowserHost.DownloadsOwned("phone-2").Count == 0, mine.Count.ToString());
+            Check("DL-STOP-OTHER", !BrowserHost.StopDownload("phone-2", mine[0].Guid));
+            Check("DL-STOP", BrowserHost.StopDownload("phone-1", mine[0].Guid) && Wait(() => Told(t => t.StartsWith("btb-stop") && t.Contains(" fail ")), 100), AllTold());
             Send("navigate", o => o["url"] = at + "/file");
+            Check("DL-DONE", Wait(() => Told(t => t.StartsWith("btb-test") && t.Contains(" done ")), 200), AllTold());
+            BrowserHost.DownloadNews -= OnNews;
             Check("WEB-DOWNLOAD", Wait(() => Last("download")?["download"]?["state"]?.GetValue<string>() == "done", 200), Last("download")?.ToJsonString() ?? "no news");
             var file = Last("download")?["download"];
             Check("WEB-DOWNLOAD-FILE", file?["size"]?.GetValue<long>() == 50_000 && File.Exists(file["path"]!.GetValue<string>()));

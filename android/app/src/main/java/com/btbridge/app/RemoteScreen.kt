@@ -470,7 +470,8 @@ fun RemoteScreen(s: Session, target: RemoteTarget?, start: String? = null, sides
                 ev.optJSONObject("date")?.let { st.dateAsk = DateAsk.of(it) }
                 if (ev.has("edit")) { field = ev.optString("edit"); fieldNews++ }
                 if (ev.has("pull")) { pullAllowed = ev.optBoolean("pull"); if (!pullAllowed) pulled = 0f }
-                ev.optJSONObject("download")?.let {
+                // A newer computer tells it to the whole app (BrowserDownloads), and not to this screen.
+                if (!s.has("dl")) ev.optJSONObject("download")?.let {
                     val d = BrowserPages.download(it)
                     when (d.state) {
                         "run" -> Toast.makeText(ctx, "יורד למחשב: ${d.name}", Toast.LENGTH_SHORT).show()
@@ -1355,6 +1356,7 @@ fun RemoteScreen(s: Session, target: RemoteTarget?, start: String? = null, sides
                 if (pulled > 8 * density || refreshing) PullArrow(pulled / (PULL_DP * density), refreshing, Modifier.align(Alignment.TopCenter))
                 // A tap outside the address closes it, and doesn't reach the page.
                 if (editing) Box(Modifier.fillMaxSize().pointerInput(Unit) { detectTapGestures { editing = false } })
+                if (web && target?.pc == null) DownloadStrip(Modifier.align(Alignment.BottomCenter))
                 arrived?.let { d ->
                     DownloadNote(d, Modifier.align(Alignment.BottomCenter), onOpen = { arrived = null; openDownload(ctx, s, d) },
                         onSave = { arrived = null; saveDownload(ctx, scope, s, d) }, onDismiss = { arrived = null })

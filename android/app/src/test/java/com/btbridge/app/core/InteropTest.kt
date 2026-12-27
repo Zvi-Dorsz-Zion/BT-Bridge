@@ -546,7 +546,8 @@ class InteropTest {
             assertEquals(listOf("תת"), RemoteFs.list(s, own.path, only).items.map { it.name })
             assertEquals("שלום", String(RemoteFs.readPart(s, own.path + "\\תת\\א.txt", 0, 100, only).data, Charsets.UTF_8))
             val saved = RemoteFs.upload(s, { upSrc.inputStream() }, upSrc.size.toLong(), 0, own.path + "\\חדש.bin", Transfer("own", true), within = only)
-            assertTrue("an app saved a file", File(saved).parentFile == own && File(saved).length() == upSrc.size.toLong())
+            // The computer writes a short name (THISUS~1) in full.
+            assertTrue("an app saved a file: $saved", File(saved).parentFile.canonicalFile == own.canonicalFile && File(saved).length() == upSrc.size.toLong())
             assertTrue("outside", denied { RemoteFs.list(s, dir.path, only) })
             assertTrue("the drives", denied { RemoteFs.list(s, "", only) })
             assertTrue("dots", denied { RemoteFs.readPart(s, own.path + "\\..\\from-windows.bin", 0, 10, only) })

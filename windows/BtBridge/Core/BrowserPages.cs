@@ -202,7 +202,7 @@ public static class BrowserPages
         {
             ["name"] = d.Name, ["path"] = d.Path, ["url"] = IsWeb(d.Url) ? d.Url : "", ["at"] = d.At.ToUnixTimeMilliseconds(),
             ["state"] = file != null && !there ? "gone" : d.State,
-            ["size"] = there ? file!.Length : d.Total, ["got"] = d.Got,
+            ["size"] = there ? file!.Length : d.Total, ["got"] = d.Got, ["speed"] = d.State == "run" ? d.Speed : 0, ["id"] = d.Guid,
             ["m"] = there ? new DateTimeOffset(file!.LastWriteTimeUtc).ToUnixTimeMilliseconds() : 0,
         };
     }

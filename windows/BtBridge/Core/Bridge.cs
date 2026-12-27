@@ -84,6 +84,7 @@ public sealed class Bridge : IRequestHandler
         };
         News = new News(Settings);
         News.Found += _ => { foreach (var s in Sessions) TellNews(s); };
+        BrowserHost.DownloadNews += TellDownload;
         Files = new FileService(() => Settings.DeviceName, () => Settings.DownloadDir, (s, p) => Received?.Invoke(s, p),
             (s, p, size) => Receiving?.Invoke(s, p, size));
         Wifi = new WifiLinks(this);
@@ -575,6 +576,18 @@ public sealed class Bridge : IRequestHandler
         return s;
     }
 
+    /// <summary>How a file that this phone downloads in the separate browser goes on, whether or not it looks at the browser now.</summary>
+    private void TellDownload(BrowserHost.Download d)
+    {
+        if (!Settings.AllowControl) return;
+        foreach (var s in Sessions.Where(s => s.PeerFp == d.Owner && s.Has("dl")))
+        {
+            var o = BrowserPages.ToJson(d);
+            o["ev"] = "download";
+            try { s.SendEvent(o); } catch { } // it asks for the list when it is back
+        }
+    }
+
     /// <summary>Which news were seen here, and that a newer version is out (PROTOCOL.md section 5, "news").</summary>
     private void TellNews(Session s)
     {
@@ -649,6 +662,7 @@ public sealed class Bridge : IRequestHandler
                     if (kept != null) KeptBrowsers.Join(b, this, s.PeerFp, mark);
                     else if (keep) joined = () => KeptBrowsers.Join(b, this, s.PeerFp, mark);
                     src = new ScreenSource(s, id, b, b, Codec, req) { Program = req["pc"] != null ? "הדפדפן הרגיל" : "דפדפן נפרד", Owned = b };
+                    b.Phone = s.PeerFp;
                     b.PageChanged += (url, title) => src.Info(new JsonObject { ["url"] = url, ["title"] = title });
                     b.TabsChanged += tabs => src.Info(new JsonObject { ["tabs"] = tabs });
                     b.PageNews += src.Info;
@@ -752,6 +766,14 @@ public sealed class Bridge : IRequestHandler
                     throw new RemoteException("denied", "השליטה במחשב הזה כבויה בהגדרות של גשר בלוטוס במחשב");
                 // The browser this device is looking at, also when the setting was changed meanwhile.
                 return await BrowserPages.HandleAsync(ScreenSource.BrowserOf(s)?.Kind ?? Settings.Browser, Settings.DownloadDir, req);
+            case "downloads":
+                // What this phone's tabs downloaded since this program started: it asks after it was away.
+                if (!Settings.AllowControl)
+                    throw new RemoteException("denied", "השליטה במחשב הזה כבויה בהגדרות של גשר בלוטוס במחשב");
+                return new JsonObject { ["ok"] = true, ["items"] = new JsonArray(BrowserHost.DownloadsOwned(s.PeerFp).Select(d => (JsonNode?)BrowserPages.ToJson(d)).ToArray()) };
+            case "download-stop":
+                // Only its own, so it needs no other permission.
+                return new JsonObject { ["ok"] = true, ["was"] = BrowserHost.StopDownload(s.PeerFp, req["id"]?.GetValue<string>() ?? "") };
             case "net":
                 // Asked before the phone opens its own browser screen, to explain a refusal (PROTOCOL.md section 11).
                 if (!Settings.AllowControl)

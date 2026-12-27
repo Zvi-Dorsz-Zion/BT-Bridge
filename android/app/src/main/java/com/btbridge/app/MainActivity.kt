@@ -890,7 +890,7 @@ fun TransferRow(t: Transfer) {
     tick.let { }
     val finding by App.bridge.findingFastLink.collectAsState()
     // Looking for a faster link before the first byte: said so, instead of a bar that looks stuck at 0.
-    val waiting = finding > 0 && t.running && t.done.get() == 0L
+    val waiting = finding > 0 && t.running && !t.onComputer && t.done.get() == 0L
     // Read here, not inside the bar: the fields of a transfer are plain ones, so a bar that reads them by itself is
     // never told that they changed, and is redrawn only by chance.
     val percent = t.percent
@@ -902,7 +902,7 @@ fun TransferRow(t: Transfer) {
             Text(t.name, Modifier.weight(1f), maxLines = 1, fontWeight = FontWeight.SemiBold)
             if (t.active) TextButton(onClick = { t.cancel.cancel() }) { Text("בטל") }
             else if (t.canResume) {
-                TextButton(onClick = { App.bridge.resume(t) }) { Text("המשך") }
+                TextButton(onClick = { App.bridge.resume(t) }) { Text(if (t.asks) "העבר לטלפון" else "המשך") }
                 IconButton(onClick = { App.bridge.remove(t) }, Modifier.size(36.dp)) { Icon(Icons.Filled.Close, "הסר מהרשימה") }
             }
             else if (!t.upload && t.resultPath != null && !t.status.startsWith("שגיאה") && t.status != "בוטל") {
@@ -914,7 +914,7 @@ fun TransferRow(t: Transfer) {
         if (waiting || (t.running && t.total <= 0)) LinearProgressIndicator(barSize)
         else LinearProgressIndicator(progress = { percent }, modifier = barSize)
         Text(
-            "${Transfer.formatSize(t.done.get())} / ${Transfer.formatSize(t.total)}" +
+            (if (t.active && t.total <= 0) Transfer.formatSize(t.done.get()) else "${Transfer.formatSize(t.done.get())} / ${Transfer.formatSize(t.total)}") +
                 (if (t.active && t.speed > 0) " · ${Transfer.formatSize(t.speed)}/ש'" else "") +
                 (if (t.linkKind.isNotEmpty()) " · ${t.linkKind}" else "") + " · " + (if (waiting) "מחפש חיבור מהיר…" else t.status) +
                 (if (t.active) "" else " · " + whenAdded(t.at)),
@@ -1148,6 +1148,14 @@ private fun SettingsScreen(resumed: Int, start: SettingsPage?, onBack: () -> Uni
                         }
 
                         HorizontalDivider()
+                        Text("קובץ שירד בדפדפן שבמחשב", Modifier.padding(top = 8.dp), fontWeight = FontWeight.SemiBold)
+                        Text("הקובץ נשאר גם במחשב. במצב המהיר הקבצים יורדים תמיד לטלפון.", style = MaterialTheme.typography.bodySmall)
+                        val files = b.store.browserFiles
+                        WayChoice("להעביר לטלפון לבד", "קובץ מעל 20 מ״ב, כשיש רק בלוטוס: שואל קודם.", files == "auto") { b.store.browserFiles = "auto" }
+                        WayChoice("לשאול", "בסוף כל הורדה.", files == "ask") { b.store.browserFiles = "ask" }
+                        WayChoice("להשאיר במחשב", "אפשר להעביר אחר כך, ברשימת ההעברות.", files == "never") { b.store.browserFiles = "never" }
+
+                        HorizontalDivider()
                         val sites = b.store.sites.list().size
                         Text("אתרים עם דרך קבועה", Modifier.padding(top = 8.dp), fontWeight = FontWeight.SemiBold)
                         Text((when (sites) { 0 -> "עוד אין."; 1 -> "אתר אחד."; else -> "$sites אתרים." }) +
@@ -1162,6 +1170,15 @@ private fun SettingsScreen(resumed: Int, start: SettingsPage?, onBack: () -> Uni
                             WayChoice("לשאול כל פעם", "אחרי כל בחירה חדשה לאתר.", offer == "ask") { b.store.offerSites = "ask" }
                             WayChoice("לשלוח אוטומטית", "בלי לשאול, פעם ביום לכל היותר.", offer == "auto") { b.store.offerSites = "auto" }
                             WayChoice("לא לשלוח", "שום בחירה לא תישלח.", offer == "never") { b.store.offerSites = "never" }
+                        }
+
+                        HorizontalDivider()
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Column(Modifier.weight(1f)) {
+                                Text("לשמור היסטוריה במצב המהיר", fontWeight = FontWeight.SemiBold)
+                                Text("הדפים נשמרים רק בטלפון, עד 90 יום. למחיקה: בדפדפן ← היסטוריה.", style = MaterialTheme.typography.bodySmall)
+                            }
+                            Switch(b.store.keepHistory, onCheckedChange = { b.store.keepHistory = it })
                         }
 
                         HorizontalDivider()

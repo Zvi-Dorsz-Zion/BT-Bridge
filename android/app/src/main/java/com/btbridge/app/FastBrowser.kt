@@ -363,6 +363,7 @@ fun FastBrowserScreen(fp: String, s: Session?, sides: Browsers, onClose: () -> U
                 if (pulled > 8 * density || refreshing) PullArrow(pulled / (FAST_PULL_DP * density), refreshing, Modifier.align(Alignment.TopCenter))
                 // A tap outside the address closes it, and doesn't reach the page.
                 if (editing) Box(Modifier.fillMaxSize().pointerInput(Unit) { detectTapGestures { editing = false } })
+                DownloadStrip(Modifier.align(Alignment.BottomCenter))
                 if (sides.bare && !finding) BareTop(page.loading, Modifier.align(Alignment.TopCenter)) { bar = true; sides.bare = false }
                 else if (!bar && !finding) IconButton(onClick = { bar = true }, Modifier.align(Alignment.TopEnd).background(Color(0x88111827))) {
                     Icon(Icons.Filled.ExpandMore, "הצג", tint = Color.White)
@@ -372,8 +373,8 @@ fun FastBrowserScreen(fp: String, s: Session?, sides: Browsers, onClose: () -> U
 
         val on = now
         pages?.let { start ->
-            if (on == null) pages = null
-            else Surface(Modifier.fillMaxSize()) {
+            // Without the computer there is still the phone's own history.
+            Surface(Modifier.fillMaxSize()) {
                 BrowserPagesScreen(on, start, shown?.url ?: "", shown?.title ?: "", onOpen = { url, another ->
                     pages = null
                     val t = shown

@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.LazyListState
@@ -18,6 +19,7 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.InsertDriveFile
 import androidx.compose.material.icons.filled.BookmarkAdd
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Computer
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.Refresh
@@ -55,10 +57,12 @@ import com.btbridge.app.core.Download
 import com.btbridge.app.core.Heb
 import com.btbridge.app.core.Mark
 import com.btbridge.app.core.Marks
+import com.btbridge.app.core.PhoneHistory
 import com.btbridge.app.core.RecentTabs
 import com.btbridge.app.core.Session
 import com.btbridge.app.core.Transfer
 import com.btbridge.app.core.Visit
+import com.btbridge.app.core.Visits
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -78,11 +82,11 @@ const val PAGES_DOWNLOADS = 3
 /**
  * The separate browser's bookmarks, history, recent tabs and downloads, over the page (which stays open behind).
  * [pageUrl] and [pageTitle]: the page being shown, to add it to the bookmarks. [onOpen] gets an address, and whether it
- * deserves a tab of its own.
+ * deserves a tab of its own. [s] is null while the computer isn't connected: then there is only what the phone itself knows.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun BrowserPagesScreen(s: Session, start: Int, pageUrl: String, pageTitle: String, onOpen: (url: String, newTab: Boolean) -> Unit, onClose: () -> Unit) {
+fun BrowserPagesScreen(s: Session?, start: Int, pageUrl: String, pageTitle: String, onOpen: (url: String, newTab: Boolean) -> Unit, onClose: () -> Unit) {
     var tab by remember { mutableIntStateOf(start) }
     var reload by remember { mutableIntStateOf(0) }
     var loading by remember { mutableStateOf(false) }
@@ -108,7 +112,7 @@ fun BrowserPagesScreen(s: Session, start: Int, pageUrl: String, pageTitle: Strin
             )
             // Scrolls sideways where a narrow phone has no room for all of them.
             ScrollableTabRow(tab, edgePadding = 0.dp) {
-                listOfNotNull("סימניות", "היסטוריה", "אחרונות", if (s.has("web")) "הורדות" else null).forEachIndexed { i, label ->
+                listOfNotNull("סימניות", "היסטוריה", "אחרונות", if (s?.has("web") == true) "הורדות" else null).forEachIndexed { i, label ->
                     Tab(tab == i, onClick = { if (tab != i) { tab = i; q = ""; error = null; loading = false } }, text = { Text(label, maxLines = 1) })
                 }
             }
@@ -123,11 +127,12 @@ fun BrowserPagesScreen(s: Session, start: Int, pageUrl: String, pageTitle: Strin
             )
             if (loading) LinearProgressIndicator(Modifier.fillMaxWidth())
             error?.let { Text(it, Modifier.padding(16.dp), color = MaterialTheme.colorScheme.error) }
-            when (tab) {
-                0 -> BookmarksList(s, pageUrl, pageTitle, q.trim(), path, { path = it }, reload, { loading = it }, { error = it }) { onOpen(it, false) }
+            if (s == null && (tab == 0 || tab == PAGES_DOWNLOADS)) Text("הסימניות נמצאות במחשב, והוא לא מחובר עכשיו.", Modifier.padding(16.dp))
+            else when (tab) {
+                0 -> BookmarksList(s!!, pageUrl, pageTitle, q.trim(), path, { path = it }, reload, { loading = it }, { error = it }) { onOpen(it, false) }
                 1 -> HistoryList(s, q.trim(), reload, { loading = it }, { error = it }) { onOpen(it, false) }
                 2 -> RecentList(s, reload, { loading = it }, { error = it }) { onOpen(it, true) }
-                else -> DownloadsList(s, reload, { loading = it }, { error = it })
+                else -> DownloadsList(s!!, reload, { loading = it }, { error = it })
             }
         }
     }
@@ -235,72 +240,122 @@ private fun BookmarksList(
 }
 
 @Composable
-private fun HistoryList(s: Session, q: String, reload: Int, loading: (Boolean) -> Unit, error: (String?) -> Unit, onOpen: (String) -> Unit) {
+private fun HistoryList(s: Session?, q: String, reload: Int, loading: (Boolean) -> Unit, error: (String?) -> Unit, onOpen: (String) -> Unit) {
+    val ctx = LocalContext.current
+    val phone = App.bridge.phoneHistory
     val scroll = rememberLazyListState()
-    var items by remember { mutableStateOf<List<Visit>?>(null) }
-    /** How many the computer has sent: pages that repeat are shown once, but still count for the next part. */
+    /** What the computer has sent. Null: no answer yet. */
+    var theirs by remember { mutableStateOf<Visits?>(null) }
+    /** How many that was: pages that repeat are shown once, but still count for the next part. */
     var got by remember { mutableIntStateOf(0) }
-    var more by remember { mutableStateOf(false) }
+    /** The computer's part is missing. */
+    var missing by remember { mutableStateOf(false) }
     /** Grows to ask for the next part; what is shown stays. */
     var part by remember { mutableIntStateOf(0) }
+    /** How many of the phone's own are taken, and a count of what was deleted from them. */
+    var most by remember { mutableIntStateOf(PHONE_PART) }
+    var deleted by remember { mutableIntStateOf(0) }
+    var removing by remember { mutableStateOf<Visit?>(null) }
+    var clearing by remember { mutableStateOf(false) }
 
-    LaunchedEffect(q, reload) {
-        if (items != null) delay(400) // still typing
-        more = false
-        val v = load(loading, error) { BrowserPages.history(s, q, 0) } ?: return@LaunchedEffect
-        items = v.items
-        got = v.items.size
-        more = v.more
+    LaunchedEffect(q, reload, s) {
+        if (theirs != null) delay(400) // still typing
+        val v = if (s == null) null else load(loading, error) { BrowserPages.history(s, q, 0) }
+        missing = v == null
+        theirs = v ?: Visits(emptyList(), false)
+        got = v?.items?.size ?: 0
+        most = PHONE_PART
         scroll.scrollToItem(0)
     }
     LaunchedEffect(part) {
-        if (part == 0 || !more) return@LaunchedEffect
-        val before = items
+        val before = theirs
+        if (part == 0 || before == null) return@LaunchedEffect
+        most += PHONE_PART
+        if (!before.more || s == null) return@LaunchedEffect
         val v = load(loading, error) { BrowserPages.history(s, q, got) } ?: return@LaunchedEffect
-        if (items !== before) return@LaunchedEffect // another search began
-        items = (before.orEmpty() + v.items).distinctBy { it.url }
+        if (theirs !== before) return@LaunchedEffect // another search began
+        theirs = Visits((before.items + v.items).distinctBy { it.url }, v.more && v.items.isNotEmpty())
         got += v.items.size
-        more = v.more && v.items.isNotEmpty()
     }
 
-    val list = items ?: return
+    val pc = theirs ?: return
+    val list = remember(pc, most, deleted) { PhoneHistory.merge(phone.find(q, most), pc) }
     val rows = remember(list) {
         // The interface is in Hebrew also on a phone set to another language.
         val day = SimpleDateFormat("EEEE, d בMMMM yyyy", Locale("he"))
         val time = SimpleDateFormat("HH:mm", Locale.US)
         val today = day.format(Date())
         val yesterday = day.format(Date(System.currentTimeMillis() - 24 * 3600_000L))
-        list.map { v ->
+        list.items.map { v ->
             val d = day.format(Date(v.at))
             Triple(v, if (d == today) "היום" else if (d == yesterday) "אתמול" else d, time.format(Date(v.at)))
         }
     }
     LazyColumn(Modifier.fillMaxSize(), scroll) {
+        if (missing) hint("מוצגים רק דפים שנפתחו בטלפון, במצב המהיר. ההיסטוריה של הדפדפן שבמחשב מגיעה כשהמחשב מחובר.")
+        if (q.isEmpty() && list.items.any { !it.pc }) item { TextButton(onClick = { clearing = true }, Modifier.padding(horizontal = 4.dp)) { Text("נקה היסטוריה…") } }
         rows.forEachIndexed { i, (v, day, time) ->
             if (i == 0 || rows[i - 1].second != day) header(day)
-            item { PageRow(v.url, v.title, time, onOpen) }
+            item {
+                PageRow(v.url, v.title, time, onOpen, onLong = {
+                    if (v.pc) Toast.makeText(ctx, "הדף הזה בהיסטוריה של הדפדפן שבמחשב, ואפשר למחוק אותו רק שם", Toast.LENGTH_LONG).show() else removing = v
+                }, action = if (v.pc) ({ Icon(Icons.Filled.Computer, "מהדפדפן שבמחשב", Modifier.size(16.dp), tint = MaterialTheme.colorScheme.outline) }) else null)
+            }
         }
-        if (list.isEmpty()) hint(if (q.isEmpty()) "ההיסטוריה ריקה." else "לא נמצאו דפים מתאימים.")
-        if (more) item { TextButton(onClick = { part++ }, Modifier.fillMaxWidth().padding(8.dp)) { Text("הצג עוד") } }
+        if (list.items.isEmpty()) hint(if (q.isEmpty()) "ההיסטוריה ריקה." else "לא נמצאו דפים מתאימים.")
+        if (list.more) item { TextButton(onClick = { part++ }, Modifier.fillMaxWidth().padding(8.dp)) { Text("הצג עוד") } }
     }
+
+    removing?.let { v ->
+        AlertDialog(
+            onDismissRequest = { removing = null },
+            title = { Text("למחוק מההיסטוריה?") },
+            text = { Text(v.title.ifBlank { BrowserPages.site(v.url) }) },
+            confirmButton = { TextButton(onClick = { phone.remove(v.url); removing = null; deleted++ }) { Text("מחק") } },
+            dismissButton = { TextButton(onClick = { removing = null }) { Text("ביטול") } },
+        )
+    }
+    if (clearing) AlertDialog(
+        onDismissRequest = { clearing = false },
+        title = { Text("לנקות היסטוריה?") },
+        text = {
+            Column {
+                Text("נמחקים רק הדפים שנפתחו בטלפון, במצב המהיר. ההיסטוריה של הדפדפן שבמחשב לא משתנה.")
+                for ((label, ms) in listOf("השעה האחרונה" to 3600_000L, "היום האחרון" to 24 * 3600_000L, "הכול" to 0L))
+                    TextButton(onClick = { phone.clear(if (ms == 0L) 0 else System.currentTimeMillis() - ms); clearing = false; deleted++ }) { Text(label) }
+            }
+        },
+        confirmButton = { },
+        dismissButton = { TextButton(onClick = { clearing = false }) { Text("ביטול") } },
+    )
 }
 
-@Composable
-private fun RecentList(s: Session, reload: Int, loading: (Boolean) -> Unit, error: (String?) -> Unit, onOpen: (String) -> Unit) {
-    var recent by remember { mutableStateOf<RecentTabs?>(null) }
-    LaunchedEffect(reload) { load(loading, error) { BrowserPages.recent(s) }?.let { recent = it } }
+/** So many of the phone's own pages are added to the list each time. */
+private const val PHONE_PART = 300
 
-    val r = recent ?: return
+@Composable
+private fun RecentList(s: Session?, reload: Int, loading: (Boolean) -> Unit, error: (String?) -> Unit, onOpen: (String) -> Unit) {
+    var recent by remember { mutableStateOf<RecentTabs?>(null) }
+    var done by remember { mutableStateOf(false) }
+    LaunchedEffect(reload, s) {
+        if (s != null) load(loading, error) { BrowserPages.recent(s) }?.let { recent = it }
+        done = true
+    }
+
+    if (!done) return
+    val r = recent
+    val closed = remember(r, reload) { (App.bridge.closedPages + r?.closed.orEmpty()).sortedByDescending { it.at } }
     fun ago(at: Long) = BrowserPages.ago(at, System.currentTimeMillis())
     LazyColumn(Modifier.fillMaxSize()) {
         header("נסגרו לאחרונה")
-        items(r.closed) { PageRow(it.url, it.title, ago(it.at), onOpen) }
-        if (r.closed.isEmpty()) hint("אין כרטיסיות שנסגרו מאז שגשר בלוטוס הופעל במחשב. דפים קודמים נמצאים בהיסטוריה.")
-        r.devices.forEach { d ->
+        items(closed) { PageRow(it.url, it.title, ago(it.at), onOpen) }
+        if (closed.isEmpty()) hint("אין כרטיסיות שנסגרו לאחרונה. דפים קודמים נמצאים בהיסטוריה.")
+        r?.devices?.forEach { d ->
             header(d.name.ifBlank { "מכשיר אחר" } + ago(d.at).let { if (it.isEmpty()) "" else " · $it" })
             items(d.tabs) { PageRow(it.url, it.title, "", onOpen) }
         }
-        if (r.devices.isEmpty()) hint("כאן יופיעו גם הכרטיסיות שפתוחות במכשירים האחרים שלך, כשהדפדפן הנפרד מחובר לחשבון שלך (במחשב: הגדרות ← דפדפן ← הדפדפן הנפרד).")
+        if (r == null) hint("כרטיסיות שנסגרו בדפדפן שבמחשב, ומה שפתוח במכשירים אחרים, מופיעים כשהמחשב מחובר.")
+        else if (r.devices.isEmpty()) hint("כאן יופיעו גם הכרטיסיות שפתוחות במכשירים האחרים שלך, כשהדפדפן הנפרד מחובר לחשבון שלך (במחשב: הגדרות ← דפדפן ← הדפדפן הנפרד).")
     }
 }
 
@@ -325,7 +380,8 @@ private fun DownloadsList(s: Session, reload: Int, loading: (Boolean) -> Unit, e
         items(list) { d ->
             val done = d.state == "done"
             val how = when (d.state) {
-                "run" -> "יורד למחשב: " + Transfer.formatSize(d.got) + if (d.size > 0) " מתוך " + Transfer.formatSize(d.size) else ""
+                "run" -> "יורד למחשב: " + Transfer.formatSize(d.got) + (if (d.size > 0) " מתוך " + Transfer.formatSize(d.size) else "") +
+                    (if (d.speed > 0) " · " + Transfer.formatSize(d.speed) + " בשנייה" else "")
                 "done" -> Transfer.formatSize(d.size)
                 "gone" -> "הקובץ כבר לא נמצא במחשב"
                 else -> "ההורדה לא הושלמה"
@@ -355,7 +411,7 @@ fun saveDownload(ctx: Context, scope: CoroutineScope, s: Session, d: Download) {
 }
 
 @Composable
-private fun PageRow(url: String, title: String, time: String, onOpen: (String) -> Unit, action: (@Composable () -> Unit)? = null) {
+private fun PageRow(url: String, title: String, time: String, onOpen: (String) -> Unit, onLong: () -> Unit = {}, action: (@Composable () -> Unit)? = null) {
     val site = BrowserPages.site(url)
     ListItem(
         headlineContent = { Text(title.ifBlank { site }, maxLines = 1, overflow = TextOverflow.Ellipsis) },
@@ -364,7 +420,7 @@ private fun PageRow(url: String, title: String, time: String, onOpen: (String) -
                 style = MaterialTheme.typography.bodySmall.copy(textDirection = TextDirection.Ltr))
         },
         trailingContent = action,
-        modifier = Modifier.clickable { onOpen(url) },
+        modifier = Modifier.combinedClick(onClick = { onOpen(url) }, onLongClick = onLong),
     )
 }
 

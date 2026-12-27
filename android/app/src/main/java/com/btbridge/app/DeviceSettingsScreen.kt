@@ -83,6 +83,8 @@ fun ownSettings(b: Bridge, ctx: Context): List<SettingGroup> {
         SettingGroup("דפדפן", listOfNotNull(
             choice("browserway", "איך הדפדפן שבטלפון מציג דפים", "במצב המהיר הדף רץ בטלפון עצמו, בלי ההתחברויות של המחשב. בשאר הוא רץ בדפדפן הנפרד שבמחשב.",
                 BrowserWay.entries.filter { it != BrowserWay.FAST || FastWeb.supported }.map { it.id to wayName(it) }, st.browserWay.id) { st.browserWay = BrowserWay.of(it) },
+            choice("browserfiles", "קובץ שירד בדפדפן שבמחשב", "קובץ מעל 20 מ״ב, כשיש רק בלוטוס: הטלפון שואל קודם. הקובץ נשאר גם במחשב.",
+                listOf("auto" to "להעביר לטלפון לבד", "ask" to "לשאול", "never" to "להשאיר במחשב"), st.browserFiles) { st.browserFiles = it },
             if (st.offersWork) choice("offersites", "הצעת הבחירות שלך לרשימת האתרים המשותפת", "נשלחים רק שם האתר והדרך שנבחרה.",
                 listOf("ask" to "לשאול כל פעם", "auto" to "לשלוח אוטומטית", "never" to "לא לשלוח"), st.offerSites) { st.offerSites = it } else null,
         )),
