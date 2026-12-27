@@ -45,6 +45,8 @@ static class SendTests
         static async Task<bool> Until(Func<bool> f, double seconds) { for (int i = 0; i < seconds * 10 && !f(); i++) await Task.Delay(100); return f(); }
 
         Log.Dir = Path.Combine(Path.GetTempPath(), "btb-send-test-" + Environment.ProcessId);
+        // The services look whether the browser has a window open: never at the user's own.
+        BrowserHost.ProfileDir = Path.Combine(Log.Dir, "profile");
         Directory.CreateDirectory(Log.Dir);
         var file = Path.Combine(Log.Dir, "book.txt");
         SentBook Again() => new(file); // as after the program starts again
