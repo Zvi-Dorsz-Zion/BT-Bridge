@@ -2,6 +2,7 @@
 chcp 65001 >nul
 rem בונה את שני הצדדים ומוציא לתיקייה הזו: BtBridge.exe (Windows) ו-BtBridge.apk (Android).
 rem Android לא בונה מנתיב עם עברית - מעתיקים לנתיב באנגלית, בונים, ומחזירים את ה-APK לכאן.
+rem האפליקציות הנלוות (צ'אט, מייל וג'מיני) נבנות במאגר משלהן: BT-Bridge-Apps.
 rem לפני כל גרסה חדשה: להגדיל את versionCode ו-versionName בקובץ android\app\build.gradle.kts, ואת Version ב-windows\BtBridge\BtBridge.csproj
 rem קודם Android: תוכנת Windows נושאת בתוכה את ה-APK, כדי לעדכן את הטלפון בלי אינטרנט, ואת הדף שיוצר אפליקציה מאתר (maker).
 set "ROOT=%~dp0"
@@ -12,7 +13,7 @@ if exist "%ROOT%..\גרסאות ישנות\" for %%i in ("%ROOT%..") do set "OUT
 
 echo === Android ===
 robocopy "%ROOT%android\app" "%DST%\app" /MIR /XD build /NFL /NDL /NJH /NJS >nul
-for %%m in (link sample chat mail gemini site inject) do robocopy "%ROOT%android\%%m" "%DST%\%%m" /MIR /XD build /NFL /NDL /NJH /NJS >nul
+for %%m in (link sample site inject) do robocopy "%ROOT%android\%%m" "%DST%\%%m" /MIR /XD build /NFL /NDL /NJH /NJS >nul
 robocopy "%ROOT%android\signing" "%DST%\signing" /MIR /NFL /NDL /NJH /NJS >nul
 for %%f in (build.gradle.kts settings.gradle.kts gradle.properties local.properties) do copy /Y "%ROOT%android\%%f" "%DST%\%%f" >nul
 rem ה-Java של Android Studio, ותיקייה זמנית קצרה (אחרת Java בווינדוס נכשל ב-loopback)
@@ -21,9 +22,6 @@ set "JAVA_TOOL_OPTIONS=-Djdk.net.unixdomain.tmpdir=C:\Windows\Temp"
 call "%USERPROFILE%\.gradle\wrapper\dists\gradle-8.13-bin\5xuhj0ry160q40clulazy9h7d\gradle-8.13\bin\gradle.bat" -p "%DST%" assembleRelease %*
 if errorlevel 1 (echo בניית Android נכשלה & exit /b 1)
 copy /Y "%DST%\app\build\outputs\apk\release\app-release.apk" "%ROOT%BtBridge.apk" >nul
-copy /Y "%DST%\chat\build\outputs\apk\release\chat-release.apk" "%ROOT%BtBridge-Chat.apk" >nul
-copy /Y "%DST%\mail\build\outputs\apk\release\mail-release.apk" "%ROOT%BtBridge-Mail.apk" >nul
-copy /Y "%DST%\gemini\build\outputs\apk\release\gemini-release.apk" "%ROOT%BtBridge-Gemini.apk" >nul
 
 echo === יצירת אפליקציה מאתר ===
 if not exist "%ROOT%maker\dist" mkdir "%ROOT%maker\dist"
@@ -43,14 +41,11 @@ if errorlevel 1 (echo BtBridge.exe פתוח עכשיו ולכן לא הוחלף.
 rem ה-EXE ראשון: אם הוא פתוח ולא הוחלף, גם שאר הקבצים נשארים מהגרסה הקודמת.
 if not "%OUT%"=="%ROOT%" copy /Y "%ROOT%BtBridge.exe" "%OUT%BtBridge.exe" >nul
 if errorlevel 1 (echo BtBridge.exe פתוח עכשיו, ולכן התיקייה הראשית לא עודכנה. סגור אותו: ליד השעון - יציאה, ואז הרץ שוב. הגרסה החדשה נמצאת בתיקיית הקוד & exit /b 1)
-if not "%OUT%"=="%ROOT%" for %%f in (BtBridge.apk BtBridge-Chat.apk BtBridge-Mail.apk BtBridge-Gemini.apk "יצירת אפליקציה מאתר.html" "אפליקציה דרך המחשב.html") do copy /Y "%ROOT%%%~f" "%OUT%%%~f" >nul
+if not "%OUT%"=="%ROOT%" for %%f in (BtBridge.apk "יצירת אפליקציה מאתר.html" "אפליקציה דרך המחשב.html") do copy /Y "%ROOT%%%~f" "%OUT%%%~f" >nul
 
 echo.
 echo מוכן:
 echo   %OUT%BtBridge.exe
 echo   %OUT%BtBridge.apk
-echo   %OUT%BtBridge-Chat.apk
-echo   %OUT%BtBridge-Mail.apk
-echo   %OUT%BtBridge-Gemini.apk
 echo   %OUT%יצירת אפליקציה מאתר.html
 echo   %OUT%אפליקציה דרך המחשב.html

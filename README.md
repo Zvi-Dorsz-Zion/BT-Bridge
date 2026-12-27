@@ -105,7 +105,7 @@
 מורידים מדף [המהדורות](../../releases):
 - **`BtBridge.exe`** ל-Windows. דורש את .NET 8 Desktop Runtime.
 - **`BtBridge.apk`** לאנדרואיד 5.0 ומעלה. בגרסאות ישנות חלק מהאפשרויות חסרות.
-- **`BtBridge-Chat.apk`**, **`BtBridge-Mail.apk`** ו-**`BtBridge-Gemini.apk`** (רשות): גשר צ'אט, גשר מייל וגשר ג'מיני. הם צריכים את גשר בלוטוס בטלפון ובמחשב. גשר ג'מיני צריך גרסה 0.17 ומעלה במחשב.
+- **גשר צ'אט, גשר מייל, גשר ג'מיני ו-SMS ימות** (רשות): במאגר של [האפליקציות הנלוות](https://github.com/Zvi-Dorsz-Zion/BT-Bridge-Apps/releases/latest). הן צריכות את גשר בלוטוס בטלפון ובמחשב, חוץ מ-SMS ימות, שעובדת גם בלעדיו. גשר ג'מיני צריך גרסה 0.17 ומעלה במחשב.
 
 **מגרסה 0.2 לגרסה 0.3:** הפרוטוקול השתנה, ולכן צריך להתקין את שני הצדדים ידנית, פעם אחת. מכאן והלאה אפשר לעדכן את הטלפון מהמחשב.
 
@@ -154,15 +154,15 @@
 - [rrweb](https://github.com/rrweb-io/rrweb), ברישיון MIT: הקלטה וציור של הדף בהעתק החי. הרישיון המלא נמצא בראש הקבצים `windows/BtBridge/Live/record.js` ו-`android/app/src/main/assets/live/replay.js`.
 - הגופנים Arimo ו-Tinos, ברישיון OFL. הרישיונות נמצאים ב-`android/app/src/main/assets/live/fonts`.
 - הגופן Rubik (באתר), ברישיון OFL. הרישיון נמצא ב-`site/fonts`.
-- גשר צ'אט (`android/chat` ו-`windows/BtBridge/Core/GoogleChat`) מבוסס על [ביטיצ'אט](https://github.com/Xnet2/btchat) מאת DHOC979, באישורו. **החלקים האלה אינם ברישיון MIT.** גשר צ'אט אינו מוצר של גוגל.
-- גשר מייל (`android/mail`): הסמלים הם [Material Icons](https://github.com/google/material-design-icons) של גוגל, ברישיון Apache 2.0. המבנה של התשובות של ג'ימייל נלמד מ-[gmail.js](https://github.com/KartikTalwar/gmail.js) מאת Kartik Talwar, ברישיון MIT. גשר מייל אינו מוצר של גוגל.
-- גשר ג'מיני (`android/gemini`): הסמלים הם Material Icons, ברישיון Apache 2.0. גשר ג'מיני אינו מוצר של גוגל.
+- השירות של גשר צ'אט (`windows/BtBridge/Core/GoogleChat`) מבוסס על [ביטיצ'אט](https://github.com/Xnet2/btchat) מאת DHOC979, באישורו. **החלק הזה אינו ברישיון MIT.** גשר צ'אט אינו מוצר של גוגל.
+- השירות של גשר מייל (`windows/BtBridge/Core/GoogleMail`): המבנה של התשובות של ג'ימייל נלמד מ-[gmail.js](https://github.com/KartikTalwar/gmail.js) מאת Kartik Talwar, ברישיון MIT. גשר מייל אינו מוצר של גוגל.
+- גשר ג'מיני אינו מוצר של גוגל. הקוד והקרדיטים של האפליקציות עצמן נמצאים ב[מאגר שלהן](https://github.com/Zvi-Dorsz-Zion/BT-Bridge-Apps).
 
 ## האתר
 המקור נמצא ב-`site`, והאתר הבנוי בענף `gh-pages`. בונים אותו אחרי `בנייה.cmd`: `powershell -ExecutionPolicy Bypass -File site\build.ps1 -Maker maker\dist\maker.html`. עם `-Editor maker\dist\edit.html` נוסף גם דף העריכה.
 
 ## רישיון
-הקוד ברישיון [MIT](LICENSE), חוץ מהתיקיות `android/chat` ו-`windows/BtBridge/Core/GoogleChat`, ומהרכיבים של אחרים שמפורטים למעלה. לביטיצ'אט אין רישיון פתוח: היוצר אישר להשתמש בו בפרויקט הזה. מי שרוצה להשתמש בחלקים האלה במקום אחר צריך לבקש ממנו רשות.
+הקוד ברישיון [MIT](LICENSE), חוץ מהתיקייה `windows/BtBridge/Core/GoogleChat`, ומהרכיבים של אחרים שמפורטים למעלה. לביטיצ'אט אין רישיון פתוח: היוצר אישר להשתמש בו בפרויקט הזה. מי שרוצה להשתמש בחלק הזה במקום אחר צריך לבקש ממנו רשות.
 
 ## מה עוד לא קיים
 - שליטה במסך הנעילה ובחלונות UAC של Windows.
