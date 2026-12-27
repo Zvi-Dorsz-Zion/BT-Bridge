@@ -113,7 +113,7 @@ object Handshake {
         "settings",
         // 0.16: long answers from the computer may come made smaller (PROTOCOL.md section 3).
         "zip",
-        // 0.17: how a file that the computer's separate browser downloads for this phone goes on ("download").
+        // 0.16: how a file that the computer's separate browser downloads for this phone goes on ("download").
         "dl")
 
     /** PBKDF2 rounds a peer may ask for: fewer would make a captured proof easy to crack, more would freeze us. */

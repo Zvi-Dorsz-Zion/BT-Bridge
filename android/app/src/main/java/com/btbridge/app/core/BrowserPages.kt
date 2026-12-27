@@ -8,8 +8,8 @@ class Mark(val id: String, val title: String, val url: String?, val items: List<
 
 class Marks(val folders: List<Mark>, val account: Boolean, val more: Boolean)
 
-/** A page of the history, or a closed tab. [at]: milliseconds since 1970, 0 when not known. */
-class Visit(val url: String, val title: String, val at: Long)
+/** A page of the history, or a closed tab. [at]: milliseconds since 1970, 0 when not known. [pc]: it was in the computer's browser. */
+class Visit(val url: String, val title: String, val at: Long, val pc: Boolean = false)
 
 class Visits(val items: List<Visit>, val more: Boolean)
 
@@ -110,7 +110,7 @@ object BrowserPages {
         else Mark(o.optString("id"), o.optString("title"), url.ifEmpty { null }, markList(o.optJSONArray("items")), o.optBoolean("local"))
     }
 
-    private fun visits(a: JSONArray?) = objects(a).map { Visit(it.optString("url"), it.optString("title"), it.optLong("at")) }.filter { isWeb(it.url) }
+    private fun visits(a: JSONArray?) = objects(a).map { Visit(it.optString("url"), it.optString("title"), it.optLong("at"), pc = true) }.filter { isWeb(it.url) }
 
     private fun objects(a: JSONArray?) = if (a == null) emptyList() else (0 until a.length()).mapNotNull { a.optJSONObject(it) }
 

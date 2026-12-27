@@ -840,6 +840,11 @@ class Bridge(private val ctx: Context) : RequestHandler {
         else -> files.handle(s, id, req)
     }
 
+    /** The pages of the phone's own browser. */
+    val phoneHistory = com.btbridge.app.core.PhoneHistory(File(ctx.filesDir, "history.txt"), { bg.execute(it) })
+    /** The tabs of that browser that were closed since the app started, the newest first. On the main thread. */
+    val closedPages = ArrayDeque<com.btbridge.app.core.Visit>()
+
     /** What the browser's pages give to download. */
     val browserDownloads = BrowserDownloads(this)
 

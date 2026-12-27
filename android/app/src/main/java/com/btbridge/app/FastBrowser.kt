@@ -373,8 +373,8 @@ fun FastBrowserScreen(fp: String, s: Session?, sides: Browsers, onClose: () -> U
 
         val on = now
         pages?.let { start ->
-            if (on == null) pages = null
-            else Surface(Modifier.fillMaxSize()) {
+            // Without the computer there is still the phone's own history.
+            Surface(Modifier.fillMaxSize()) {
                 BrowserPagesScreen(on, start, shown?.url ?: "", shown?.title ?: "", onOpen = { url, another ->
                     pages = null
                     val t = shown

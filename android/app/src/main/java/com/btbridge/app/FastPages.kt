@@ -35,6 +35,7 @@ import com.btbridge.app.core.Heb
 import com.btbridge.app.core.LocalProxy
 import com.btbridge.app.core.PageState
 import com.btbridge.app.core.Session
+import com.btbridge.app.core.Visit
 import com.btbridge.app.core.WebAddress
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -69,6 +70,8 @@ internal class FastTab(val id: String, view: PullWebView, val child: Boolean, va
     var mobile by mutableStateOf(false)
     /** The last page that was asked for, also when it didn't open. */
     var asked = ""
+    /** The last address that went into the history. The same page again (refreshed, or after the tab slept) isn't another visit. */
+    var noted = ""
     var logins = 0
 
     val name: String get() = if (problem != null) "הדף לא נפתח" else title
@@ -267,6 +270,11 @@ internal class FastPages(private val fp: String, private val sides: Browsers, fi
         val at = tabs.indexOf(t)
         if (at < 0) return
         tabs.removeAt(at)
+        if (BrowserPages.isWeb(t.url) && t.problem == null) b.closedPages.run {
+            removeAll { it.url == t.url }
+            addFirst(Visit(t.url, t.title, System.currentTimeMillis()))
+            if (size > 25) removeLast()
+        }
         sides.phone.pictures.remove(t.id)
         // The screen tells this too, but it may not be there.
         sides.phone.tabs = sides.phone.tabs.filter { it.id != t.id }
@@ -375,6 +383,12 @@ internal class FastPages(private val fp: String, private val sides: Browsers, fi
             override fun doUpdateVisitedHistory(v: WebView, url: String, again: Boolean) {
                 if (url != "about:blank") t.url = url
                 refresh()
+                // Only what the user went to: a page may go on by itself while nobody looks.
+                if (attached && !again && t.problem == null && url != t.noted && b.store.keepHistory) {
+                    t.noted = url
+                    b.phoneHistory.visit(url)
+                    if (t.title.isNotEmpty()) b.phoneHistory.title(url, t.title)
+                }
             }
             override fun onPageFinished(v: WebView, url: String) {
                 t.loading = false
@@ -437,7 +451,10 @@ internal class FastPages(private val fp: String, private val sides: Browsers, fi
             }
         }
         w.webChromeClient = object : WebChromeClient() {
-            override fun onReceivedTitle(v: WebView, title: String?) { t.title = title?.takeIf { it != t.url } ?: "" }
+            override fun onReceivedTitle(v: WebView, title: String?) { 
+                t.title = title?.takeIf { it != t.url } ?: ""
+                if (t.title.isNotEmpty() && t.url == t.noted && b.store.keepHistory) b.phoneHistory.title(t.url, t.title)
+            }
             override fun onCreateWindow(v: WebView, dialog: Boolean, tapped: Boolean, result: Message): Boolean {
                 // Windows that a page opens by itself are advertisements.
                 if (!tapped) return false

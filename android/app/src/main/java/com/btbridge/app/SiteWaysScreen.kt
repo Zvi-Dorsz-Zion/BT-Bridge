@@ -258,9 +258,9 @@ fun PhoneSpaceRow() {
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Text("מקום בטלפון", Modifier.padding(top = 8.dp), fontWeight = FontWeight.SemiBold)
         val s = sizes
-        Text(if (s == null) "בודק…" else "דפים שנשמרו כדי שייפתחו מהר: ${megabytes(s.first)}\nקבצים שנפתחו לצפייה: ${megabytes(s.second)}",
+        Text(if (s == null) "בודק…" else "דפים שנשמרו כדי שייפתחו מהר: ${megabytes(s.first)}\nקבצים שנפתחו לצפייה: ${megabytes(s.second)}\nהיסטוריה של המצב המהיר: ${megabytes(App.bridge.phoneHistory.bytes)}",
             style = MaterialTheme.typography.bodySmall)
-        Text("הניקוי לא מוחק הורדות, התחברויות לאתרים והגדרות. לגשר צ'אט יש ניקוי משלו, בהגדרות שלו.", style = MaterialTheme.typography.bodySmall)
+        Text("הניקוי לא מוחק הורדות, היסטוריה, התחברויות לאתרים והגדרות. לגשר צ'אט יש ניקוי משלו, בהגדרות שלו.", style = MaterialTheme.typography.bodySmall)
         OutlinedButton(enabled = !clearing && s != null && s.first + s.second > 0, onClick = { clearing = true; again++ }) { Text(if (clearing) "מנקה…" else "נקה") }
     }
 }

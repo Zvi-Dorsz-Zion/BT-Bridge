@@ -1173,6 +1173,15 @@ private fun SettingsScreen(resumed: Int, start: SettingsPage?, onBack: () -> Uni
                         }
 
                         HorizontalDivider()
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Column(Modifier.weight(1f)) {
+                                Text("לשמור היסטוריה במצב המהיר", fontWeight = FontWeight.SemiBold)
+                                Text("הדפים נשמרים רק בטלפון, עד 90 יום. למחיקה: בדפדפן ← היסטוריה.", style = MaterialTheme.typography.bodySmall)
+                            }
+                            Switch(b.store.keepHistory, onCheckedChange = { b.store.keepHistory = it })
+                        }
+
+                        HorizontalDivider()
                         PhoneSpaceRow()
                     }
                     SettingsPage.PERMISSIONS -> {

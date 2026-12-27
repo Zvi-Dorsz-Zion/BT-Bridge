@@ -144,6 +144,11 @@ class AndroidStore(val ctx: Context) : Store {
         prefs.edit().putString("downloadsSeen", all.joinToString(" ")).apply()
     }
 
+    /** The pages of the fast way are kept in the phone's own history. */
+    var keepHistory: Boolean
+        get() = prefs.getBoolean("keepHistory", true)
+        set(v) { prefs.edit().putBoolean("keepHistory", v).apply(); version.value++ }
+
     /** The sites with a way of their own. Until 0.14 there were two lists; they stay as they were, and aren't read again. */
     val sites = SiteWays(prefs.getString("sites", null) ?: SiteWays.ofOld(
         prefs.getStringSet("computerSites", null) ?: emptySet(),
