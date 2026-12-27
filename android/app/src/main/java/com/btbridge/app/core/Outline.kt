@@ -45,7 +45,8 @@ class Outline(val tag: String, val title: String, val items: List<OutlineItem>, 
         val ends = items.filter { it.under > 0 }.map { it.at + it.under + 1 }.toSet()
         for (i in items) {
             val last = out.lastOrNull()
-            if (i.isSmall && last != null && last[0].isSmall && last[0].bar == i.bar && last.size < (if (i.bar > 0) 60 else 12) && i.at !in ends) last += i
+            val most = if (i.bar > 0) 60 else 12
+            if (i.isSmall && last != null && last[0].isSmall && last[0].bar == i.bar && last.size < most && i.at !in ends) last += i
             else out += mutableListOf(i)
         }
         val seen = HashMap<String, Int>()
