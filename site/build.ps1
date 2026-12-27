@@ -23,7 +23,7 @@ function Add-Tool([string]$from, [string]$name) {
 Add-Tool $Maker 'make.html'
 if ($Editor) { Add-Tool $Editor 'edit.html' }
 
-foreach ($f in 'style.css', 'site.js', 'icon.svg', 'chat.svg', 'mail.svg', 'sms.svg') { Copy-Item (Join-Path $PSScriptRoot $f) $Out -Force }
+foreach ($f in 'style.css', 'site.js', 'icon.svg', 'chat.svg', 'mail.svg', 'gemini.svg', 'sms.svg') { Copy-Item (Join-Path $PSScriptRoot $f) $Out -Force }
 Copy-Item (Join-Path $PSScriptRoot 'fonts') $Out -Recurse -Force
 # בלי זה גיטהאב מעביר את הקבצים דרך Jekyll
 [IO.File]::WriteAllText((Join-Path $Out '.nojekyll'), '', $utf8)
