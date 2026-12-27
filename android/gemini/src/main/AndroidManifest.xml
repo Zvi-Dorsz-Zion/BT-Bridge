@@ -1,0 +1,63 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+    <!-- בלי בלוטוס ובלי אינטרנט: הכול עובר דרך גשר בלוטוס -->
+    <uses-permission android:name="android.permission.VIBRATE" />
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+
+    <queries>
+        <intent>
+            <action android:name="android.intent.action.VIEW" />
+            <data android:scheme="https" />
+        </intent>
+        <intent>
+            <action android:name="android.intent.action.GET_CONTENT" />
+            <data android:mimeType="*/*" />
+        </intent>
+    </queries>
+
+    <application
+        android:name=".GeminiApp"
+        android:label="@string/app_name"
+        android:icon="@drawable/icon"
+        android:theme="@style/AppTheme"
+        android:supportsRtl="true"
+        android:allowBackup="false">
+
+        <meta-data android:name="com.btbridge.link.USES" android:value="service:gemini,notify,background" />
+        <meta-data android:name="com.btbridge.link.SITES" android:value="gemini.google.com" />
+
+        <activity
+            android:name=".MainActivity"
+            android:launchMode="singleTop"
+            android:configChanges="orientation|screenSize|keyboardHidden|screenLayout|smallestScreenSize"
+            android:windowSoftInputMode="stateHidden|adjustResize"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+
+        <!-- "שתף" מאפליקציה אחרת: טקסט או קובץ, אל שיחה חדשה -->
+        <activity android:name=".ShareActivity" android:exported="true" android:theme="@android:style/Theme.NoDisplay" android:excludeFromRecents="true">
+            <intent-filter>
+                <action android:name="android.intent.action.SEND" />
+                <action android:name="android.intent.action.SEND_MULTIPLE" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="*/*" />
+            </intent-filter>
+        </activity>
+
+        <activity android:name=".SettingsActivity" android:exported="false" />
+
+        <!-- כל עוד מחשב מחובר, הגשר מחזיק את האפליקציה פעילה דרך השירות הזה -->
+        <service
+            android:name="com.btbridge.link.BridgeAppService"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="com.btbridge.link.APP" />
+            </intent-filter>
+        </service>
+    </application>
+</manifest>

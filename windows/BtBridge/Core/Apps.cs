@@ -24,6 +24,7 @@ public static class Apps
         ["watch"] = (c, b) => new WatchService(c, b.Web),
         ["gchat"] = (c, b) => new GoogleChat.ChatService(c, b),
         ["gmail"] = (c, b) => new GoogleMail.MailService(c, b),
+        ["gemini"] = (c, b) => new Gemini.GeminiService(c, b),
     };
 
     public static async Task<JsonObject?> HandleAsync(Bridge b, Session s, uint id, JsonObject req)

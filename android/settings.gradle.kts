@@ -21,6 +21,8 @@ include(":link", ":sample")
 include(":chat")
 // "גשר מייל": Gmail through the bridge
 include(":mail")
+// "גשר ג'מיני": Gemini through the bridge
+include(":gemini")
 // The template from which maker/ makes an app of a site
 include(":site")
 // What maker/edit.js puts into another app, so that its internet goes through the bridge
