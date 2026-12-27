@@ -1,4 +1,15 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="accessibility_description">מאפשר למחשב שלך, דרך גשר בלוטוס, להקיש, להחליק, ללחוץ על כפתורי המערכת ולהקליד בטלפון בזמן שליטה מרחוק. פועל רק כשהמחשב פתח שליטה, ורק ממחשב שאושר בסיסמה.</string>
+
+    <!-- A long press on the app's icon (xml/shortcuts.xml takes only names from here) -->
+    <string name="quick_files">קבצים</string>
+    <string name="quick_files_long">הקבצים שבמחשב</string>
+    <string name="quick_browse">גלישה</string>
+    <string name="quick_browse_long">גלישה דרך המחשב</string>
+    <string name="quick_screen">מסך המחשב</string>
+    <string name="quick_clip">שלח את הלוח</string>
+    <string name="quick_clip_long">שלח את הלוח למחשב</string>
+    <string name="quick_scan">סרוק קוד</string>
+    <string name="widget_about">מצב החיבור למחשב, וכפתורים לקבצים, גלישה, תוכנות, מסך המחשב ושליחת הלוח</string>
 </resources>

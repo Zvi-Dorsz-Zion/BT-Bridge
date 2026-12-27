@@ -95,7 +95,29 @@
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
+            <!-- A long press on the app's icon (Android 7.1 and later) -->
+            <meta-data android:name="android.app.shortcuts" android:resource="@xml/shortcuts" />
         </activity>
+
+        <!-- Between a button of the widget, or of a long press on the icon, and the app: connects first when needed.
+             In a task of its own, because Android closes everything that is open in the task of what a long press opens -->
+        <activity
+            android:name=".QuickActivity"
+            android:exported="false"
+            android:taskAffinity=""
+            android:excludeFromRecents="true"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden"
+            android:theme="@android:style/Theme.Material.Light.Dialog.NoActionBar" />
+
+        <receiver
+            android:name=".BridgeWidget"
+            android:exported="false"
+            android:label="גשר בלוטוס">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget" />
+        </receiver>
 
         <!-- "Share to גשר בלוטוס" from the gallery / file manager: sends to the computer's downloads folder -->
         <activity

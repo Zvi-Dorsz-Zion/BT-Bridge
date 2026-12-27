@@ -74,6 +74,7 @@ class App : Application() {
         }
         AppLinks.start(this)
         KeptTabs.start()
+        BridgeWidget.start(this)
     }
 
     /** From Android 14 only the last of these is still told. When the app only leaves the screen (UI_HIDDEN) nothing has to close. */

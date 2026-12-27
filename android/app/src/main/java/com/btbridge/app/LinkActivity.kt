@@ -13,33 +13,13 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.padding
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.SideEffect
-import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.saveable.rememberSaveable
-import androidx.compose.runtime.setValue
-import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.dp
 import com.btbridge.app.core.Session
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 
 /**
  * A link from another app, on its way to the separate browser of the computer [fp].
@@ -99,7 +79,11 @@ open class LinkActivity : ComponentActivity() {
         }
         setContent {
             BridgeTheme {
-                Surface { LinkContent(url, resumed.intValue) }
+                Surface {
+                    ConnectFirst(if (byItself) "באיזה מחשב לפתוח את האתר?" else "באיזה מחשב לפתוח את הקישור?", url, computer, byItself, resumed.intValue,
+                        refuse = { if (it.has("browser")) null else "אין דפדפן נפרד במכשיר הזה. צריך לבחור מחשב שמותקנת בו גרסה חדשה של גשר בלוטוס." },
+                        onLocked = { setFinishOnTouchOutside(!it) }, onReady = { show(it, url) }, onCancel = { finish() })
+                }
                 IdentityPrompt()
                 PasswordPrompt()
             }
@@ -110,74 +94,6 @@ open class LinkActivity : ComponentActivity() {
         Links.pending.value = link(s.peerFp, url)
         startActivity(Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
         finish()
-    }
-
-    @Composable
-    private fun LinkContent(url: String, resumed: Int) {
-        val b = App.bridge
-        val scope = rememberCoroutineScope()
-        var busy by remember { mutableStateOf<String?>(null) }
-        var error by remember { mutableStateOf<String?>(null) }
-        /** Adding a new computer; the link waits here meanwhile. */
-        var scanning by rememberSaveable { mutableStateOf(false) }
-        var wifi by rememberSaveable { mutableStateOf(false) }
-        /** The computer that is meant was already tried by itself. */
-        var tried by rememberSaveable { mutableStateOf(false) }
-        // A touch outside the window must not close it in the middle of connecting.
-        val locked = busy != null || scanning || wifi
-        SideEffect { setFinishOnTouchOutside(!locked) }
-
-        /** Opens the link on the device [key], connecting first ([open], blocking) when needed. */
-        fun openOn(key: String, open: () -> Session) {
-            if (busy != null) return
-            busy = key
-            error = null
-            scope.launch {
-                try {
-                    val s = withContext(Dispatchers.IO) { open() }
-                    if (s.has("browser")) show(s, url)
-                    else error = "אין דפדפן נפרד במכשיר הזה. צריך לבחור מחשב שמותקנת בו גרסה חדשה של גשר בלוטוס."
-                } catch (e: Exception) {
-                    if (e !is java.util.concurrent.CancellationException) error = com.btbridge.app.core.Heb.of(e)
-                } finally {
-                    busy = null
-                }
-            }
-        }
-
-        LaunchedEffect(Unit) {
-            if (tried || !byItself) return@LaunchedEffect
-            tried = true
-            val known = deviceRows(b).first
-            (known.firstOrNull { it.fp == computer } ?: known.singleOrNull())?.let { d -> openOn(d.key) { d.session ?: b.connectTo(d.device, d.fp) } }
-        }
-
-        if (scanning) {
-            ScanScreen(onBack = { scanning = false }, onConnected = { s ->
-                scanning = false
-                openOn(s.peerAddress) { s }
-            })
-            return
-        }
-        if (wifi) {
-            WifiConnectScreen(onBack = { wifi = false }, onConnected = { s ->
-                wifi = false
-                openOn(s.peerFp) { s }
-            })
-            return
-        }
-
-        Column(Modifier.padding(16.dp)) {
-            Text(if (byItself) "באיזה מחשב לפתוח את האתר?" else "באיזה מחשב לפתוח את הקישור?", fontWeight = FontWeight.SemiBold, style = MaterialTheme.typography.titleMedium)
-            Text(url, Modifier.padding(bottom = 8.dp), maxLines = 2, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall)
-            error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
-            // The list gives way on a small screen, so "cancel" below it always stays in view.
-            DevicePicker(resumed, busy, enabled = busy == null,
-                onPick = { d -> openOn(d.key) { d.session ?: b.connectTo(d.device, d.fp) } },
-                onScan = { error = null; scanning = true }, onWifi = { error = null; wifi = true },
-                modifier = Modifier.weight(1f, fill = false))
-            TextButton(onClick = { finish() }, modifier = Modifier.fillMaxWidth()) { Text("ביטול") }
-        }
     }
 }
 

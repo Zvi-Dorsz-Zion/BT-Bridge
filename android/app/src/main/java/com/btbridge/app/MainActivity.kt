@@ -187,6 +187,19 @@ private fun AppRoot(resumed: Int) {
     LaunchedEffect(link) {
         link?.let { screen = Screen.Remote(it.fp, RemoteTarget("דפדפן נפרד", browser = true), fromLink = !it.inside) }
     }
+    // A button of the widget, or of a long press on the app's icon.
+    val quick by Quick.pending.collectAsState()
+    LaunchedEffect(quick) {
+        val q = quick ?: return@LaunchedEffect
+        if (!Quick.pending.compareAndSet(q, null)) return@LaunchedEffect
+        screen = when (q.what) {
+            QuickWhat.FILES -> Screen.Explorer(q.fp)
+            QuickWhat.BROWSE -> Screen.Remote(q.fp, RemoteTarget("דפדפן נפרד", browser = true))
+            QuickWhat.APPS -> Screen.Apps(q.fp)
+            QuickWhat.SCREEN -> Screen.Remote(q.fp)
+            QuickWhat.SCAN -> Screen.ScanCode(q.fp)
+        }
+    }
 
     when (val s = screen) {
         Screen.Home -> HomeScreen(resumed, onOpen = { screen = device(it) },

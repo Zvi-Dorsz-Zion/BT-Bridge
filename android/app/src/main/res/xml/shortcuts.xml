@@ -1,0 +1,59 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- A long press on the app's icon (Quick.kt). Android takes at most five, and many launchers show only the first four -->
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+
+    <shortcut
+        android:icon="@drawable/quick_files"
+        android:shortcutId="files"
+        android:shortcutLongLabel="@string/quick_files_long"
+        android:shortcutShortLabel="@string/quick_files">
+        <intent
+            android:action="com.btbridge.app.quick.FILES"
+            android:targetClass="com.btbridge.app.QuickActivity"
+            android:targetPackage="com.btbridge.app" />
+    </shortcut>
+
+    <shortcut
+        android:icon="@drawable/quick_browse"
+        android:shortcutId="browse"
+        android:shortcutLongLabel="@string/quick_browse_long"
+        android:shortcutShortLabel="@string/quick_browse">
+        <intent
+            android:action="com.btbridge.app.quick.BROWSE"
+            android:targetClass="com.btbridge.app.QuickActivity"
+            android:targetPackage="com.btbridge.app" />
+    </shortcut>
+
+    <shortcut
+        android:icon="@drawable/quick_screen"
+        android:shortcutId="screen"
+        android:shortcutLongLabel="@string/quick_screen"
+        android:shortcutShortLabel="@string/quick_screen">
+        <intent
+            android:action="com.btbridge.app.quick.SCREEN"
+            android:targetClass="com.btbridge.app.QuickActivity"
+            android:targetPackage="com.btbridge.app" />
+    </shortcut>
+
+    <shortcut
+        android:icon="@drawable/quick_clip"
+        android:shortcutId="clip"
+        android:shortcutLongLabel="@string/quick_clip_long"
+        android:shortcutShortLabel="@string/quick_clip">
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:targetClass="com.btbridge.app.ClipSendActivity"
+            android:targetPackage="com.btbridge.app" />
+    </shortcut>
+
+    <shortcut
+        android:icon="@drawable/quick_scan"
+        android:shortcutId="scan"
+        android:shortcutLongLabel="@string/quick_scan"
+        android:shortcutShortLabel="@string/quick_scan">
+        <intent
+            android:action="com.btbridge.app.quick.SCAN"
+            android:targetClass="com.btbridge.app.QuickActivity"
+            android:targetPackage="com.btbridge.app" />
+    </shortcut>
+</shortcuts>

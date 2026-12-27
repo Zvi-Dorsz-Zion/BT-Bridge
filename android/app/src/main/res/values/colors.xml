@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- The widget is drawn by the launcher, which can't reach Look.kt. The same colors, light: surface, onSurface, primary, success, outline -->
+    <color name="widget_back">#F8FAFC</color>
+    <color name="widget_text">#0F172A</color>
+    <color name="widget_icon">#2563EB</color>
+    <color name="widget_on">#15803D</color>
+    <color name="widget_off">#718096</color>
+</resources>
