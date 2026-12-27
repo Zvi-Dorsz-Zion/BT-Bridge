@@ -743,7 +743,7 @@ class Bridge(private val ctx: Context) : RequestHandler {
         older.forEach { it.close() }
         held -= s.peerFp
         store.lastDevice = s.peerFp
-        s.onClosed = { list.remove(it); publish() }
+        s.onClosed = { list.remove(it); publish(); if (sessionFor(it.peerFp) == null) browserDownloads.away(it.peerFp) }
         s.onChanged = { publish() }
         // A dropped Wi-Fi link comes back by itself within seconds, not only on the 30-second announcement.
         s.onWifiLost = {
@@ -764,6 +764,7 @@ class Bridge(private val ctx: Context) : RequestHandler {
             resumeInterrupted(s.peerFp)
         }
         bg.execute { syncSites(s) }
+        bg.execute { browserDownloads.sync(s) }
         bg.execute { tellNewsSeen(s) }
         return s
     }
@@ -839,6 +840,9 @@ class Bridge(private val ctx: Context) : RequestHandler {
         else -> files.handle(s, id, req)
     }
 
+    /** What the browser's pages give to download. */
+    val browserDownloads = BrowserDownloads(this)
+
     override fun onEvent(s: Session, ev: JSONObject) {
         if (ScreenSource.onEvent(s, ev)) return
         if (com.btbridge.app.core.ScreenClient.onEvent(s, ev)) return
@@ -855,6 +859,7 @@ class Bridge(private val ctx: Context) : RequestHandler {
                 val n = NewVersion(ev.str("version") ?: "", ev.str("key") ?: "", if (notes == null) emptyList() else (0 until notes.length()).map { notes.optString(it) })
                 if (n.version.isNotEmpty() && n.key != store.newsTold) newVersions.tryEmit(n)
             }
+            "download" -> browserDownloads.onEvent(s, ev)
             // The shared list there is another one now.
             "sites" -> bg.execute { syncSites(s) }
             // The computer took a file from the transfer folder (PROTOCOL.md section 10).
@@ -876,9 +881,14 @@ class Bridge(private val ctx: Context) : RequestHandler {
      */
     fun queue(t: Transfer, after: ((Boolean) -> Unit)? = null) {
         if (after != null) t.after = after
+        add(t)
+        transferExec.execute { runTransfer(t) }
+    }
+
+    /** Only into the list: its turn to run comes later. */
+    fun add(t: Transfer) {
         transfers.update { l -> if (l.none { it === t }) listOf(t) + l else l }
         saveTransfers()
-        transferExec.execute { runTransfer(t) }
     }
 
     private fun runTransfer(t: Transfer) {
@@ -994,6 +1004,13 @@ class Bridge(private val ctx: Context) : RequestHandler {
 
     private fun restored(r: SavedTransfer): Transfer {
         val j = r.job
+        // It was still on its way to the computer. What became of it is asked when the computer connects.
+        if (r.unfinished && r.pc != null && j == null) return browserDownloads.line(r.name, r.peerFp, r.pc).apply {
+            at = r.at
+            total = r.total
+            setDone(r.done)
+            status = BrowserDownloads.AWAY
+        }
         val t = when {
             r.succeeded || j == null -> null
             // Only to look at it: whoever waited for it is gone.
@@ -1024,6 +1041,8 @@ class Bridge(private val ctx: Context) : RequestHandler {
         t.resultPath = r.resultPath
         t.status = r.status
         t.incoming = r.incoming
+        t.pc = r.pc
+        t.asks = r.asks && t.work != null
         if (r.unfinished) {
             t.interrupted = t.work != null
             // The other device goes on with a file that it was sending, and then it is the same line ([arriving]).

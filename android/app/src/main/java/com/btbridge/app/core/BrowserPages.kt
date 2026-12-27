@@ -22,7 +22,9 @@ class RecentTabs(val closed: List<Visit>, val devices: List<OtherDevice>)
  * A file that the browser downloaded, on the computer. [state]: "run", "done", "fail", or "gone" when it isn't there any
  * more. [mtime] is the file's own date.
  */
-class Download(val name: String, val path: String, val url: String, val at: Long, val state: String, val size: Long, val got: Long, val mtime: Long) {
+class Download(val name: String, val path: String, val url: String, val at: Long, val state: String, val size: Long, val got: Long, val mtime: Long,
+               /** Its number for the computer, and bytes in a second now. Only from a computer with "dl". */
+               val id: String = "", val speed: Long = 0) {
     /** The file on the computer, as the file screens know it. */
     val item: RemoteItem get() = RemoteItem(name, path, false, size, mtime)
 }
@@ -85,7 +87,7 @@ object BrowserPages {
         objects(s.request(JSONObject().put("op", "pages").put("what", "downloads")).optJSONArray("items")).map { download(it) }
 
     fun download(o: JSONObject) = Download(o.optString("name"), o.optString("path"), o.optString("url"), o.optLong("at"),
-        o.optString("state"), o.optLong("size"), o.optLong("got"), o.optLong("m"))
+        o.optString("state"), o.optLong("size"), o.optLong("got"), o.optLong("m"), o.optString("id"), o.optLong("speed"))
 
     /** Returns false when the page was already in the bookmarks. */
     fun add(s: Session, url: String, title: String): Boolean =

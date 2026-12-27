@@ -67,6 +67,8 @@ public static class Handshake
         "net",
         // 0.16: the separate browser's tabs stay when the phone leaves them ("keep" in screen-open, "tabs-kept", "tabs-close").
         "keep",
+        // 0.17: how a file that the separate browser downloads for the phone goes on ("download" event, "downloads", "download-stop").
+        "dl",
         // 0.8: the separate browser's page as a live copy, which the phone draws itself ("live" in screen-open).
         "live",
         // 0.9: the computer's everyday browser ("window-url", "pc-tabs", and "pc" in screen-open).

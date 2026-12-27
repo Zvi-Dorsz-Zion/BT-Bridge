@@ -25,6 +25,9 @@ class SavedTransfer(
     val at: Long, val resultPath: String?, val job: TransferJob?,
     /** Where a file that the other device sent was going to. */
     val incoming: String?,
+    /** [Transfer.pc] and [Transfer.asks]. */
+    val pc: String? = null,
+    val asks: Boolean = false,
 )
 
 /** The text that keeps the list of transfers, so it is still there after the app was closed. */
@@ -46,6 +49,8 @@ object TransferLog {
                 .put("started", t.attempts > 0 || t.running).put("at", t.at)
             t.resultPath?.let { o.put("path", it) }
             t.incoming?.let { o.put("incoming", it) }
+            t.pc?.let { o.put("pc", it) }
+            if (t.asks) o.put("asks", true)
             t.job?.let {
                 o.put("job", JSONObject().put("remote", it.remote).put("local", it.local).put("size", it.size)
                     .put("mtime", it.mtime).put("inbox", it.inbox).put("over", it.overwrite).put("move", it.move))
@@ -66,7 +71,7 @@ object TransferLog {
                     TransferJob(j.getString("remote"), j.getString("local"), j.long("size"), j.long("mtime"), j.bool("inbox") == true, j.bool("over") == true)
                         .apply { move = j.bool("move") == true }
                 },
-                o.str("incoming"))
+                o.str("incoming"), o.str("pc"), o.bool("asks") == true)
         }
     }
 }

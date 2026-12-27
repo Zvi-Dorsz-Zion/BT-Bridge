@@ -340,6 +340,49 @@ public sealed class BrowserHost : TabHost
         public long Got, Total;
         internal string Guid = "", Frame = "";
         internal bool Holds;
+        /// <summary>The phone whose tab started it (its fingerprint), also after that tab closed. "" when no phone did.</summary>
+        internal volatile string Owner = "";
+        /// <summary>Bytes in a second, now.</summary>
+        internal long Speed;
+        internal BrowserHost? Host;
+        private long _toldAt = Environment.TickCount64, _toldGot;
+
+        /// <summary>A second passed since the last time, so it is time to tell again. Sets <see cref="Speed"/>.</summary>
+        internal bool Due()
+        {
+            long now = Environment.TickCount64, dt = now - _toldAt;
+            if (dt < 1000) return false;
+            Speed = Math.Max(0, Got - _toldGot) * 1000 / dt;
+            _toldAt = now;
+            _toldGot = Got;
+            return true;
+        }
+    }
+
+    /// <summary>For the phone that owns it: it began, moved on (once a second at most), or ended. Also when nobody views the browser.</summary>
+    internal static event Action<Download>? DownloadNews;
+
+    private static void Tell(Download d)
+    {
+        if (d.Owner.Length == 0) return;
+        try { DownloadNews?.Invoke(d); }
+        catch (Exception ex) { Log.Write("browser download news: " + ex.Message); }
+    }
+
+    /// <summary>What this phone downloaded since this program started, in every browser. The newest first.</summary>
+    internal static List<Download> DownloadsOwned(string fp)
+    {
+        lock (Downloaded) return Downloaded.Values.SelectMany(l => l).Where(d => d.Owner == fp).OrderByDescending(d => d.At).ToList();
+    }
+
+    /// <summary>Stops one that this phone started. False when there is none by this number, or it already ended.</summary>
+    internal static bool StopDownload(string fp, string guid)
+    {
+        Download? d;
+        lock (Downloaded) d = Downloaded.Values.SelectMany(l => l).FirstOrDefault(x => x.Guid == guid && x.Owner == fp);
+        if (d is not { State: "run", Host: { Alive: true } h }) return false;
+        h._browser.Fire("Browser.cancelDownload", new JsonObject { ["guid"] = guid });
+        return true;
     }
 
     private const int MaxDownloads = 50;
@@ -359,6 +402,7 @@ public sealed class BrowserHost : TabHost
         if (p["guid"]?.GetValue<string>() is not { } guid) return;
         Download? d;
         var state = p["state"]?.GetValue<string>();
+        Download? moved = null;
         lock (Downloaded)
         {
             if (!Downloaded.TryGetValue(_profile, out var l)) Downloaded[_profile] = l = new List<Download>();
@@ -370,7 +414,7 @@ public sealed class BrowserHost : TabHost
                 d = new Download
                 {
                     Guid = guid, Frame = p["frameId"]?.GetValue<string>() ?? "", Name = name, Url = p["url"]?.GetValue<string>() ?? "",
-                    Path = Path.Combine(_downloadDir, name), At = DateTimeOffset.Now,
+                    Path = Path.Combine(_downloadDir, name), At = DateTimeOffset.Now, Host = this,
                 };
                 l.Insert(0, d);
                 if (l.Count > MaxDownloads) l.RemoveRange(MaxDownloads, l.Count - MaxDownloads);
@@ -380,15 +424,23 @@ public sealed class BrowserHost : TabHost
                 if (d == null || d.State != "run") return;
                 d.Got = (long)(p["receivedBytes"]?.GetValue<double>() ?? 0);
                 d.Total = (long)(p["totalBytes"]?.GetValue<double>() ?? 0);
-                if (state == "inProgress") return;
-                // The name on the disk is another one when there was already a file by that name.
-                if (p["filePath"]?.GetValue<string>() is { Length: > 0 } path)
+                if (state == "inProgress") moved = d.Due() ? d : null;
+                else
                 {
-                    d.Path = path;
-                    d.Name = Path.GetFileName(path);
+                    // The name on the disk is another one when there was already a file by that name.
+                    if (p["filePath"]?.GetValue<string>() is { Length: > 0 } path)
+                    {
+                        d.Path = path;
+                        d.Name = Path.GetFileName(path);
+                    }
+                    d.State = state == "completed" ? "done" : "fail";
                 }
-                d.State = state == "completed" ? "done" : "fail";
             }
+        }
+        if (state == "inProgress")
+        {
+            if (moved != null) Tell(moved);
+            return;
         }
         // Whoever started it may leave the browser meanwhile: it stays open until the file is whole.
         if (state == null)
@@ -403,6 +455,7 @@ public sealed class BrowserHost : TabHost
         foreach (var on in DownloadChanged?.GetInvocationList() ?? Array.Empty<Delegate>())
             try { ((Action<Download>)on)(d); }
             catch (Exception ex) { Log.Write("browser download: " + ex.Message); }
+        Tell(d);
         if (state != null && d.Holds) Leave();
     }
 
@@ -598,10 +651,16 @@ public sealed class BrowserHost : TabHost
     private void OnConnectionEnd()
     {
         _alive = false;
+        var broken = new List<Download>();
         lock (Downloaded)
             if (Downloaded.TryGetValue(_profile, out var l))
                 foreach (var d in l)
-                    if (d.State == "run") d.State = "fail";
+                    if (d.State == "run")
+                    {
+                        d.State = "fail";
+                        broken.Add(d);
+                    }
+        broken.ForEach(Tell);
         lock (_gate) if (_closing != null) return;
         if (_cts.IsCancellationRequested) return;
         Log.Write("browser: ended by itself");

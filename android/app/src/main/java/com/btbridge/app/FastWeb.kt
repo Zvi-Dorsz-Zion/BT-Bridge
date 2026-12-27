@@ -145,7 +145,7 @@ object FastWeb {
     /** Brings a file that a page offers, through the computer, to the phone's downloads. It shows with the other transfers. */
     fun download(fp: String, url: String, disposition: String?, mime: String?, agent: String, page: String): String {
         val name = WebAddress.fileName(url, disposition, mime) { MimeTypeMap.getSingleton().getExtensionFromMimeType(it) }
-        App.bridge.queue(Transfer(name, upload = false, peerFp = fp) { _, t -> fetch(t, fp, url, agent, page) })
+        App.bridge.queue(Transfer(name, upload = false, peerFp = fp) { _, t -> fetch(t, fp, url, agent, page) }.also { App.bridge.browserDownloads.show(it) })
         return name
     }
 

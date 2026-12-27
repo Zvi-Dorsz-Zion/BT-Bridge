@@ -325,7 +325,8 @@ private fun DownloadsList(s: Session, reload: Int, loading: (Boolean) -> Unit, e
         items(list) { d ->
             val done = d.state == "done"
             val how = when (d.state) {
-                "run" -> "יורד למחשב: " + Transfer.formatSize(d.got) + if (d.size > 0) " מתוך " + Transfer.formatSize(d.size) else ""
+                "run" -> "יורד למחשב: " + Transfer.formatSize(d.got) + (if (d.size > 0) " מתוך " + Transfer.formatSize(d.size) else "") +
+                    (if (d.speed > 0) " · " + Transfer.formatSize(d.speed) + " בשנייה" else "")
                 "done" -> Transfer.formatSize(d.size)
                 "gone" -> "הקובץ כבר לא נמצא במחשב"
                 else -> "ההורדה לא הושלמה"

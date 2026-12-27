@@ -28,6 +28,24 @@ class TransferLogTest {
     }
 
     @Test
+    fun aFileThatTheComputersBrowserDownloads() {
+        // Still on its way to the computer: it runs, but not in the queue, and how fast is what the computer says.
+        val coming = Transfer("א.zip", upload = false, "FP") { _, _ -> }.apply { pc = "guid-1"; status = "יורד למחשב"; total = 90; setDone(30); speed = 7 }
+        assertTrue(coming.onComputer && coming.running && !coming.canResume)
+        Thread.sleep(950)
+        coming.tick()
+        assertEquals(7L, coming.speed)
+        // On the computer, and waits for an answer.
+        val waits = Transfer("ב.zip", upload = false, "FP") { _, _ -> }.apply { pc = "guid-2"; job = TransferJob("C:\\ב.zip", "/x/ב.zip", 5, 7); active = false; asks = true }
+        assertTrue(!waits.onComputer && waits.canResume)
+        val (a, b) = TransferLog.read(TransferLog.write(listOf(coming, waits)))
+        assertEquals(listOf<Any?>("guid-1", false, true, null), listOf<Any?>(a.pc, a.asks, a.unfinished, a.job))
+        assertEquals(listOf<Any?>("guid-2", true, false, "C:\\ב.zip"), listOf<Any?>(b.pc, b.asks, b.unfinished, b.job?.remote))
+        waits.restart()
+        assertTrue(!waits.asks && waits.active)
+    }
+
+    @Test
     fun aFileThatTakesThePlaceOfAnother() {
         val t = Transfer("א", upload = true, "FP") { _, _ -> }.apply { job = TransferJob("C:\\א", "/x/א", 5, 7, overwrite = true) }
         val j = TransferLog.read(TransferLog.write(listOf(t))).single().job!!

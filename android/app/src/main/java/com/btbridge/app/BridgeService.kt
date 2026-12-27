@@ -84,9 +84,10 @@ class BridgeService : Service() {
         scope.launch {
             var shownAt = 0L
             b.tick.collect {
-                val p = b.transfers.value.firstOrNull { it.running }?.let { t ->
+                val going = b.transfers.value.filter { it.running }
+                val p = (going.firstOrNull { !it.onComputer } ?: going.firstOrNull())?.let { t ->
                     val pct = if (t.total > 0) (t.percent * 100).toInt() else -1
-                    Progress((if (t.upload) "שולח: " else "מקבל: ") + t.name + (if (pct >= 0) " · $pct%" else ""), pct)
+                    Progress((if (t.upload) "שולח: " else if (t.onComputer) "יורד למחשב: " else "מקבל: ") + t.name + (if (pct >= 0) " · $pct%" else ""), pct)
                 }
                 val now = android.os.SystemClock.elapsedRealtime()
                 // Once a second is enough (Android drops notifications that change too often); the end shows at once.

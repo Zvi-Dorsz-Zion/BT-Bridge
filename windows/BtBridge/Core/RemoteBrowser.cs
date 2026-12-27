@@ -62,6 +62,9 @@ public sealed class RemoteBrowser : IScreenGrabber, IInputSink, IDisposable
     /// <summary>The browser ended by itself: there is nothing left to view.</summary>
     public event Action? Ended;
 
+    /// <summary>The phone that views it (its fingerprint): what its tabs download is its own (PROTOCOL.md section 7, "dl").</summary>
+    public string Phone = "";
+
     public bool Alive => _host.Alive;
 
     /// <summary>"edge" or "chrome".</summary>
@@ -790,6 +793,7 @@ public sealed class RemoteBrowser : IScreenGrabber, IInputSink, IDisposable
     {
         // Of another viewer's tab. One that began in a frame, or in a tab that closed itself, may be anyone's.
         lock (_tabs) if (_disposed || (_tabs.All(t => t.Frame != d.Frame) && _host.HasTab(d.Frame))) return;
+        if (d.State == "run" && d.Owner.Length == 0) d.Owner = Phone;
         PageNews?.Invoke(new JsonObject { ["download"] = BrowserPages.ToJson(d) });
     }
 
