@@ -508,9 +508,9 @@ class InteropTest {
             assertTrue("a part", RemoteFs.readPart(s, item.path, 1_000_001, 300_000).data.contentEquals(pattern(3_000_000).copyOfRange(1_000_001, 1_300_001)))
             assertEquals(10, RemoteFs.readPart(s, item.path, item.size - 10, 5000).data.size)
             assertEquals("isdir", (runCatching { RemoteFs.readPart(s, dir.path, 0, 0) }.exceptionOrNull() as RemoteException).code)
-            val reader = RangeReader(item.size, { 512 * 1024 }, { f -> Thread(f).start() }) { at, len -> RemoteFs.readPart(s, item.path, at, len).data }
+            val ranges = RangeReader(item.size, { 512 * 1024 }, { f -> Thread(f).start() }) { at, len -> RemoteFs.readPart(s, item.path, at, len).data }
             val whole = ByteArray(item.size.toInt())
-            assertEquals(whole.size, reader.read(0, whole.size, whole))
+            assertEquals(whole.size, ranges.read(0, whole.size, whole))
             assertTrue("a file in parts", whole.contentEquals(pattern(3_000_000)))
 
             // The computer's open windows, for "programs on the computer".
@@ -601,8 +601,8 @@ class InteropTest {
             assertTrue("folder with a hidden file stays", !RemoteFs.deleteMoved(s, listOf(seen.path, mv.path)))
             assertTrue(!seen.exists() && hidden.exists())
             val mv2 = File(dir, "להעברה 2").apply { File(this, "ריקה").mkdirs() }
-            val only = File(mv2, "קובץ.txt").apply { writeText("x") }
-            assertTrue("emptied folder goes", RemoteFs.deleteMoved(s, listOf(only.path, mv2.path)) && !mv2.exists())
+            val alone2 = File(mv2, "קובץ.txt").apply { writeText("x") }
+            assertTrue("emptied folder goes", RemoteFs.deleteMoved(s, listOf(alone2.path, mv2.path)) && !mv2.exists())
 
             // A long listing (it goes over Wi-Fi).
             val many = File(dir, "הרבה").apply { mkdirs() }
