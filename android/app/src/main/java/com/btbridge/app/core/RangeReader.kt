@@ -29,7 +29,8 @@ class RangeReader(private val size: Long, private val largest: () -> Int, privat
         while (done < want) {
             val pos = offset + done
             val p = pieces.firstOrNull { it.has(pos) } ?: ask(pos - pos % SMALL, SMALL)
-            if (pos - p.at >= p.len / 2 && p.end < size && pieces.none { it.has(p.end) })
+            // By what this read takes from it, so that one who reads in big steps also gets bigger pieces.
+            if (minOf(offset + want, p.end) - p.at >= p.len / 2 && p.end < size && pieces.none { it.has(p.end) })
                 ask(p.end, minOf(p.len * 2L, maxOf(largest(), SMALL).toLong()).toInt())
             val data = try { p.data.get() } catch (e: Exception) {
                 // The link may have changed in the middle. Once more, over the one that there is now.
