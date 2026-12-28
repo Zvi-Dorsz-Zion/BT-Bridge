@@ -45,8 +45,11 @@ internal sealed class ClaudePage
     public readonly List<UiNode?> Nodes = new();
 
     /// <summary>Buttons around the place to write, that aren't a question of this moment.</summary>
-    private static readonly string[] Around = { "Add", "Dictate", "Talk to Claude", "Send", "Stop", "Copy", "Chat mode" };
-    private static readonly string[] AroundBegin = { "Folder:", "Environment:", "Model:", "Context ", "Show message actions" };
+    private static readonly string[] Around = { "Add", "Dictate", "Talk to Claude", "Send", "Stop", "Copy", "Chat mode",
+        "Add files, connectors, and more", "Use voice mode", "Project or folder", "Project", SendNew, StopNew };
+    private static readonly string[] AroundBegin = { "Folder:", "Environment:", "Model:", "Context ", "Show message actions", "Permission mode:", SendNew + ":" };
+    /// <summary>How the two buttons are called where a new conversation begins. While it can't be pressed, "send" says there also why.</summary>
+    private const string SendNew = "Send message", StopNew = "Stop response";
 
     private static bool Hidden(UiNode n) => n.Class.Contains("sr-only", StringComparison.Ordinal);
     private static bool IsMessage(UiNode n) => n.Type == "Group" && (Regex.IsMatch(n.Name, @"^Message \d+$") || n.Name == "Currently streaming message");
@@ -69,8 +72,8 @@ internal sealed class ClaudePage
         {
             Address = doc.Value, Title = Regex.Replace(doc.Name, @"\s+[-—]\s+Claude( Code)?$", ""), HasFeed = feed != null,
             Prompt = pane.All().FirstOrDefault(n => n.Type == "Edit" && (n.Name == "Prompt" || n.Class.Contains("ProseMirror", StringComparison.Ordinal))),
-            Send = pane.All().FirstOrDefault(n => n.Type == "Button" && n.Name == "Send"),
-            Stop = pane.All().FirstOrDefault(n => n.Type == "Button" && n.Name == "Stop"),
+            Send = pane.All().FirstOrDefault(n => n.Type == "Button" && (n.Name is "Send" or SendNew || n.Name.StartsWith(SendNew + ":", StringComparison.Ordinal))),
+            Stop = pane.All().FirstOrDefault(n => n.Type == "Button" && n.Name is "Stop" or StopNew),
         };
         if (feed == null && page.Prompt == null) return null;
         var w = new Writer(page);
@@ -79,7 +82,8 @@ internal sealed class ClaudePage
 
         // Below the messages: a question that waits for an answer, or a permission.
         int before = page.Items.Count;
-        w.Asks = true;
+        // Without messages nothing is asked yet: this is what the program offers to begin with.
+        w.Asks = feed != null;
         bool passed = feed == null;
         void After(UiNode n)
         {

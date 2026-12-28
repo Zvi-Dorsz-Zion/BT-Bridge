@@ -49,7 +49,7 @@ public static class ClaudeChat
     public static Task<JsonObject> DoAsync(IntPtr h, JsonObject req)
     {
         if (Native.IsHigher(h)) throw new RemoteException("denied", "התוכנה הזו רצה כמנהל, ולכן ווינדוס לא מאפשר לשלוט בה מכאן");
-        return Work(h, 20, () =>
+        return Work(h, 20, () => Told(req["a"]?.GetValue<string>(), () =>
         {
             switch (req["a"]?.GetValue<string>())
             {
@@ -61,7 +61,14 @@ public static class ClaudeChat
                 default: throw new RemoteException("unsupported", "הפעולה הזו לא מוכרת");
             }
             return new JsonObject { ["ok"] = true };
-        });
+        }));
+    }
+
+    /// <summary>The phone says why something wasn't done, and the log keeps it: the kind only, without a word of the conversation.</summary>
+    private static JsonObject Told(string? what, Func<JsonObject> work)
+    {
+        try { return work(); }
+        catch (RemoteException ex) { Log.Write($"claude: {what} failed: {ex.Code}"); throw; }
     }
 
     private static async Task<JsonObject> Work(IntPtr h, int seconds, Func<JsonObject> what)
@@ -132,6 +139,8 @@ public static class ClaudeChat
         for (int i = 0; ; i++)
         {
             if (ClaudePage.Read(Tree(h)) is { } p) return p;
+            // Behind other windows it tells nothing.
+            if (AppWindows.Reveal(h)) i = 0;
             if (i == 3) throw new RemoteException("nochat", "אין בחלון הזה שיחה שאפשר להציג");
             Thread.Sleep(500);
         }
@@ -218,12 +227,17 @@ public static class ClaudeChat
         {
             field.SetValue(text);
             UiNode? send = null;
+            var seen = "";
             for (int i = 0; i < 12 && send == null; i++)
             {
                 Thread.Sleep(150);
                 var now = Here(h, chat);
-                if (now.Send is { Enabled: true } b && now.Prompt != null && Bare(Field(now.Prompt).Current.Value) == Bare(text)) send = b;
+                bool there = now.Prompt != null && Bare(Field(now.Prompt).Current.Value) == Bare(text);
+                if (now.Send is { Enabled: true } b && there) send = b;
+                else seen = $"button {(now.Send == null ? "not found" : now.Send.Enabled ? "ready" : "disabled")}, text {(there ? "in the field" : "not in the field")}, messages {now.HasFeed}";
             }
+            // Never what was written: only why it didn't go.
+            if (send == null) Log.Write("claude: not sent: " + seen);
             if (send == null) throw new RemoteException("unsent", "ההודעה לא נשלחה: קלוד לא קיבל אותה, או שכפתור השליחה לא זמין עכשיו.");
             pressed = true;
             Press(send);

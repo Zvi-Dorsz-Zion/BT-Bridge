@@ -91,6 +91,47 @@ public static class AppWindows
         }
     }
 
+    /// <summary>When each window was brought up last: whoever works on the computer isn't disturbed again and again.</summary>
+    private static readonly Dictionary<IntPtr, long> Raised = new();
+
+    /// <summary>
+    /// A page that is wholly behind other windows (Chrome, Claude) doesn't say what is in it. Brings such a window up, over the others, while
+    /// the keyboard stays where it is. False: something of it is seen already, or it was done a moment ago. For when nothing was read.
+    /// </summary>
+    public static bool Reveal(IntPtr h)
+    {
+        if (!Native.IsWindow(h) || Native.IsIconic(h) || Native.IsHigher(h)) return false;
+        lock (Hidden) if (Hidden.Contains(h)) return false;
+        if (IsSeen(h)) return false;
+        lock (Raised)
+        {
+            foreach (var gone in Raised.Keys.Where(x => !Native.IsWindow(x)).ToList()) Raised.Remove(gone);
+            if (Raised.TryGetValue(h, out var last) && Environment.TickCount64 - last < 30_000) return false;
+            Raised[h] = Environment.TickCount64;
+        }
+        const uint still = Native.SWP_NOMOVE | Native.SWP_NOSIZE | Native.SWP_NOACTIVATE;
+        bool always = (Native.GetWindowLong(h, Native.GWL_EXSTYLE) & Native.WS_EX_TOPMOST) != 0;
+        // Windows lets only the program in front put a window on top. Above everything, and back, works for the others too.
+        Native.SetWindowPos(h, Native.HWND_TOPMOST, 0, 0, 0, 0, still);
+        if (!always) Native.SetWindowPos(h, Native.HWND_NOTOPMOST, 0, 0, 0, 0, still);
+        // Chrome looks again whether it is seen only when a window moved.
+        Native.NotifyWinEvent(Native.EVENT_OBJECT_LOCATIONCHANGE, h, 0, 0);
+        Log.Write("window: was covered, brought up");
+        return true;
+    }
+
+    /// <summary>Whether any part of the window is seen on the screen, by looking at some points of it.</summary>
+    private static bool IsSeen(IntPtr h)
+    {
+        if (!Native.GetWindowRect(h, out var r)) return true;
+        const int n = 12;
+        for (int i = 0; i < n; i++)
+            for (int j = 0; j < n; j++)
+                if (Native.GetAncestor(Native.WindowFromPoint(new Native.POINT { X = r.Left + r.Width * (2 * i + 1) / (2 * n), Y = r.Top + r.Height * (2 * j + 1) / (2 * n) }), Native.GA_ROOT) == h)
+                    return true;
+        return false;
+    }
+
     /// <summary>
     /// For the whole screen: says when the window in front is one that Windows doesn't let this program control (it runs as administrator),
     /// and when it no longer is ("admin" in "screen-info", PROTOCOL.md section 7). Null while there is nothing new.
@@ -642,7 +683,9 @@ public static class Native
     public const int GW_OWNER = 4, GWL_EXSTYLE = -20, WS_EX_TOOLWINDOW = 0x80, SW_SHOWNOACTIVATE = 4, WS_EX_LAYOUTRTL = 0x400000, WS_EX_LAYERED = 0x80000;
     public const uint LWA_ALPHA = 2;
     public const uint SWP_NOSIZE = 1, SWP_NOMOVE = 2, SWP_NOACTIVATE = 0x10;
-    public static readonly IntPtr HWND_BOTTOM = new(1);
+    public static readonly IntPtr HWND_BOTTOM = new(1), HWND_TOPMOST = new(-1), HWND_NOTOPMOST = new(-2);
+    public const int WS_EX_TOPMOST = 8;
+    public const uint GA_ROOT = 2, EVENT_OBJECT_LOCATIONCHANGE = 0x800B;
     public const uint PW_CLIENTONLY = 1, PW_RENDERFULLCONTENT = 2;
     public const uint CWP_SKIPINVISIBLE = 1, CWP_SKIPTRANSPARENT = 4;
     public const uint WM_MOUSEMOVE = 0x200, WM_LBUTTONDOWN = 0x201, WM_LBUTTONUP = 0x202, WM_LBUTTONDBLCLK = 0x203,
@@ -761,6 +804,9 @@ public static class Native
     [DllImport("user32.dll")] public static extern int GetWindowTextLength(IntPtr h);
     [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr h, out uint pid);
     [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr h, int cmd);
+    [DllImport("user32.dll")] public static extern IntPtr WindowFromPoint(POINT p);
+    [DllImport("user32.dll")] public static extern IntPtr GetAncestor(IntPtr h, uint what);
+    [DllImport("user32.dll")] public static extern void NotifyWinEvent(uint what, IntPtr h, int thing, int child);
     [DllImport("user32.dll")] public static extern bool SetWindowPos(IntPtr h, IntPtr after, int x, int y, int w, int hh, uint flags);
     [DllImport("user32.dll")] public static extern bool GetClientRect(IntPtr h, out RECT r);
     [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr h, out RECT r);

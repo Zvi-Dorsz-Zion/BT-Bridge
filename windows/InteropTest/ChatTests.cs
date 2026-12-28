@@ -62,6 +62,14 @@ static class ChatTests
         var asks = ClaudePage.Read(Page(feed, N("Group", kids: new[] { T("Allow this?", 700), N("Button", "Allow once"), N("Button", "Deny") }), N("Button", "Stop")))!;
         Check("CHAT-ASK", asks.Writing && Kinds(asks).EndsWith("row,p,button,button") && asks.Items[^1]["ask"] != null && asks.Items[^4]["ask"] == null, Kinds(asks));
         Check("CHAT-SIDE", string.Join(",", ClaudePage.Chats(Page(feed)).Select(x => (x.Head ? "#" : "") + x.Node.Name)) == "#Recents,One,Two" && ClaudePage.New(Page(feed)) != null);
+        // Where a new conversation begins the buttons have other names, and what is offered there isn't a question.
+        UiNode Fresh(string send) => N("Window", kids: N("Document", "New session - Claude", value: "https://claude.ai/new", kids: N("Group", "Primary pane", kids: new[]
+        {
+            N("Button", "Add files, connectors, and more"), N("Edit", "", "tiptap ProseMirror"), N("Button", "Use voice mode"), N("Button", "Permission mode: Auto"), N("Button", send), N("Button", "View all"),
+        })));
+        var fresh = ClaudePage.Read(Fresh("Send message"))!;
+        Check("CHAT-NEW", fresh.Send?.Name == "Send message" && !fresh.HasFeed && Kinds(fresh) == "button" && fresh.Items[0]["ask"] == null, Kinds(fresh));
+        Check("CHAT-NEW-WAITS", ClaudePage.Read(Fresh("Send message: Pick a folder"))!.Send != null && ClaudePage.Read(Fresh("Stop response"))!.Writing);
         Check("CHAT-UNKNOWN", ClaudePage.Read(N("Window", kids: N("Document", value: "https://example.com/"))) == null && ClaudePage.Read(N("Window")) == null);
 
         // "Allow" belongs to what is asked above it.

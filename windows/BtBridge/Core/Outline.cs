@@ -65,7 +65,18 @@ public static class Outline
         lock (Reading) if (!Reading.Add(h)) throw new RemoteException("busy", "התוכנה במחשב לא עונה כרגע");
         var work = Task.Run(() =>
         {
-            try { return Read(h, rich); }
+            try
+            {
+                var got = Read(h, rich);
+                // A page that is wholly behind other windows tells only of the bars around it.
+                if (rich && !got.Items.Any(o => o!["k"]!.GetValue<string>() is "p" or "h" or "li" or "row" or "code")
+                    && Native.ClassOf(h).StartsWith("Chrome_WidgetWin", StringComparison.Ordinal) && AppWindows.Reveal(h))
+                {
+                    Thread.Sleep(700);
+                    got = Read(h, rich);
+                }
+                return got;
+            }
             finally { lock (Reading) Reading.Remove(h); }
         });
         Shot shot;
