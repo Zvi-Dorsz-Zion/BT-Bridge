@@ -58,7 +58,6 @@ import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.DriveFileMove
 import androidx.compose.material.icons.filled.DriveFileRenameOutline
 import androidx.compose.material.icons.filled.DriveFolderUpload
-import androidx.compose.material.icons.filled.Extension
 import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Refresh
@@ -340,37 +339,6 @@ fun ExplorerScreen(s: Session, onBack: () -> Unit, onTransfers: () -> Unit, onRe
         selecting = false
         startDownload(listOf(i), b.store.downloadDir, "יורד אל: ${b.store.downloadLabel}", away)
     }
-    /** Brings a plugin of Otzaria, and gives it to Otzaria on this phone. */
-    fun installPlugin(i: RemoteItem) {
-        selected.clear()
-        selecting = false
-        bring(s, i) { f -> if (!Otzaria.install(ctx, f)) message = "אוצריא לא נפתחה. צריך שתהיה מותקנת בטלפון גרסה שיודעת להתקין תוסף מקישור." }
-    }
-    /** All the plugins of Otzaria in the computer's downloads folder, as search results in it. */
-    fun findPlugins() {
-        scope.launch {
-            loading = true
-            try {
-                val (l, found) = withContext(Dispatchers.IO) {
-                    val home = RemoteFs.list(s, "").items.firstOrNull { it.name == "הורדות" } ?: throw RemoteException("notfound", "תיקיית ההורדות לא נמצאה במחשב")
-                    RemoteFs.list(s, home.path) to (home.path to RemoteFs.search(s, home.path, Otzaria.PLUGIN))
-                }
-                if (path != found.first && listing != null) history += path
-                viewed = null
-                listing = l
-                path = found.first
-                query = Otzaria.PLUGIN
-                results = found.second
-                resultsFor = Otzaria.PLUGIN
-                selected.clear()
-            } catch (e: Exception) {
-                message = com.btbridge.app.core.Heb.of(e)
-            } finally {
-                loading = false
-            }
-        }
-    }
-    val forOtzaria = chosen.singleOrNull()?.takeIf { !it.isDir && Otzaria.isPlugin(it.name) && Otzaria.isHere(ctx) }
     /** One file that can be moved here, in one step. */
     val forMove = chosen.singleOrNull()?.takeIf { canMove && !it.isDir }
     /** What can be opened there: one thing, on a computer that knows how. */
@@ -401,11 +369,9 @@ fun ExplorerScreen(s: Session, onBack: () -> Unit, onTransfers: () -> Unit, onRe
                             if (selected.size == all.size) selected.clear() else { selected.clear(); selected.addAll(all) }
                         }) { Icon(Icons.Filled.SelectAll, "בחר הכל") }
                         // What has no room in the bar at the bottom of a narrow phone.
-                        if (forThere != null || forMove != null || forOtzaria != null) {
+                        if (forThere != null || forMove != null) {
                             IconButton(onClick = { moreMenu = true }) { Icon(Icons.Filled.MoreVert, "עוד") }
                             DropdownMenu(moreMenu, { moreMenu = false }) {
-                                if (forOtzaria != null) DropdownMenuItem(text = { Text("התקן באוצריא") }, leadingIcon = { Icon(Icons.Filled.Extension, null) },
-                                    onClick = { moreMenu = false; installPlugin(forOtzaria) })
                                 if (forThere != null) DropdownMenuItem(text = { Text("פתח במחשב") }, leadingIcon = { Icon(Icons.Filled.DesktopWindows, null) },
                                     onClick = { moreMenu = false; openThere(forThere) })
                                 if (forMove != null) DropdownMenuItem(text = { Text("העבר לטלפון (ומחק מהמחשב)") }, leadingIcon = { Icon(Icons.Filled.DriveFileMove, null) },
@@ -423,9 +389,6 @@ fun ExplorerScreen(s: Session, onBack: () -> Unit, onTransfers: () -> Unit, onRe
                                 onClick = { menu = false; selecting = true })
                             DropdownMenuItem(text = { Text("שמורים…") }, leadingIcon = { Icon(Icons.Filled.Star, null) },
                                 onClick = { menu = false; savedDialog = true })
-                            if (s.peerOs == "windows" && s.has("search") && Otzaria.isHere(ctx)) DropdownMenuItem(
-                                text = { Text("תוספי אוצריא שהורדו במחשב") }, leadingIcon = { Icon(Icons.Filled.Extension, null) },
-                                onClick = { menu = false; findPlugins() })
                             if (inFolder && !inResults) {
                                 val here = b.store.isSaved(s.peerFp, path)
                                 DropdownMenuItem(
@@ -600,7 +563,6 @@ fun ExplorerScreen(s: Session, onBack: () -> Unit, onTransfers: () -> Unit, onRe
                                     when {
                                         inSelect -> if (isSel) selected.remove(i.path) else selected.add(i.path)
                                         i.isDir -> load(i.path)
-                                        Otzaria.isPlugin(i.name) && Otzaria.isHere(ctx) -> installPlugin(i)
                                         else -> openRemote(s, i) { viewed = i }
                                     }
                                 },
