@@ -77,7 +77,8 @@ import kotlinx.coroutines.withTimeoutOrNull
 /**
  * One program on the computer. When the program tells what is in its window, that is a list here, easy to read and to press; otherwise, or
  * when the user asks, its picture (RemoteScreen.kt). A browser begins with the picture: for its pages there are better ways. Word begins
- * with the document that is open in it (WordScreen.kt), and Claude with its conversation (ClaudeScreen.kt).
+ * with the document that is open in it (WordScreen.kt), Claude with its conversation (ClaudeScreen.kt), and a window
+ * of commands with what is written in it (ConsoleScreen.kt).
  */
 @Composable
 fun ProgramScreen(s: Session, target: RemoteTarget, onBrowse: (String) -> Unit, onClose: () -> Unit) {
@@ -85,13 +86,14 @@ fun ProgramScreen(s: Session, target: RemoteTarget, onBrowse: (String) -> Unit, 
     /** The user chose the list: it stays, also when there is little in it. */
     var asked by remember { mutableStateOf(false) }
     /** This program has a screen that was made for it. */
-    val special = target.isWord && s.has("word") || target.isClaude && s.has("chat")
+    val special = target.isWord && s.has("word") || target.isClaude && s.has("chat") || target.console && s.has("console")
     var own by remember { mutableStateOf(special) }
     /** What was written to Claude and not sent yet stays while the picture or the list is shown. */
     val kept = rememberSaveableStateHolder()
     // The picture is only over the screen that it was opened from, and goes back to it.
     if (picture) RemoteScreen(s, target, onBrowse = onBrowse, onList = { asked = true; picture = false }, onClose = onClose)
     else if (own && target.isWord) WordScreen(s, target, onList = { own = false }, onPicture = { picture = true }, onClose = onClose)
+    else if (own && target.console) kept.SaveableStateProvider("console") { ConsoleScreen(s, target, onList = { own = false }, onPicture = { picture = true }, onClose = onClose) }
     else if (own) kept.SaveableStateProvider("chat") { ClaudeScreen(s, target, onList = { own = false }, onPicture = { picture = true }, onClose = onClose) }
     else OutlineScreen(s, target, asked, onPicture = { picture = true }, onOwn = if (special) ({ own = true }) else null, onClose = onClose)
 }

@@ -749,6 +749,19 @@ public sealed class Bridge : IRequestHandler
                     _ => await ClaudeChat.ReadAsync(h, req["have"]?.GetValue<string>(), req["first"]?.GetValue<bool>() == true),
                 };
             }
+            case "media" or "media-do" or "console" or "console-do":
+            {
+                if (!Settings.AllowControl)
+                    throw new RemoteException("denied", "השליטה במחשב הזה כבויה בהגדרות של גשר בלוטוס במחשב");
+                var h = new IntPtr(req["h"]?.GetValue<long>() ?? 0);
+                return req["op"]!.GetValue<string>() switch
+                {
+                    "media" => await MediaPlayers.ReadAsync(),
+                    "media-do" => await MediaPlayers.DoAsync(req),
+                    "console-do" => await ConsoleText.DoAsync(h, req),
+                    _ => await ConsoleText.ReadAsync(h, req["have"]?.GetValue<string>(), req["first"]?.GetValue<bool>() == true),
+                };
+            }
             case "pc-tabs":
                 if (!Settings.AllowControl)
                     throw new RemoteException("denied", "השליטה במחשב הזה כבויה בהגדרות של גשר בלוטוס במחשב");

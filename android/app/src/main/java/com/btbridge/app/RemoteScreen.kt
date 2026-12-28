@@ -135,7 +135,9 @@ private const val PULL_DP = 110
  * there, itself or ([copy]) its page again, or a new tab.
  */
 data class RemoteTarget(val title: String, val window: Long? = null, val browser: Boolean = false, val app: String = "", val start: String? = null,
-                        val pc: String? = null, val tab: Int? = null, val copy: Boolean = false) {
+                        val pc: String? = null, val tab: Int? = null, val copy: Boolean = false,
+                        /** A window of commands: what is written in it has a screen of its own (ConsoleScreen.kt). */
+                        val console: Boolean = false) {
     /** Word: a document that is open in it has a screen of its own (WordScreen.kt). */
     val isWord: Boolean get() = window != null && app.lowercase() == "winword"
     /** The Claude program: the conversation in it has a screen of its own (ClaudeScreen.kt). */

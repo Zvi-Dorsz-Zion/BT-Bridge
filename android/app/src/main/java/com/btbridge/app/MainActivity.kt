@@ -152,6 +152,8 @@ private sealed interface Screen {
     data class Remote(val fp: String, val target: RemoteTarget? = null, val fromLink: Boolean = false, val back: Screen = Device(fp)) : Screen
     /** "Programs on the computer": pick one program or the separate browser. */
     data class Apps(val fp: String, val back: Screen = Device(fp)) : Screen
+    /** What plays on the computer now. */
+    data class Media(val fp: String, val back: Screen) : Screen
     /** The tabs of the computer's everyday browser. */
     data class Everyday(val fp: String, val back: Screen = Device(fp)) : Screen
     /** The transfers, over the screen they were opened from. */
@@ -249,8 +251,13 @@ private fun AppRoot(resumed: Int) {
         is Screen.Apps -> {
             val session = sessions.firstOrNull { it.peerFp == s.fp }
             if (session == null) LaunchedEffect(Unit) { screen = Screen.Home }
-            else AppsScreen(session, onBack = { screen = s.back }, onEveryday = { screen = Screen.Everyday(s.fp, back = s) },
+            else AppsScreen(session, onBack = { screen = s.back }, onEveryday = { screen = Screen.Everyday(s.fp, back = s) }, onMedia = { screen = Screen.Media(s.fp, back = s) },
                 onOpen = { screen = Screen.Remote(s.fp, it, back = s) })
+        }
+        is Screen.Media -> {
+            val session = sessions.firstOrNull { it.peerFp == s.fp }
+            if (session == null) LaunchedEffect(Unit) { screen = Screen.Home }
+            else MediaScreen(session, onBack = { screen = s.back })
         }
         is Screen.Everyday -> {
             val session = sessions.firstOrNull { it.peerFp == s.fp }

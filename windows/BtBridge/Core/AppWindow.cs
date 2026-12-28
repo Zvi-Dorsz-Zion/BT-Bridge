@@ -68,6 +68,7 @@ public static class AppWindows
             if (app is "TextInputHost" or "ApplicationFrameHost" && title is "Microsoft Text Input Application") return true;
             var o = new JsonObject { ["h"] = h.ToInt64(), ["title"] = title, ["app"] = app, ["min"] = Native.IsIconic(h) };
             if (Native.RunsHigher(pid)) o["admin"] = true;
+            if (ConsoleText.Is(h)) o["con"] = true;
             list.Add(o);
             return true;
         }, IntPtr.Zero);

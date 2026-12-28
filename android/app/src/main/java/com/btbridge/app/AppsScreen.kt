@@ -12,6 +12,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Computer
 import androidx.compose.material.icons.filled.Language
+import androidx.compose.material.icons.filled.MusicNote
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Window
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -44,7 +45,7 @@ import org.json.JSONObject
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun AppsScreen(s: Session, onBack: () -> Unit, onEveryday: () -> Unit, onOpen: (RemoteTarget) -> Unit) {
+fun AppsScreen(s: Session, onBack: () -> Unit, onEveryday: () -> Unit, onMedia: () -> Unit, onOpen: (RemoteTarget) -> Unit) {
     var windows by remember { mutableStateOf<List<JSONObject>>(emptyList()) }
     var browser by remember { mutableStateOf(false) }
     var loading by remember { mutableStateOf(true) }
@@ -99,6 +100,15 @@ fun AppsScreen(s: Session, onBack: () -> Unit, onEveryday: () -> Unit, onOpen: (
                     )
                     HorizontalDivider()
                 }
+                if (s.has("media")) item {
+                    ListItem(
+                        headlineContent = { Text("נגנים") },
+                        supportingContent = { Text("מה שמתנגן עכשיו במחשב, בכל תוכנה, ועוצמת הקול.") },
+                        leadingContent = { Icon(Icons.Filled.MusicNote, null, tint = MaterialTheme.colorScheme.primary) },
+                        modifier = Modifier.clickable(onClick = onMedia),
+                    )
+                    HorizontalDivider()
+                }
                 if (s.has("window")) items(windows, key = { it.optLong("h") }) { w ->
                     val title = w.optString("title")
                     ListItem(
@@ -112,7 +122,7 @@ fun AppsScreen(s: Session, onBack: () -> Unit, onEveryday: () -> Unit, onOpen: (
                             ).joinToString(" · "))
                         },
                         leadingContent = { Icon(Icons.Filled.Window, null) },
-                        modifier = Modifier.clickable { onOpen(RemoteTarget(title, window = w.optLong("h"), app = w.optString("app"))) },
+                        modifier = Modifier.clickable { onOpen(RemoteTarget(title, window = w.optLong("h"), app = w.optString("app"), console = w.optBoolean("con"))) },
                     )
                     HorizontalDivider()
                 }
