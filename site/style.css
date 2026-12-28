@@ -111,6 +111,9 @@ details > :not(summary) { max-width: 68ch; margin-bottom: 16px; }
 .two ul { padding-inline-start: 20px; }
 .app { display: grid; grid-template-columns: 72px minmax(0, 1fr) auto; gap: 8px 22px; align-items: center; padding: 22px 0; border-top: 1px solid var(--line); }
 .app p { max-width: 60ch; }
+.fetch { display: grid; gap: 8px; text-align: center; }
+.also { font-size: 15px; }
+.after { margin-top: 18px; }
 .app + .small { padding-top: 18px; border-top: 1px solid var(--line); }
 .small + .app { margin-top: 22px; }
 dl { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 280px), 1fr)); gap: 26px 40px; margin-top: 26px; }
@@ -141,7 +144,7 @@ footer .small { margin-top: 8px; max-width: 70ch; }
   .phone { width: 180px; }
   .app { grid-template-columns: 52px minmax(0, 1fr); gap: 10px 14px; }
   .app img { width: 52px; height: 52px; align-self: start; }
-  .app .button { grid-column: 1 / -1; }
+  .app > .button, .app .fetch { grid-column: 1 / -1; }
   .pair article { padding: 20px; }
 }
 @media (max-width: 300px) {
