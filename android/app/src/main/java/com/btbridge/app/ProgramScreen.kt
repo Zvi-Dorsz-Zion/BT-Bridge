@@ -51,6 +51,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -86,9 +87,12 @@ fun ProgramScreen(s: Session, target: RemoteTarget, onBrowse: (String) -> Unit, 
     /** This program has a screen that was made for it. */
     val special = target.isWord && s.has("word") || target.isClaude && s.has("chat")
     var own by remember { mutableStateOf(special) }
-    if (own && target.isWord) WordScreen(s, target, onList = { own = false }, onPicture = { own = false; picture = true }, onClose = onClose)
-    else if (own) ClaudeScreen(s, target, onList = { own = false }, onPicture = { own = false; picture = true }, onClose = onClose)
-    else if (picture) RemoteScreen(s, target, onBrowse = onBrowse, onList = { asked = true; picture = false }, onClose = onClose)
+    /** What was written to Claude and not sent yet stays while the picture or the list is shown. */
+    val kept = rememberSaveableStateHolder()
+    // The picture is only over the screen that it was opened from, and goes back to it.
+    if (picture) RemoteScreen(s, target, onBrowse = onBrowse, onList = { asked = true; picture = false }, onClose = onClose)
+    else if (own && target.isWord) WordScreen(s, target, onList = { own = false }, onPicture = { picture = true }, onClose = onClose)
+    else if (own) kept.SaveableStateProvider("chat") { ClaudeScreen(s, target, onList = { own = false }, onPicture = { picture = true }, onClose = onClose) }
     else OutlineScreen(s, target, asked, onPicture = { picture = true }, onOwn = if (special) ({ own = true }) else null, onClose = onClose)
 }
 
