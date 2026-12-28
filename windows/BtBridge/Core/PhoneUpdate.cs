@@ -10,6 +10,19 @@ public static class PhoneUpdate
 
     public static bool Available => typeof(PhoneUpdate).Assembly.GetManifestResourceInfo(Resource) != null;
 
+    private static readonly object Lock = new();
+    private static string? _ready;
+
+    /// <summary>The same file every time, as long as it is there: a phone that asks again goes on with what it has.</summary>
+    public static FileInfo Ready()
+    {
+        lock (Lock)
+        {
+            if (_ready == null || !File.Exists(_ready)) _ready = Extract();
+            return new FileInfo(_ready);
+        }
+    }
+
     /// <summary>Writes the app to a temporary file and returns its path.</summary>
     public static string Extract()
     {

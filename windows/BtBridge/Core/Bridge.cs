@@ -817,6 +817,13 @@ public sealed class Bridge : IRequestHandler
                 return SiteWays.Handle(Settings, Shared, s.PeerFp, req);
             case "direct":
                 throw new RemoteException("unsupported", "רשת ישירה נפתחת רק בטלפון");
+            case "apk":
+            {
+                // The phone brings it by itself, as any other file, and opens it. Android asks before it installs.
+                if (!PhoneUpdate.Available) throw new RemoteException("notfound", "בתוכנה הזו שבמחשב אין אפליקציה לטלפון");
+                var f = PhoneUpdate.Ready();
+                return new JsonObject { ["ok"] = true, ["path"] = f.FullName, ["size"] = f.Length, ["mtime"] = new DateTimeOffset(f.LastWriteTimeUtc).ToUnixTimeMilliseconds() };
+            }
             case "ring":
                 throw new RemoteException("unsupported", "צלצול קיים רק בטלפון");
             case "log":

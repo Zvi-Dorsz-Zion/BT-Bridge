@@ -115,6 +115,7 @@ fun DeviceScreen(
     }) { pad ->
         Column(Modifier.padding(pad).fillMaxSize().verticalScroll(rememberScrollState())) {
             ActiveTransferRow(onTransfers)
+            if (live != null && computerHasNewer(live)) NewerOnComputer(live)
             BoxWithConstraints(Modifier.padding(12.dp, 8.dp)) {
                 // On a very small screen only the names, so all four fit on it.
                 val details = maxWidth >= 290.dp

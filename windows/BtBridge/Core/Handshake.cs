@@ -85,6 +85,8 @@ public static class Handshake
         "media",
         // 0.19: a window of commands as text, and writing a command in it ("console", "console-do").
         "console",
+        // 0.19.1: gives a phone with an older version the app of this one, when it asks ("apk").
+        "apk",
         // 0.10: apps on the phone that work through the bridge ("app-open", "app-fetch", the APP record), and signing in to the
         // account in a window that is opened from the phone ("account", "account-window").
         "app",

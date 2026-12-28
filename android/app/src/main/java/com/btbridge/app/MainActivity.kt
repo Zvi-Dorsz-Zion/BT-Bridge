@@ -489,6 +489,7 @@ private fun HomeScreen(resumed: Int, onOpen: (Session) -> Unit, onTransfers: () 
                     askAllFiles(ctx, askStorage)
                 }
             }
+            sessions.firstOrNull { computerHasNewer(it) }?.let { item { NewerOnComputer(it) } }
             item { Text(if (mine.isEmpty()) "עוד לא התחברת לאף מכשיר" else "המכשירים שלי", Modifier.padding(16.dp, 12.dp, 16.dp, 4.dp), fontWeight = FontWeight.SemiBold) }
             items(mine, key = { "m" + it.key }) { DeviceRowItem(it) }
             // Below the devices: a reminder must not push them off a small screen.
