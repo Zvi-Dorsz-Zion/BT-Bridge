@@ -86,7 +86,7 @@ namespace BtBridge.Core.GoogleChat
         /// chat, members, marking as unread, and a long upload in parts. 3: the same message asked for again (the same "lid") isn't sent
         /// twice, and a failure that will pass is told apart ("wait").
         /// </summary>
-        const int Version = 3;
+        const int Version = 4;
 
         public ChatService(AppChannel channel, Bridge bridge)
         {

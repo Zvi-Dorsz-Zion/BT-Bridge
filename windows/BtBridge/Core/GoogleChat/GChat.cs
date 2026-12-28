@@ -467,6 +467,78 @@ namespace BtBridge.Core.GoogleChat
             return ParseMessage(gid, Pb.F(m, 1), !string.IsNullOrEmpty(thread) && thread != msgId, null);
         }
 
+        // ---------------- הודעות מתוזמנות. גוגל שומרת אותן אצלה ושולחת בזמן, גם כשהמחשב כבוי
+
+        // הודעה שעוד לא נשלחה: 1 מזהה {1 המזהה, שהלקוח קובע, 2 הצ'אט, 3 השרשור}, 4 טקסט, 5 עיצוב ואזכורים, 6 ציטוט,
+        // 7 סוג (1 = מתוזמנת, 2 = טיוטה), 8 התזמון {1 מועד, 2 מצב, 3 למה לא נשלחה}. בבקשות האלה הכותרת היא שדה 1.
+        // לקוח מהקוד של האתר (2026-12-28).
+        static object[] UnsentId(string gid, string thread, string id) =>
+            string.IsNullOrEmpty(thread) ? Pb.M(1, id, 2, Pb.GroupId(gid)) : Pb.M(1, id, 2, Pb.GroupId(gid), 3, thread);
+
+        /// <summary>בקשה לתזמון חדש, או לשינוי של קיים. בשינוי בלי טקסט (null) משתנה רק המועד, ומה שמצורף להודעה נשאר.</summary>
+        internal static object[] ScheduleBody(string gid, string thread, string id, string text, List<object> annotations, long atMs, bool change)
+        {
+            object ann = annotations != null && annotations.Count > 0 ? annotations.ToArray() : null;
+            var when = Pb.M(1, new object[] { atMs / 1000 });
+            var uid = UnsentId(gid, thread, id);
+            if (!change) return Pb.M(1, Hdr(), 2, Pb.M(1, uid, 4, text, 5, ann, 7, 1, 8, when));
+            // 3 = מה משתנה: {1 שדות פנימיים [{שדה, מה בתוכו}], 2 שדות שלמים}
+            var inner = new object[] { Pb.M(1, 8, 2, Pb.M(2, new object[] { 1 })) };
+            return text == null
+                ? Pb.M(1, Hdr(), 2, Pb.M(1, uid, 8, when), 3, Pb.M(1, inner))
+                : Pb.M(1, Hdr(), 2, Pb.M(1, uid, 4, text, 5, ann, 8, when), 3, Pb.M(1, inner, 2, new object[] { 4, 5 }));
+        }
+
+        public void Schedule(string gid, string thread, string id, string text, List<object> annotations, long atMs, bool change)
+        {
+            if (!change)
+            {
+                try { Call("create_unsent_message", ScheduleBody(gid, thread, id, text, annotations, atMs, false)); return; }
+                // כבר תוזמנה, ורק התשובה הלכה לאיבוד: מעדכנים אותה, ולא יוצרים שנייה
+                catch (GChatException e) when (e.Status == 409) { }
+            }
+            Call("update_unsent_message", ScheduleBody(gid, thread, id, text, annotations, atMs, true));
+        }
+
+        public void Unschedule(string gid, string thread, string id)
+        {
+            try { Call("delete_unsent_message", Pb.M(1, Hdr(), 2, UnsentId(gid, thread, id))); }
+            catch (GChatException e) when (e.Status == 404 && !e.Filtered) { } // כבר לא קיימת: נשלחה, או בוטלה במקום אחר
+        }
+
+        /// <summary>ההודעות המתוזמנות של צ'אט, לפי הסדר שבו יישלחו.</summary>
+        public List<Dictionary<string, object>> Scheduled(string gid)
+        {
+            var list = new List<Dictionary<string, object>>();
+            string page = "";
+            for (int i = 0; i < 5; i++)
+            {
+                // 2 = {5 גודל עמוד, 6 העמוד הבא}, 3 = {1 צ'אט, 3 סוג, 6 = גם מה שבשרשורים}
+                var m = Call("list_unsent_messages", Pb.M(1, Hdr(), 2, page.Length > 0 ? Pb.M(5, 50, 6, page) : Pb.M(5, 50), 3, Pb.M(1, Pb.GroupId(gid), 3, 1, 6, true)));
+                foreach (var u in Pb.A(m, 1)) if (ReadScheduled(gid, u) is { } d) list.Add(d);
+                page = Pb.S(m, 3);
+                if (page.Length == 0) break;
+            }
+            list.Sort((a, b) => ((long)a["at"]).CompareTo((long)b["at"]));
+            return list;
+        }
+
+        internal Dictionary<string, object> ReadScheduled(string gid, object u)
+        {
+            string id = Pb.S(u, 1, 1);
+            if (id.Length == 0 || Pb.L(u, 7) != 1 || Pb.GroupStr(Pb.F(Pb.F(u, 1), 2)) != gid) return null;
+            // הטקסט, העיצוב והאזכורים בנויים כמו בהודעה רגילה
+            var d = ParseMessage(gid, Pb.M(1, Pb.M(2, id), 10, Pb.S(u, 4), 11, Pb.F(u, 5)), false, null);
+            var r = Json.New("id", id, "at", Pb.L(u, 8, 1, 1) * 1000, "text", Pb.S(u, 4));
+            foreach (var k in new[] { "f", "mn" }) if (d != null && d.TryGetValue(k, out var v)) r[k] = v;
+            string thread = Pb.S(u, 1, 3);
+            if (thread.Length > 0) r["th"] = thread;
+            // מצורף לה קובץ: את הטקסט משנים רק בגוגל, כדי לא למחוק אותו
+            foreach (var an in Pb.A(u, 5)) if (Pb.F(an, 10) != null || Pb.F(an, 4) != null) r["more"] = true;
+            if (Pb.L(u, 8, 3) > 0) r["bad"] = true;
+            return r;
+        }
+
         /// <summary>הצ'אט האישי הקיים עם משתמש (מחפש בכל רשימת הצ'אטים), או null.</summary>
         public ChatRow FindDm(string userId)
         {

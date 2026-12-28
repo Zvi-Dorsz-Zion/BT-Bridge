@@ -246,9 +246,11 @@ static class AppsTests
             c.Send(new JsonObject { ["t"] = "me-set", ["g"] = "nobody|", ["mode"] = "auto" });
             c.Send(new JsonObject { ["t"] = "hide", ["g"] = "nobody|space/x" });
             c.Send(new JsonObject { ["t"] = "open", ["g"] = "nobody|space/x" });
-            foreach (var t in new[] { "me", "hidden", "msgs" })
+            c.Send(new JsonObject { ["t"] = "sched", ["g"] = "nobody|space/x", ["id"] = "s1", ["text"] = "x", ["at"] = 1 });
+            c.Send(new JsonObject { ["t"] = "scheds", ["g"] = "nobody|space/x" });
+            foreach (var t in new[] { "me", "hidden", "msgs", "sched", "scheds" })
                 Check("CHAT-TOLD-" + t, await Until(() => Find(got, m => m["t"]?.GetValue<string>() == t && m["err"] != null) != null, 10));
-            Check("CHAT-VERSION", Status()?["v"]?.GetValue<int>() == 3);
+            Check("CHAT-VERSION", Status()?["v"]?.GetValue<int>() == 4);
             // Written without a connection to Google: the phone keeps it, and doesn't call it a failure.
             c.Send(new JsonObject { ["t"] = "send", ["g"] = "nobody|space/x", ["lid"] = "w1", ["text"] = "x" });
             Check("CHAT-SEND-WAITS", await Until(() => Find(got, m => m["t"]?.GetValue<string>() == "sent" && m["lid"]?.GetValue<string>() == "w1" && m["wait"]?.GetValue<int>() == 1) != null, 10));

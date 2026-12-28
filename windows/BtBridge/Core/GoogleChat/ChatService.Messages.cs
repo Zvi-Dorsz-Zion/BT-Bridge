@@ -321,6 +321,16 @@ namespace BtBridge.Core.GoogleChat
             return ids;
         }
 
+        // ---------------- הודעות מתוזמנות
+
+        void SendScheduled(Account a, string gid)
+        {
+            var r = Json.New("t", "scheds", "g", Comp(a, gid));
+            try { r["items"] = a.Gc.Scheduled(gid); }
+            catch (Exception e) { r["err"] = Heb.Of(e); if (e is ChatPageException) GoogleFailed(a, e); }
+            SendLine(Json.Ser(r));
+        }
+
         // ---------------- קובץ שמגיע מהטלפון בחלקים
 
         const long UploadMax = 30L * 1024 * 1024;
@@ -505,6 +515,8 @@ namespace BtBridge.Core.GoogleChat
                 if (t == "open" || t == "older") SendLine(Json.Ser(Json.New("t", "msgs", "g", g, "items", new object[0], "err", err, t == "older" ? "older" : "open", true)));
                 if (t == "info" || t == "members" || t == "me" || t == "me-set" || t == "newdm") SendLine(Json.Ser(Json.New("t", t == "me-set" ? "me" : t, "g", g, "err", err)));
                 if (t == "hide") SendLine(Json.Ser(Json.New("t", "hidden", "g", g, "ok", false, "err", err)));
+                if (t == "sched" || t == "unsched") SendLine(Json.Ser(Json.New("t", "sched", "g", g, "id", Json.Str(d, "id"), "ok", false, "err", err)));
+                if (t == "scheds") SendLine(Json.Ser(Json.New("t", "scheds", "g", g, "err", err)));
                 if (t == "vid" || t == "vr") SendLine(Json.Ser(Json.New("t", t == "vid" ? "vinfo" : "vd", "id", Json.Str(d, "id"), "i", Json.Long(d, "i"), "off", Json.Long(d, "off"), "err", err)));
                 return;
             }
@@ -583,6 +595,40 @@ namespace BtBridge.Core.GoogleChat
                         SendLine(Json.Ser(r));
                     });
                     break;
+                case "scheds":
+                    jobs.Add(() => SendScheduled(a, gid));
+                    break;
+                case "sched":
+                case "unsched":
+                    {
+                        // תזמון חדש, שינוי (ch) או ביטול. הטלפון קובע את המזהה, ולכן בקשה שנשלחה שוב לא יוצרת הודעה שנייה
+                        string id = Json.Str(d, "id"), th = Json.Str(d, "th"), text = d.ContainsKey("text") ? Json.Str(d, "text") : null;
+                        long at = Json.Long(d, "at");
+                        bool change = Json.Bool(d, "ch", false);
+                        var ann = GChat.FormatAnnotations(d.ContainsKey("f") ? d["f"] : null);
+                        ann.AddRange(GChat.MentionAnnotations(d.ContainsKey("mn") ? d["mn"] : null));
+                        jobs.Add(() =>
+                        {
+                            string err = null;
+                            try
+                            {
+                                if (t == "unsched") a.Gc.Unschedule(gid, th, id);
+                                else if (at < DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()) err = "המועד כבר עבר";
+                                else a.Gc.Schedule(gid, th, id, text, ann, at, change);
+                            }
+                            catch (GChatException e) when (!e.Filtered && e.Status is 400 or 403 or 404)
+                            {
+                                Log(t + ": " + e.Message);
+                                err = e.Status == 404 && change ? "ההודעה כבר לא מתוזמנת. אולי היא נשלחה" : "גוגל לא קיבלה את התזמון (" + e.Status + ")";
+                            }
+                            catch (Exception e) { err = Heb.Of(e); if (e is ChatPageException) GoogleFailed(a, e); }
+                            var r = Json.New("t", "sched", "g", Comp(a, gid), "id", id, "ok", err == null);
+                            if (err != null) r["err"] = err;
+                            SendLine(Json.Ser(r));
+                            SendScheduled(a, gid);
+                        });
+                        break;
+                    }
                 case "newdm":
                     {
                         string mail = Json.Str(d, "mail").Trim();
