@@ -32,6 +32,13 @@ class App : Application() {
         const val CHANNEL_ASK = "ask"
     }
 
+    /** The first thing that runs. All of it is for Android 4.4. */
+    override fun attachBaseContext(base: Context) {
+        super.attachBaseContext(base)
+        com.btbridge.old.OldClasses.add(base)
+        com.btbridge.app.core.RecordCodec.plainNonce = Build.VERSION.SDK_INT < 21
+    }
+
     override fun onCreate() {
         super.onCreate()
         val logFile = File(filesDir, "log.txt")

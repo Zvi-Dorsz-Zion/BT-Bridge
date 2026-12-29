@@ -1,4 +1,6 @@
 pluginManagement {
+    // What the app needs for Android 4.4 (only the app: app/build.gradle.kts)
+    includeBuild("oldcalls")
     repositories {
         google()
         mavenCentral()

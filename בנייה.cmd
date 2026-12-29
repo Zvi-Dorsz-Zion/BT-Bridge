@@ -13,7 +13,7 @@ if exist "%ROOT%..\גרסאות ישנות\" for %%i in ("%ROOT%..") do set "OUT
 
 echo === Android ===
 robocopy "%ROOT%android\app" "%DST%\app" /MIR /XD build /NFL /NDL /NJH /NJS >nul
-for %%m in (link sample site inject) do robocopy "%ROOT%android\%%m" "%DST%\%%m" /MIR /XD build /NFL /NDL /NJH /NJS >nul
+for %%m in (link sample site inject oldcalls) do robocopy "%ROOT%android\%%m" "%DST%\%%m" /MIR /XD build /NFL /NDL /NJH /NJS >nul
 robocopy "%ROOT%android\signing" "%DST%\signing" /MIR /NFL /NDL /NJH /NJS >nul
 for %%f in (build.gradle.kts settings.gradle.kts gradle.properties local.properties) do copy /Y "%ROOT%android\%%f" "%DST%\%%f" >nul
 rem ה-Java של Android Studio, ותיקייה זמנית קצרה (אחרת Java בווינדוס נכשל ב-loopback)
