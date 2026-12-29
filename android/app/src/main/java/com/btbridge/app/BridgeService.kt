@@ -11,7 +11,6 @@ import android.content.pm.ServiceInfo
 import android.os.Build
 import android.os.IBinder
 import androidx.core.content.ContextCompat
-import androidx.core.content.FileProvider
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -126,7 +125,7 @@ class BridgeService : Service() {
 
     /** For a notification: opens the file in the app that takes it. */
     private fun openFile(file: java.io.File, code: Int): PendingIntent = runCatching {
-        val uri = FileProvider.getUriForFile(this, "$packageName.files", file)
+        val uri = LocalFiles.uriFor(this, file)
         val mime = android.webkit.MimeTypeMap.getSingleton().getMimeTypeFromExtension(file.extension.lowercase()) ?: "*/*"
         PendingIntent.getActivity(this, code, LocalFiles.viewIntent(this, uri, mime), PI_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
     }.getOrNull() ?: openApp()
@@ -154,8 +153,8 @@ class BridgeService : Service() {
             .setContentText(short)
             .setStyle(Notification.BigTextStyle().bigText((listOf(short) + v.notes.map { "• $it" }).joinToString("\n")))
             .setContentIntent(openApp())
-            .addAction(notificationAction("הזכר אחר כך", answer(NewsReceiver.LATER, 20)))
-            .addAction(notificationAction("דלג על הגרסה הזו", answer(NewsReceiver.SKIP, 21)))
+            .button("הזכר אחר כך", answer(NewsReceiver.LATER, 20))
+            .button("דלג על הגרסה הזו", answer(NewsReceiver.SKIP, 21))
             .setAutoCancel(true)
             .build()
     }
@@ -180,7 +179,7 @@ class BridgeService : Service() {
             .setOngoing(true)
             .apply { progress?.let { setProgress(100, maxOf(0, it.percent), it.percent < 0) } }
             .setContentIntent(openApp())
-            .apply { if (App.bridge.store.shareClipboard) addAction(notificationAction("שלח את הלוח למחשב", clip)) }
+            .apply { if (App.bridge.store.shareClipboard) button("שלח את הלוח למחשב", clip) }
             .build()
     }
 }

@@ -128,7 +128,12 @@ fun notificationBuilder(ctx: Context, channel: String): Notification.Builder =
     if (Build.VERSION.SDK_INT >= 26) Notification.Builder(ctx, channel)
     else Notification.Builder(ctx)
 
+/** The same button in every version: Android 4.4 has no [Notification.Action.Builder]. */
+@Suppress("DEPRECATION")
+fun Notification.Builder.button(title: String, intent: PendingIntent): Notification.Builder =
+    if (OldAndroid.here) addAction(0, title, intent) else addAction(notificationAction(title, intent))
+
 /** A text-only button on a notification. */
-fun notificationAction(title: String, intent: PendingIntent): Notification.Action =
+private fun notificationAction(title: String, intent: PendingIntent): Notification.Action =
     if (Build.VERSION.SDK_INT >= 23) Notification.Action.Builder(null as android.graphics.drawable.Icon?, title, intent).build()
     else Notification.Action.Builder(0, title, intent).build()

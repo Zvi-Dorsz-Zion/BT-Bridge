@@ -449,6 +449,7 @@ class Bridge(private val ctx: Context) : RequestHandler {
 
     private fun openScreen(s: Session, id: Int, req: JSONObject): JSONObject? {
         if (!store.allowControl) throw RemoteException("denied", "השליטה בטלפון כבויה בהגדרות של גשר בלוטוס בטלפון")
+        if (OldAndroid.here) throw RemoteException("unsupported", "צפייה במסך הטלפון דורשת בטלפון אנדרואיד 5 ומעלה")
         val mp = Projection.obtain(ctx) ?: throw RemoteException("denied", "שיתוף המסך לא אושר בטלפון")
         val grab = ProjectionGrabber(ctx, mp)
         val src = ScreenSource(s, id, grab, AccessibilityInput, AndroidTileCodec, req)
@@ -694,15 +695,17 @@ class Bridge(private val ctx: Context) : RequestHandler {
      * Bluetooth, when it is used, gets a chance to connect first.
      */
     private fun watchWifi() {
+        val joined = {
+            bg.execute {
+                Thread.sleep(if (store.wifiOnly) 2000 else 15_000)
+                for (t in store.trusted()) if (t.wifi.isNotEmpty() && t.fp !in held && sessionFor(t.fp) == null)
+                    runCatching { connectWifiKnown(t.fp, interactive = false) }.onFailure { Log.w("wifi reconnect: ${it.message}") }
+            }
+        }
+        if (OldAndroid.here) return OldAndroid.onWifi(ctx, joined)
         val cm = ctx.service<ConnectivityManager>() ?: return
         val callback = object : ConnectivityManager.NetworkCallback() {
-            override fun onAvailable(network: Network) {
-                bg.execute {
-                    Thread.sleep(if (store.wifiOnly) 2000 else 15_000)
-                    for (t in store.trusted()) if (t.wifi.isNotEmpty() && t.fp !in held && sessionFor(t.fp) == null)
-                        runCatching { connectWifiKnown(t.fp, interactive = false) }.onFailure { Log.w("wifi reconnect: ${it.message}") }
-                }
-            }
+            override fun onAvailable(network: Network) = joined()
         }
         runCatching {
             cm.registerNetworkCallback(NetworkRequest.Builder().addTransportType(NetworkCapabilities.TRANSPORT_WIFI).build(), callback)
@@ -1074,7 +1077,8 @@ class Bridge(private val ctx: Context) : RequestHandler {
 
     /** False for a file on a memory card that was taken out: it is still there, and only can't be seen now. */
     private fun storageIsHere(path: String): Boolean = path.startsWith(ctx.cacheDir.path) || path.startsWith(ctx.filesDir.path) ||
-        Environment.getExternalStorageState(File(path)) == Environment.MEDIA_MOUNTED
+        (if (OldAndroid.here) androidx.core.os.EnvironmentCompat.getStorageState(File(path)) else Environment.getExternalStorageState(File(path))) ==
+            Environment.MEDIA_MOUNTED
 
     /**
      * "Remove device": closes its connection, forgets the trust, and deletes its nickname, saved places and sort choices.
@@ -1135,8 +1139,9 @@ class Bridge(private val ctx: Context) : RequestHandler {
         return n.startsWith("rmnet") || n.startsWith("ccmni") || n.startsWith("dummy") || n.startsWith("tun")
     }
 
-    /** The network that actually contains [target] (Wi-Fi without internet is not the default). */
+    /** The network that actually contains [target] (Wi-Fi without internet is not the default). Android 4.4 has only one at a time. */
     private fun networkOf(target: InetAddress): Network? {
+        if (OldAndroid.here) return null
         val cm = ctx.service<ConnectivityManager>()
         @Suppress("DEPRECATION")
         return cm?.allNetworks?.firstOrNull { n ->

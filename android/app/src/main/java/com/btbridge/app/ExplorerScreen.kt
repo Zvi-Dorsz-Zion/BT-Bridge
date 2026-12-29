@@ -261,12 +261,11 @@ fun ExplorerScreen(s: Session, onBack: () -> Unit, onTransfers: () -> Unit, onRe
             uploadAll(s, target, files, refreshAfter(target))
         }
     }
-    val pickFolder = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { tree ->
-        if (tree == null) return@rememberLauncherForActivityResult
+    fun uploadFolder(read: () -> Pair<String, List<PickedFile>>) {
         val target = path
         scope.launch(Dispatchers.IO) {
             try {
-                val (name, files) = LocalFiles.walkTree(ctx, tree)
+                val (name, files) = read()
                 val root = RemoteFs.join(s, target, name)
                 mkdirQuiet(s, root)
                 val dirs = files.map { it.relDir }.filter { it.isNotEmpty() }.distinct().sortedBy { it.length }
@@ -277,6 +276,8 @@ fun ExplorerScreen(s: Session, onBack: () -> Unit, onTransfers: () -> Unit, onRe
             }
         }
     }
+    val pickTree = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { tree -> if (tree != null) uploadFolder { LocalFiles.walkTree(ctx, tree) } }
+    val pickFolder = if (OldAndroid.here) rememberOldFolderPicker { f -> uploadFolder { LocalFiles.walkFolder(f) } } else ({ pickTree.launch(null) })
 
     val sendFiles = rememberInboxPicker(s)
 
@@ -416,7 +417,7 @@ fun ExplorerScreen(s: Session, onBack: () -> Unit, onTransfers: () -> Unit, onRe
                             DropdownMenuItem(text = { Text("העלה קבצים לתיקייה הזו…") }, leadingIcon = { Icon(Icons.Filled.Upload, null) }, enabled = inFolder,
                                 onClick = { menu = false; pickFiles.launch(arrayOf("*/*")) })
                             DropdownMenuItem(text = { Text("העלה תיקייה לכאן…") }, leadingIcon = { Icon(Icons.Filled.DriveFolderUpload, null) }, enabled = inFolder,
-                                onClick = { menu = false; pickFolder.launch(null) })
+                                onClick = { menu = false; pickFolder() })
                             DropdownMenuItem(text = { Text("תיקייה חדשה") }, leadingIcon = { Icon(Icons.Filled.CreateNewFolder, null) }, enabled = inFolder,
                                 onClick = { menu = false; newFolder = true })
                         }

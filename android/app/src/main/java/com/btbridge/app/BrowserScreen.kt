@@ -348,9 +348,11 @@ fun BrowserScreen(fp: String, s: Session?, target: RemoteTarget, onGone: () -> U
         val ctl = WindowCompat.getInsetsController(win, win.decorView)
         ctl.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
         ctl.hide(WindowInsetsCompat.Type.systemBars())
+        if (OldAndroid.here) OldAndroid.fullScreen(win, true)
         onDispose {
             win.setSoftInputMode(before)
             ctl.show(WindowInsetsCompat.Type.systemBars())
+            if (OldAndroid.here) OldAndroid.fullScreen(win, false)
         }
     }
 

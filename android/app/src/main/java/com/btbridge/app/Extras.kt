@@ -60,7 +60,9 @@ object Ring {
         val mp = MediaPlayer()
         player = mp
         try {
-            mp.setAudioAttributes(AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_ALARM)
+            @Suppress("DEPRECATION")
+            if (OldAndroid.here) mp.setAudioStreamType(AudioManager.STREAM_ALARM)
+            else mp.setAudioAttributes(AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_ALARM)
                 .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION).build())
             mp.setDataSource(ctx, uri)
             mp.isLooping = true
@@ -84,7 +86,7 @@ object Ring {
             .setContentText("הקש כדי להפסיק")
             .setContentIntent(stopIntent)
             .setDeleteIntent(stopIntent)
-            .addAction(notificationAction("הפסק", stopIntent))
+            .button("הפסק", stopIntent)
             .setAutoCancel(true)
             .build()
         runCatching { ctx.service<NotificationManager>()?.notify(NOTIF_ID, n) }
@@ -119,9 +121,7 @@ class RingStopReceiver : BroadcastReceiver() {
  */
 class BridgeNotifications : NotificationListenerService() {
     /** The last text sent per notification, so an update that changes nothing isn't sent again. */
-    private val recent = object : LinkedHashMap<String, String>() {
-        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, String>?) = size > 200
-    }
+    private val recent = com.btbridge.app.core.Newest<String, String>(200)
 
     override fun onNotificationPosted(sbn: StatusBarNotification) {
         try {
@@ -134,19 +134,21 @@ class BridgeNotifications : NotificationListenerService() {
             if (title.isBlank() && text.isBlank()) return
             val sig = "$title\n$text"
             synchronized(recent) {
-                if (recent[sbn.key] == sig) return
-                recent[sbn.key] = sig
+                if (recent[keyOf(sbn)] == sig) return
+                recent[keyOf(sbn)] = sig
             }
             val app = runCatching {
                 packageManager.getApplicationLabel(packageManager.getApplicationInfo(sbn.packageName, 0)).toString()
             }.getOrDefault(sbn.packageName)
             val canReply = replyAction(n) != null
-            App.bridge.runInBackground { App.bridge.forwardNotification(app, title, text, sbn.key, canReply) }
+            App.bridge.runInBackground { App.bridge.forwardNotification(app, title, text, keyOf(sbn), canReply) }
         } catch (e: Exception) {
             Log.w("notification: ${e.message}")
         }
     }
 
+    /** Android 4.4 doesn't tell that it is connected; it binds, and that is all. */
+    override fun onBind(intent: Intent?): android.os.IBinder? = super.onBind(intent).also { if (OldAndroid.here) instance = this }
     override fun onListenerConnected() { instance = this }
     override fun onListenerDisconnected() { if (instance === this) instance = null }
     override fun onDestroy() { if (instance === this) instance = null; super.onDestroy() }
@@ -156,13 +158,15 @@ class BridgeNotifications : NotificationListenerService() {
 
         fun isEnabled(ctx: Context) = ctx.packageName in NotificationManagerCompat.getEnabledListenerPackages(ctx)
 
-        /** The "reply" button of a notification (a messaging app's), if it has one. */
+        private fun keyOf(n: StatusBarNotification): String = if (OldAndroid.here) OldAndroid.key(n) else n.key
+
+        /** The "reply" button of a notification (a messaging app's), if it has one. There are none before Android 5.0. */
         private fun replyAction(n: Notification): Notification.Action? =
-            n.actions?.firstOrNull { a -> a.remoteInputs?.any { it.allowFreeFormInput } == true }
+            if (OldAndroid.here) null else n.actions?.firstOrNull { a -> a.remoteInputs?.any { it.allowFreeFormInput } == true }
 
         private fun find(key: String): StatusBarNotification {
             val svc = instance ?: throw com.btbridge.app.core.RemoteException("denied", "אין לגשר בלוטוס גישה להתראות בטלפון")
-            return svc.activeNotifications?.firstOrNull { it.key == key }
+            return svc.activeNotifications?.firstOrNull { keyOf(it) == key }
                 ?: throw com.btbridge.app.core.RemoteException("notfound", "ההתראה כבר לא קיימת בטלפון")
         }
 
@@ -184,8 +188,10 @@ class BridgeNotifications : NotificationListenerService() {
         }
 
         fun dismiss(key: String) {
-            find(key)
-            instance?.cancelNotification(key)
+            val n = find(key)
+            @Suppress("DEPRECATION")
+            if (OldAndroid.here) instance?.cancelNotification(n.packageName, n.tag, n.id)
+            else instance?.cancelNotification(key)
         }
     }
 }
@@ -212,7 +218,8 @@ object PhoneApps {
     fun launch(ctx: Context, pkg: String) {
         val intent = ctx.packageManager.getLaunchIntentForPackage(pkg)
             ?: throw com.btbridge.app.core.RemoteException("notfound", "האפליקציה לא נמצאה בטלפון")
-        if (!BridgeAccessibility.isEnabled(ctx))
+        // Android 4.4 lets every app do it.
+        if (!OldAndroid.here && !BridgeAccessibility.isEnabled(ctx))
             throw com.btbridge.app.core.RemoteException("denied", "כדי לפתוח אפליקציות מהמחשב, הפעל בטלפון: הגדרות ← נגישות ← גשר בלוטוס")
         ctx.startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
     }

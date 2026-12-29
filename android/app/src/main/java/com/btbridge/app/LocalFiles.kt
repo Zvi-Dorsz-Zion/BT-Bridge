@@ -38,6 +38,11 @@ object LocalFiles {
         return PickedFile(name, size, mtime, "") { ctx.contentResolver.openInputStream(uri) ?: error("לא ניתן לפתוח את $name") }
     }
 
+    /** The same as [walkTree], for a folder that was picked in Android 4.4 ([rememberOldFolderPicker]). */
+    fun walkFolder(root: File): Pair<String, List<PickedFile>> = root.name to root.walk().filter { it.isFile }.map { f ->
+        PickedFile(f.name, f.length(), f.lastModified(), f.parentFile!!.relativeTo(root).path) { f.inputStream() }
+    }.toList()
+
     /** All files under a tree picked with OpenDocumentTree, with their folder paths relative to it. */
     fun walkTree(ctx: Context, tree: Uri): Pair<String, List<PickedFile>> {
         val rootId = DocumentsContract.getTreeDocumentId(tree)
@@ -112,12 +117,17 @@ object LocalFiles {
             arrayOf(ComponentName(ctx, ShareActivity::class.java)))
     }
 
+    /** The address of a file of ours for another app. */
+    fun uriFor(ctx: Context, f: File): Uri =
+        if (OldAndroid.here && f.extension.equals("apk", true)) OldAndroid.installerUri(ctx, f)
+        else FileProvider.getUriForFile(ctx, ctx.packageName + ".files", f)
+
     fun open(ctx: Context, f: File) {
         if (!f.exists()) {
             Toast.makeText(ctx, "הקובץ כבר נמחק. אפשר לפתוח אותו שוב מהסייר.", Toast.LENGTH_LONG).show()
             return
         }
-        val uri = FileProvider.getUriForFile(ctx, ctx.packageName + ".files", f)
+        val uri = uriFor(ctx, f)
         val ext = f.extension.lowercase()
         if (ext == "apk" && !canInstallApps(ctx)) {
             // Android hands an APK to the installer only after "install unknown apps" was allowed for us.

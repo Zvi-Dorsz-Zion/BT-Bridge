@@ -32,9 +32,7 @@ class LocalProxy(private val session: () -> Session?) : Closeable {
     private val open: MutableSet<Socket> = java.util.Collections.newSetFromMap(ConcurrentHashMap())
 
     /** Why the last tries to reach sites failed, by the site's name. The browser itself only says that there was no connection. */
-    private val problems = object : LinkedHashMap<String, String>() {
-        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, String>) = size > 50
-    }
+    private val problems = Newest<String, String>(50)
 
     fun problem(host: String): String? = synchronized(problems) { problems[host.lowercase()] }
 
