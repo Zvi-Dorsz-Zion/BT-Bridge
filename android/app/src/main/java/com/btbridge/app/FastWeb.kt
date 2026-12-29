@@ -38,8 +38,11 @@ import java.util.concurrent.TimeUnit
  * inside this app, so nothing goes out over the phone's own connection. The screen itself is in FastBrowser.kt.
  */
 object FastWeb {
+    /** The component can also draw live copies (LiveWeb.kt). The one of Android 4.4 is a part of the system, and never gets newer. */
+    val copies: Boolean get() = !OldAndroid.here
+
     /** The component on this phone can use a proxy of the app (from version 72 of it). */
-    val supported: Boolean by lazy { runCatching { WebViewFeature.isFeatureSupported(WebViewFeature.PROXY_OVERRIDE) }.getOrDefault(false) }
+    val supported: Boolean by lazy { copies && runCatching { WebViewFeature.isFeatureSupported(WebViewFeature.PROXY_OVERRIDE) }.getOrDefault(false) }
 
     fun offered(s: Session) = s.has("net") && supported
 

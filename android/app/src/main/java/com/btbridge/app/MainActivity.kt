@@ -1154,18 +1154,19 @@ private fun SettingsScreen(resumed: Int, start: SettingsPage?, onBack: () -> Uni
                         Text("איך הדפדפן מציג דפים", Modifier.padding(top = 8.dp), fontWeight = FontWeight.SemiBold)
                         Text("אפשר לעבור מדרך לדרך גם בתפריט של הדפדפן.", style = MaterialTheme.typography.bodySmall)
                         val way = b.store.browserWay
-                        WayChoice("אוטומטי", (if (FastWeb.supported) "בוויפי מצב מהיר, ובבלוטוס העתק חי. " else "בטלפון הזה: העתק חי. ") +
+                        WayChoice("אוטומטי", (if (FastWeb.supported) "בוויפי מצב מהיר, ובבלוטוס העתק חי. " else if (FastWeb.copies) "בטלפון הזה: העתק חי. " else "בטלפון הזה: תמונה. ") +
                             "אתרי החשבון של גוגל נפתחים בדפדפן שבמחשב.", way == BrowserWay.AUTO) { b.store.browserWay = BrowserWay.AUTO }
                         // Most people never need the others. They show when one of them is chosen, or when asked for.
                         var allWays by rememberSaveable { mutableStateOf(way != BrowserWay.AUTO) }
                         if (!allWays) TextButton(onClick = { allWays = true }) { Text("מתקדם: לבחור דרך קבועה") }
                         else {
-                            WayChoice("העתק חי", "הדף רץ בדפדפן הנפרד שבמחשב, עם ההתחברויות שלו, והטלפון מצייר אותו. בטלפון ישן, או מול מחשב עם גרסה ישנה, מוצגת תמונה.",
+                            if (!FastWeb.copies) NotHere("העתק חי", "דורש אנדרואיד 5 ומעלה. בטלפון הזה הדף מגיע מהמחשב כתמונה.")
+                            else WayChoice("העתק חי", "הדף רץ בדפדפן הנפרד שבמחשב, עם ההתחברויות שלו, והטלפון מצייר אותו. בטלפון ישן, או מול מחשב עם גרסה ישנה, מוצגת תמונה.",
                                 way == BrowserWay.LIVE) { b.store.browserWay = BrowserWay.LIVE }
                             WayChoice("תמונה", "אותו דפדפן, והדף תמיד מגיע מהמחשב כתמונה.", way == BrowserWay.PICTURE) { b.store.browserWay = BrowserWay.PICTURE }
                             if (FastWeb.supported) WayChoice("מצב מהיר", "דפדפן אחר, בטלפון עצמו, עם האינטרנט של המחשב. וידאו עובד עם קול, אבל אין בו ההתחברויות מהמחשב.",
                                 way == BrowserWay.FAST) { b.store.browserWay = BrowserWay.FAST }
-                            else NotHere("מצב מהיר", "רכיב הדפדפן בטלפון הזה ישן מדי. אפשר לעדכן את \"Android System WebView\".")
+                            else NotHere("מצב מהיר", if (FastWeb.copies) "רכיב הדפדפן בטלפון הזה ישן מדי. אפשר לעדכן את \"Android System WebView\"." else "דורש אנדרואיד 5 ומעלה.")
                         }
 
                         HorizontalDivider()
@@ -1212,7 +1213,8 @@ private fun SettingsScreen(resumed: Int, start: SettingsPage?, onBack: () -> Uni
                         if (BridgeAccessibility.gesturesSupported) Perm("שליטה מהמחשב (נגישות)", "הגדרות ← נגישות ← גשר בלוטוס ← הפעל. בלי זה המחשב רק רואה את המסך.", BridgeAccessibility.isEnabled(ctx)) {
                             ctx.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
                         }
-                        else NotHere("שליטה מהמחשב", "דורשת אנדרואיד 7 ומעלה. בטלפון הזה המחשב יכול רק לצפות במסך.")
+                        else NotHere("שליטה מהמחשב", if (OldAndroid.here) "צפייה במסך הטלפון דורשת אנדרואיד 5 ומעלה, ושליטה בו אנדרואיד 7 ומעלה."
+                            else "דורשת אנדרואיד 7 ומעלה. בטלפון הזה המחשב יכול רק לצפות במסך.")
                         Perm(if (DirectHotspot.supported) "מיקום (לרשת ישירה ולחיפוש מכשירים)" else "מיקום (לחיפוש מכשירים)",
                             if (Build.VERSION.SDK_INT < 31) "בחלון האישור בחר \"בזמן השימוש באפליקציה\" ולא \"רק הפעם\", אחרת תתבקש לאשר שוב בכל פעם. " +
                                 "באנדרואיד 11 צריך גם שהמיקום יהיה דלוק בזמן השימוש." else "",

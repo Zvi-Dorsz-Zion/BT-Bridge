@@ -130,7 +130,7 @@ fun SiteWayDialog(site: String, onDismiss: () -> Unit, onPick: (BrowserWay) -> U
                 }
                 choice(BrowserWay.AUTO, "כמו שאר האתרים, לפי ההגדרות")
                 if (FastWeb.supported) choice(BrowserWay.FAST, "בטלפון עצמו, בלי ההתחברויות מהמחשב")
-                choice(BrowserWay.LIVE, "בדפדפן שבמחשב, עם ההתחברויות שלו")
+                if (FastWeb.copies) choice(BrowserWay.LIVE, "בדפדפן שבמחשב, עם ההתחברויות שלו")
                 choice(BrowserWay.PICTURE, "בדפדפן שבמחשב, והדף מגיע כתמונה")
             }
         },

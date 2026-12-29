@@ -395,7 +395,11 @@ fun RemoteScreen(s: Session, target: RemoteTarget?, start: String? = null, sides
         val ctl = WindowCompat.getInsetsController(win, win.decorView)
         ctl.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
         ctl.hide(WindowInsetsCompat.Type.systemBars())
-        onDispose { ctl.show(WindowInsetsCompat.Type.systemBars()) }
+        if (OldAndroid.here) OldAndroid.fullScreen(win, true)
+        onDispose {
+            ctl.show(WindowInsetsCompat.Type.systemBars())
+            if (OldAndroid.here) OldAndroid.fullScreen(win, false)
+        }
     }
 
     // While browsing, the computer isn't taken off its own network (also not for a big file).
@@ -510,7 +514,7 @@ fun RemoteScreen(s: Session, target: RemoteTarget?, start: String? = null, sides
         val ready = CompletableDeferred<Boolean>()
         // Pages are pictures by the settings, and there are sites for which the user chose a copy.
         val copyWanted = b.store.sites.list().any { (_, w) -> w.own && w.way == BrowserWay.LIVE }
-        val drawer = if (!web || !browserTouch || !s.has("tabs") || !s.has("live") || b.store.browserWay == BrowserWay.PICTURE && !copyWanted
+        val drawer = if (!FastWeb.copies || !web || !browserTouch || !s.has("tabs") || !s.has("live") || b.store.browserWay == BrowserWay.PICTURE && !copyWanted
                 || sides?.computerPicture == true) null
             else runCatching { LiveWeb(ctx) { t, o -> client.input(t, extra = { for (k in o.keys()) put(k, o.get(k)) }) } }.getOrNull()
         drawer?.run {
