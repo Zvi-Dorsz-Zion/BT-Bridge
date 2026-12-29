@@ -136,7 +136,8 @@ const val BIG = 5L * 1024 * 1024
 /** A tap, and a long press. On a phone with keys, holding OK is a long press too: Compose itself knows only a short one there. */
 @OptIn(ExperimentalFoundationApi::class)
 fun Modifier.combinedClick(onClick: () -> Unit, onLongClick: () -> Unit): Modifier = composed {
-    // Of the OK key. 0: up, 1: down, 2: held, and dealt with already.
+    // Of the OK key. 0: up, 1: down, 2: held. A held one acts only when it is let go: a window that opens before that
+    // gets the release, and Compose presses its first button by it ("disconnect", in the menu of a device).
     val ok = remember { intArrayOf(0) }
     // A button inside the row gets its own keys.
     val here = remember { booleanArrayOf(false) }
@@ -145,11 +146,11 @@ fun Modifier.combinedClick(onClick: () -> Unit, onLongClick: () -> Unit): Modifi
             if (!here[0] || e.key != Key.DirectionCenter && e.key != Key.Enter && e.key != Key.NumPadEnter) return@onPreviewKeyEvent false
             if (e.type == KeyEventType.KeyDown) {
                 if (e.nativeKeyEvent.repeatCount == 0) ok[0] = 1
-                else if (ok[0] == 1) { ok[0] = 2; onLongClick() }
+                else if (ok[0] == 1) ok[0] = 2
             } else if (e.type == KeyEventType.KeyUp) {
                 val was = ok[0]
                 ok[0] = 0
-                if (was == 1) onClick()
+                if (was == 1) onClick() else if (was == 2) onLongClick()
             }
             true
         }
