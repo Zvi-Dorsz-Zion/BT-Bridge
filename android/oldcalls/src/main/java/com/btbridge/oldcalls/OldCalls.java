@@ -40,9 +40,11 @@ public abstract class OldCalls implements AsmClassVisitorFactory<Instrumentation
             @Override public MethodVisitor visitMethod(int a, String n, String d, String s, String[] e) {
                 boolean text = here.equals("androidx.compose.ui.text.android.TextLayout") && n.equals("paint") && d.equals("(Landroid/graphics/Canvas;)V");
                 boolean layer = here.equals("androidx.compose.ui.platform.ViewLayer") && n.equals("dispatchDraw");
+                boolean keyboard = here.endsWith("InputMethodManagerImpl") && (n.equals("showSoftInput") || n.equals("hideSoftInput"));
+                boolean menu = here.equals("androidx.compose.ui.window.PopupLayoutHelperImpl");
                 boolean outline = here.equals("androidx.compose.ui.platform.OutlineResolver") && n.startsWith("update-");
                 return new MethodVisitor(Opcodes.ASM9, super.visitMethod(a, n, d, s, e)) {
-                    @Override public void visitMaxs(int stack, int locals) { super.visitMaxs(text || layer ? stack + 1 : stack, locals); }
+                    @Override public void visitMaxs(int stack, int locals) { super.visitMaxs(text || layer || keyboard ? stack + 1 : stack, locals); }
                     @Override public void visitMethodInsn(int op, String owner, String name, String desc, boolean itf) {
                         String declared = op == Opcodes.INVOKEVIRTUAL ? CALLS.get(name + desc) : null;
                         if (text && owner.equals("android/text/Layout") && name.equals("draw")) {
@@ -57,6 +59,16 @@ public abstract class OldCalls implements AsmClassVisitorFactory<Instrumentation
                         }
                         if (outline && owner.equals("kotlin/jvm/internal/Intrinsics") && name.equals("areEqual")) {
                             super.visitMethodInsn(Opcodes.INVOKESTATIC, "com/btbridge/old/Old", "sameOutline", desc, false);
+                            return;
+                        }
+                        if (keyboard && owner.equals("androidx/core/view/SoftwareKeyboardControllerCompat")) {
+                            super.visitVarInsn(Opcodes.ALOAD, 0);
+                            super.visitFieldInsn(Opcodes.GETFIELD, here.replace('.', '/'), "view", "Landroid/view/View;");
+                            super.visitMethodInsn(Opcodes.INVOKESTATIC, "com/btbridge/old/Old", name.equals("show") ? "showKeyboard" : "hideKeyboard", "(L" + owner + ";Landroid/view/View;)V", false);
+                            return;
+                        }
+                        if (menu && name.equals("updateViewLayout")) {
+                            super.visitMethodInsn(Opcodes.INVOKESTATIC, "com/btbridge/old/Old", "movePopup", "(Landroid/view/WindowManager;Landroid/view/View;Landroid/view/ViewGroup$LayoutParams;)V", false);
                             return;
                         }
                         // "super" to a method that an interface got in Android 7.0: 4.4 refuses the whole class because of it

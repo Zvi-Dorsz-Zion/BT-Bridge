@@ -1,12 +1,15 @@
 package com.btbridge.old;
 
+import android.content.Context;
 import android.content.res.*;
 import android.graphics.*;
 import android.graphics.drawable.Drawable;
 import android.os.Build;
 import android.text.TextPaint;
 import android.view.*;
+import android.view.inputmethod.InputMethodManager;
 import android.widget.EdgeEffect;
+import androidx.core.view.SoftwareKeyboardControllerCompat;
 import java.util.Locale;
 
 /** What Compose calls and Android 4.4 doesn't have (android/oldcalls). From Android 5.0 on: the same call, and nothing else. */
@@ -30,6 +33,30 @@ public final class Old {
     /** Until 4.4 such a path isn't shown with hardware drawing unless one more operation is in it (the documentation of getSegment). */
     public static boolean getSegment(PathMeasure m, float from, float to, Path p, boolean move) {
         boolean r = m.getSegment(from, to, p, move); if (!NEW) p.rLineTo(0, 0); return r; }
+    /** A menu as high as the screen starts at the top of the window, which in 4.4 is under the phone's status bar. */
+    public static void movePopup(WindowManager w, View popup, ViewGroup.LayoutParams at) {
+        if (!NEW && at instanceof WindowManager.LayoutParams) {
+            WindowManager.LayoutParams p = (WindowManager.LayoutParams) at;
+            Rect seen = new Rect();
+            popup.getWindowVisibleDisplayFrame(seen);
+            if (p.y >= 0 && p.y < seen.top) p.y = seen.top;
+        }
+        w.updateViewLayout(popup, at);
+    }
+    /** The library opens the phone's keyboard only from 5.0 on. In 4.4 this does the same thing that it does there. */
+    public static void showKeyboard(SoftwareKeyboardControllerCompat keyboard, View in) {
+        if (NEW) { keyboard.show(); return; }
+        View v = in;
+        if (v.onCheckIsTextEditor()) v.requestFocus(); else v = v.getRootView().findFocus();
+        if (v == null) v = in.getRootView().findViewById(android.R.id.content);
+        if (v == null || !v.hasWindowFocus()) return;
+        final View at = v;
+        at.post(new Runnable() { @Override public void run() { keyboard(at).showSoftInput(at, 0); } });
+    }
+    public static void hideKeyboard(SoftwareKeyboardControllerCompat keyboard, View in) {
+        if (NEW) keyboard.hide(); else keyboard(in).hideSoftInputFromWindow(in.getWindowToken(), 0);
+    }
+    private static InputMethodManager keyboard(View v) { return (InputMethodManager) v.getContext().getSystemService(Context.INPUT_METHOD_SERVICE); }
     public static void setOutlineProvider(View v, ViewOutlineProvider p) { if (NEW) v.setOutlineProvider(p); else if (CLIPS.containsKey(v)) v.invalidate(); }
     public static void invalidateOutline(View v) { if (NEW) v.invalidateOutline(); }
     public static void requestApplyInsets(View v) { if (NEW) v.requestApplyInsets(); else v.requestFitSystemWindows(); }

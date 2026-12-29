@@ -70,8 +70,9 @@ public abstract class OldClasses extends DefaultTask {
                 if (e == null) continue;
                 ClassReader r = new ClassReader(z.getInputStream(e));
                 ClassWriter w = new ClassWriter(0);
-                // Not final, and only with interfaces that 4.4 knows or gets here
-                String[] is = Arrays.stream(r.getInterfaces()).filter(i -> i.startsWith("android/") || since.getOrDefault(i, 1) <= OLD).toArray(String[]::new);
+                // Not final. Only an interface keeps what is above it: a class would have the methods of its interfaces with nothing
+                // in them, and 4.4 refuses whoever calls one
+                String[] is = (r.getAccess() & Opcodes.ACC_INTERFACE) == 0 ? new String[0] : Arrays.stream(r.getInterfaces()).filter(i -> i.startsWith("android/") || since.getOrDefault(i, 1) <= OLD).toArray(String[]::new);
                 w.visit(Opcodes.V1_8, r.getAccess() & ~Opcodes.ACC_FINAL, c, null, r.getSuperName(), is);
                 w.visitEnd();
                 classes.add(w.toByteArray());

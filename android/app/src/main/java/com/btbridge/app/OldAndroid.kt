@@ -11,6 +11,7 @@ import android.os.Build
 import android.os.Environment
 import android.service.notification.StatusBarNotification
 import android.view.View
+import android.view.ViewTreeObserver
 import android.view.Window
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Column
@@ -43,10 +44,23 @@ object OldAndroid {
 
     /** The whole screen for the app; a swipe from the edge shows the bars for a moment. The library does this only from 5.0 on. */
     fun fullScreen(win: Window, on: Boolean) {
-        val bars = View.SYSTEM_UI_FLAG_FULLSCREEN or View.SYSTEM_UI_FLAG_HIDE_NAVIGATION or View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
         val v = win.decorView
-        @Suppress("DEPRECATION")
-        v.systemUiVisibility = if (on) v.systemUiVisibility or bars else v.systemUiVisibility and bars.inv()
+        // A menu, a dialog or the keyboard brings the bars back, and they would stay after it.
+        val away = Runnable { if (v.hasWindowFocus()) bars(v, true) }
+        again?.let { v.viewTreeObserver.removeOnWindowFocusChangeListener(it) }
+        again = if (on) ViewTreeObserver.OnWindowFocusChangeListener { if (it) away.run() } else null
+        again?.let { v.viewTreeObserver.addOnWindowFocusChangeListener(it) }
+        v.setOnSystemUiVisibilityChangeListener(if (!on) null else View.OnSystemUiVisibilityChangeListener {
+            if (it and View.SYSTEM_UI_FLAG_FULLSCREEN == 0) { v.removeCallbacks(away); v.postDelayed(away, 300) }
+        })
+        bars(v, on)
+    }
+    private var again: ViewTreeObserver.OnWindowFocusChangeListener? = null
+
+    @Suppress("DEPRECATION")
+    private fun bars(v: View, away: Boolean) {
+        val flags = View.SYSTEM_UI_FLAG_FULLSCREEN or View.SYSTEM_UI_FLAG_HIDE_NAVIGATION or View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
+        v.systemUiVisibility = if (away) v.systemUiVisibility or flags else v.systemUiVisibility and flags.inv()
     }
 
     /** Runs [f] when the phone joins a Wi-Fi network, and at once when it is in one already. */
