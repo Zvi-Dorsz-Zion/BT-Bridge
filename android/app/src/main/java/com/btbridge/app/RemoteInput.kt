@@ -147,6 +147,25 @@ class RemoteKeyView(ctx: Context) : View(ctx) {
         super.onDetachedFromWindow()
     }
 
+    /**
+     * Keys of the phone itself. They get here only when the phone keyboard left them alone: what it takes comes through
+     * [Conn], so no letter is typed twice. The arrows and Back are not taken, and lead out of here as in every screen.
+     */
+    override fun onKeyDown(keyCode: Int, event: KeyEvent): Boolean {
+        if (event.isCtrlPressed || event.isAltPressed) return super.onKeyDown(keyCode, event)
+        when (keyCode) {
+            KeyEvent.KEYCODE_ENTER, KeyEvent.KEYCODE_NUMPAD_ENTER -> onKey("enter", emptyList())
+            KeyEvent.KEYCODE_DEL -> onKey("back", emptyList())
+            KeyEvent.KEYCODE_FORWARD_DEL -> onKey("del", emptyList())
+            else -> {
+                val ch = event.unicodeChar
+                if (ch < ' '.code || ch and KeyCharacterMap.COMBINING_ACCENT != 0) return super.onKeyDown(keyCode, event)
+                emit(String(Character.toChars(ch)))
+            }
+        }
+        return true
+    }
+
     override fun onFocusChanged(gainFocus: Boolean, direction: Int, previouslyFocusedRect: Rect?) {
         super.onFocusChanged(gainFocus, direction, previouslyFocusedRect)
         // Lost the focus while still on screen (when it is being removed, gone is already set by then).

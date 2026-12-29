@@ -26,7 +26,6 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Forum
-import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Checkbox
@@ -181,7 +180,7 @@ fun ClaudeScreen(s: Session, target: RemoteTarget, onList: () -> Unit, onPicture
                 if (!gone) {
                     IconButton(onClick = { chats = true }) { Icon(Icons.Filled.Forum, "שיחות") }
                     Box {
-                        IconButton(onClick = { menu = true }) { Icon(Icons.Filled.MoreVert, "עוד") }
+                        MenuButton { menu = true }
                         DropdownMenu(menu, onDismissRequest = { menu = false }) {
                             DropdownMenuItem(text = { Text("כל הכפתורים של קלוד") }, onClick = { menu = false; onList() })
                             DropdownMenuItem(text = { Text("הצג כתמונה") }, onClick = { menu = false; onPicture() })

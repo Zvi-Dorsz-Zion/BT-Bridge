@@ -45,7 +45,6 @@ import androidx.compose.material.icons.filled.FormatItalic
 import androidx.compose.material.icons.filled.FormatListBulleted
 import androidx.compose.material.icons.filled.FormatSize
 import androidx.compose.material.icons.filled.FormatUnderlined
-import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Save
 import androidx.compose.material.icons.filled.Title
 import androidx.compose.material3.AlertDialog
@@ -396,7 +395,7 @@ fun WordScreen(s: Session, target: RemoteTarget, onList: () -> Unit, onPicture: 
             navigationIcon = { IconButton(onClick = { if (gone) onClose() else leave() }) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "חזור") } },
             actions = {
                 if (!gone) Box {
-                    IconButton(onClick = { menu = true }) { Icon(Icons.Filled.MoreVert, "עוד") }
+                    MenuButton { menu = true }
                     DropdownMenu(menu, onDismissRequest = { menu = false }) {
                         DropdownMenuItem(text = { Text("כל הכפתורים של וורד") }, onClick = { menu = false; scope.launch { if (send()) onList() } })
                         DropdownMenuItem(text = { Text("הצג כתמונה") }, onClick = { menu = false; scope.launch { if (send()) onPicture() } })

@@ -20,7 +20,6 @@ import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.Send
-import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.DropdownMenu
@@ -144,7 +143,7 @@ fun ConsoleScreen(s: Session, target: RemoteTarget, onList: () -> Unit, onPictur
             navigationIcon = { IconButton(onClick = onClose) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "חזור") } },
             actions = {
                 if (!gone) Box {
-                    IconButton(onClick = { menu = true }) { Icon(Icons.Filled.MoreVert, "עוד") }
+                    MenuButton { menu = true }
                     DropdownMenu(menu, onDismissRequest = { menu = false }) {
                         DropdownMenuItem(text = { Text("הצג כרשימה") }, onClick = { menu = false; onList() })
                         DropdownMenuItem(text = { Text("הצג כתמונה") }, onClick = { menu = false; onPicture() })

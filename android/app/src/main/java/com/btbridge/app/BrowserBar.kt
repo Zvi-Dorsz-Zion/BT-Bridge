@@ -64,7 +64,6 @@ import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.KeyboardCommandKey
 import androidx.compose.material.icons.filled.Language
 import androidx.compose.material.icons.filled.Lock
-import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.PhoneAndroid
 import androidx.compose.material.icons.filled.PushPin
 import androidx.compose.material.icons.filled.QrCodeScanner
@@ -174,7 +173,7 @@ fun BrowserBar(
             }
             extra()
             Box {
-                IconButton(onClick = onMenu) { Icon(Icons.Filled.MoreVert, "תפריט") }
+                MenuButton("תפריט", onMenu)
                 menu()
             }
         }

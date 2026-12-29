@@ -54,7 +54,6 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.material.icons.filled.Computer
-import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.SwapVert
 import androidx.compose.material.icons.filled.Wifi
@@ -133,6 +132,10 @@ class MainActivity : ComponentActivity() {
         Ring.stop(this)
     }
 
+    /** The menu key of a phone with keys. An open menu or window gets its keys by itself, and not here. */
+    override fun onKeyUp(keyCode: Int, event: android.view.KeyEvent): Boolean =
+        keyCode == android.view.KeyEvent.KEYCODE_MENU && !event.isCanceled && MenuKey.press() || super.onKeyUp(keyCode, event)
+
     /** Android lets the app read the clipboard only while it has focus: send what was copied to the computer now. */
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         super.onWindowFocusChanged(hasFocus)
@@ -203,7 +206,7 @@ private fun AppRoot(resumed: Int) {
         }
     }
 
-    when (val s = screen) {
+    KeysStart { when (val s = screen) {
         Screen.Home -> HomeScreen(resumed, onOpen = { screen = device(it) },
             onTransfers = { screen = Screen.Transfers(s) }, onSettings = { screen = Screen.Settings() },
             onPermissions = { screen = Screen.Settings(SettingsPage.PERMISSIONS) }, onScan = { screen = Screen.Scan },
@@ -270,7 +273,7 @@ private fun AppRoot(resumed: Int) {
         Screen.Scan -> ScanScreen(onBack = { screen = Screen.Home }, onConnected = { screen = device(it) })
         Screen.WifiConnect -> WifiConnectScreen(onBack = { screen = Screen.Home }, onConnected = { screen = device(it) })
         Screen.NoAppSend -> NoAppSendScreen(onBack = { screen = Screen.Home })
-    }
+    } }
     NewsAfterUpdate(home = screen == Screen.Home)
     IdentityPrompt()
     PasswordPrompt()
@@ -468,7 +471,7 @@ private fun HomeScreen(resumed: Int, onOpen: (Session) -> Unit, onTransfers: () 
             IconButton(onClick = onSettings) { Icon(Icons.Filled.Settings, "הגדרות") }
             var barMenu by remember { mutableStateOf(false) }
             Box {
-                IconButton(onClick = { barMenu = true }) { Icon(Icons.Filled.MoreVert, "עוד") }
+                MenuButton { barMenu = true }
                 androidx.compose.material3.DropdownMenu(barMenu, { barMenu = false }) {
                     androidx.compose.material3.DropdownMenuItem(text = { Text("שלח למכשיר בלי התוכנה") }, onClick = { barMenu = false; onNoApp() })
                 }

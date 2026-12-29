@@ -66,7 +66,6 @@ import androidx.compose.material.icons.filled.DriveFileMove
 import androidx.compose.material.icons.filled.DriveFileRenameOutline
 import androidx.compose.material.icons.filled.DriveFolderUpload
 import androidx.compose.material.icons.filled.Folder
-import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.SelectAll
 import androidx.compose.material.icons.filled.Share
@@ -398,7 +397,7 @@ fun ExplorerScreen(s: Session, onBack: () -> Unit, onTransfers: () -> Unit, onRe
                         }) { Icon(Icons.Filled.SelectAll, "בחר הכל") }
                         // What has no room in the bar at the bottom of a narrow phone.
                         if (forThere != null || forMove != null) {
-                            IconButton(onClick = { moreMenu = true }) { Icon(Icons.Filled.MoreVert, "עוד") }
+                            MenuButton { moreMenu = true }
                             DropdownMenu(moreMenu, { moreMenu = false }) {
                                 if (forThere != null) DropdownMenuItem(text = { Text("פתח במחשב") }, leadingIcon = { Icon(Icons.Filled.DesktopWindows, null) },
                                     onClick = { moreMenu = false; openThere(forThere) })
@@ -409,7 +408,7 @@ fun ExplorerScreen(s: Session, onBack: () -> Unit, onTransfers: () -> Unit, onRe
                     } else {
                         IconButton(onClick = { searchOpen = !searchOpen }) { Icon(Icons.Filled.Search, "חיפוש") }
                         IconButton(onClick = onTransfers) { Icon(Icons.Filled.SwapVert, "העברות") }
-                        IconButton(onClick = { menu = true }) { Icon(Icons.Filled.MoreVert, "עוד") }
+                        MenuButton { menu = true }
                         DropdownMenu(menu, { menu = false }) {
                             DropdownMenuItem(text = { Text("רענן") }, leadingIcon = { Icon(Icons.Filled.Refresh, null) },
                                 onClick = { menu = false; refresh() })

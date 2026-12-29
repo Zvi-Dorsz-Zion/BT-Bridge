@@ -26,7 +26,6 @@ import androidx.compose.material.icons.filled.DesktopWindows
 import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.Language
 import androidx.compose.material.icons.filled.LinkOff
-import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.QrCodeScanner
 import androidx.compose.material.icons.filled.SwapVert
 import androidx.compose.material.icons.filled.Tab
@@ -104,7 +103,7 @@ fun DeviceScreen(
             actions = {
                 IconButton(onClick = onTransfers) { Icon(Icons.Filled.SwapVert, "העברות") }
                 Box {
-                    IconButton(onClick = { menu = true }) { Icon(Icons.Filled.MoreVert, "עוד") }
+                    MenuButton { menu = true }
                     DropdownMenu(menu, { menu = false }) {
                         DropdownMenuItem(text = { Text("נתק") }, leadingIcon = { Icon(Icons.Filled.LinkOff, null) },
                             onClick = { menu = false; b.disconnect(s) })
