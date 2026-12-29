@@ -15,6 +15,7 @@ import java.security.PrivateKey
 import java.security.SecureRandom
 import java.security.Signature
 import java.security.interfaces.ECPublicKey
+import java.security.spec.AlgorithmParameterSpec
 import java.security.spec.ECGenParameterSpec
 import java.security.spec.ECParameterSpec
 import java.security.spec.ECPoint
@@ -24,6 +25,7 @@ import javax.crypto.Cipher
 import javax.crypto.KeyAgreement
 import javax.crypto.Mac
 import javax.crypto.spec.GCMParameterSpec
+import javax.crypto.spec.IvParameterSpec
 import javax.crypto.spec.SecretKeySpec
 
 /** Crypto primitives shared with the Windows side. See PROTOCOL.md sections 2-3. */
@@ -146,6 +148,16 @@ class RemoteException(val code: String, message: String) : IOException(message)
 
 /** AES-256-GCM records with a per-direction counter nonce. */
 class RecordCodec(sendKey: ByteArray, recvKey: ByteArray) {
+    companion object {
+        /**
+         * Android 4.4 takes the nonce of GCM only as an [IvParameterSpec], and makes the very same record (its tag is 128 bits too).
+         * Set once, by App, before anything connects. Not tried and guessed here: a nonce must never be used twice.
+         */
+        @Volatile var plainNonce = false
+
+        private fun spec(nonce: ByteArray): AlgorithmParameterSpec = if (plainNonce) IvParameterSpec(nonce) else GCMParameterSpec(128, nonce)
+    }
+
     private val sendK = SecretKeySpec(sendKey, "AES")
     private val recvK = SecretKeySpec(recvKey, "AES")
     private val enc = Cipher.getInstance("AES/GCM/NoPadding")
@@ -156,13 +168,13 @@ class RecordCodec(sendKey: ByteArray, recvKey: ByteArray) {
     private fun nonce(c: Long) = ByteBuffer.allocate(12).putInt(0).putLong(c).array()
 
     fun seal(plain: ByteArray): ByteArray {
-        enc.init(Cipher.ENCRYPT_MODE, sendK, GCMParameterSpec(128, nonce(sendCtr++)))
+        enc.init(Cipher.ENCRYPT_MODE, sendK, spec(nonce(sendCtr++)))
         return enc.doFinal(plain)
     }
 
     fun open(rec: ByteArray): ByteArray {
         if (rec.size < 16) throw ProtocolException("רשומה קצרה מדי")
-        dec.init(Cipher.DECRYPT_MODE, recvK, GCMParameterSpec(128, nonce(recvCtr++)))
+        dec.init(Cipher.DECRYPT_MODE, recvK, spec(nonce(recvCtr++)))
         return dec.doFinal(rec)
     }
 }

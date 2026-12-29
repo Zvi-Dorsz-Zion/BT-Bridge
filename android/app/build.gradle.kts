@@ -13,7 +13,8 @@ android {
 
     defaultConfig {
         applicationId = "com.btbridge.app"
-        minSdk = 21
+        // From Android 4.4. What the libraries and the app need on it: oldcalls, com.btbridge.old and OldAndroid.kt
+        minSdk = 19
         targetSdk = 34
         // בכל גרסה חדשה להגדיל את versionCode, אחרת הטלפון לא יתקין עדכון
         versionCode = 30

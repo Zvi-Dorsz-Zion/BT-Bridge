@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <!-- Android's own windows (a date, a time), in the app's color: the same as "primary" in Look.kt. -->
-    <style name="SystemWindows" parent="android:Theme.Material.Light.NoActionBar">
-        <item name="android:colorAccent">#2563EB</item>
-    </style>
+    <style name="SystemWindows" parent="android:Theme.Holo.Light.NoActionBar" />
+    <!-- Android 4.4 only: from 5.0 on, values-v21 takes the place of all of these -->
+    <style name="AppWindow" parent="android:Theme.Holo.Light.NoActionBar" />
+    <style name="AppDialog" parent="android:Theme.Holo.Light.Dialog.NoActionBar" />
 </resources>

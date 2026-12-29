@@ -2,6 +2,10 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:tools="http://schemas.android.com/tools">
 
+    <!-- These libraries ask for Android 5.0. On 4.4 Compose works with the help of oldcalls and com.btbridge.old,
+         and webkit isn't used at all (FastWeb.supported) -->
+    <uses-sdk tools:overrideLibrary="androidx.activity.compose,androidx.graphics.path,androidx.compose.ui,androidx.compose.ui.geometry,androidx.compose.ui.graphics,androidx.compose.ui.text,androidx.compose.ui.unit,androidx.compose.ui.util,androidx.compose.foundation,androidx.compose.foundation.layout,androidx.compose.material3,androidx.compose.material.icons,androidx.compose.material.icons.extended,androidx.compose.material.ripple,androidx.compose.animation,androidx.compose.animation.core,androidx.compose.runtime,androidx.compose.runtime.saveable,androidx.lifecycle.compose,androidx.lifecycle.runtime.compose,androidx.webkit" />
+
     <!-- Bluetooth: Android 10-11 -->
     <uses-permission android:name="android.permission.BLUETOOTH" android:maxSdkVersion="30" />
     <uses-permission android:name="android.permission.BLUETOOTH_ADMIN" android:maxSdkVersion="30" />
@@ -78,7 +82,7 @@
         android:supportsRtl="true"
         android:requestLegacyExternalStorage="true"
         android:networkSecurityConfig="@xml/network_security_config"
-        android:theme="@android:style/Theme.Material.Light.NoActionBar">
+        android:theme="@style/AppWindow">
 
         <activity
             android:name=".MainActivity"
@@ -102,7 +106,7 @@
             android:taskAffinity=""
             android:excludeFromRecents="true"
             android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden"
-            android:theme="@android:style/Theme.Material.Light.Dialog.NoActionBar" />
+            android:theme="@style/AppDialog" />
 
         <receiver
             android:name=".BridgeWidget"
@@ -121,7 +125,7 @@
             android:label="שלח למחשב"
             android:excludeFromRecents="true"
             android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden"
-            android:theme="@android:style/Theme.Material.Light.Dialog.NoActionBar">
+            android:theme="@style/AppDialog">
             <intent-filter>
                 <action android:name="android.intent.action.SEND" />
                 <category android:name="android.intent.category.DEFAULT" />
@@ -149,7 +153,7 @@
             android:label="דפדפן דרך המחשב"
             android:excludeFromRecents="true"
             android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden"
-            android:theme="@android:style/Theme.Material.Light.Dialog.NoActionBar">
+            android:theme="@style/AppDialog">
             <intent-filter>
                 <action android:name="android.intent.action.VIEW" />
                 <category android:name="android.intent.category.DEFAULT" />
@@ -175,7 +179,7 @@
             android:taskAffinity=""
             android:excludeFromRecents="true"
             android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden"
-            android:theme="@android:style/Theme.Material.Light.Dialog.NoActionBar" />
+            android:theme="@style/AppDialog" />
 
         <!-- Shows the system screen-sharing approval -->
         <activity
@@ -240,7 +244,7 @@
             android:label="אישור לאפליקציה"
             android:excludeFromRecents="true"
             android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden"
-            android:theme="@android:style/Theme.Material.Light.Dialog.NoActionBar">
+            android:theme="@style/AppDialog">
             <intent-filter>
                 <action android:name="com.btbridge.link.APPROVE" />
                 <category android:name="android.intent.category.DEFAULT" />
@@ -265,7 +269,7 @@
             android:label="התחברות לחשבון"
             android:excludeFromRecents="true"
             android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden"
-            android:theme="@android:style/Theme.Material.Light.Dialog.NoActionBar">
+            android:theme="@style/AppDialog">
             <intent-filter>
                 <action android:name="com.btbridge.link.LOGIN" />
                 <category android:name="android.intent.category.DEFAULT" />
