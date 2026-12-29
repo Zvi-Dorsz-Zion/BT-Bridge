@@ -1,8 +1,12 @@
 package com.btbridge.app
 
 import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.material.ripple.RippleAlpha
 import androidx.compose.material3.ColorScheme
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.LocalRippleConfiguration
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.RippleConfiguration
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
@@ -68,10 +72,18 @@ val PaperMark = Color(0xFFEFF5FF)
 /** For letters in a document, RRGGBB. Null: the color that they have by themselves. */
 val LetterColors = listOf("רגיל" to null, "אדום" to 0xC00000, "כתום" to 0xC55A11, "ירוק" to 0x2E7D32, "כחול" to 0x1F4E9E, "סגול" to 0x7030A0, "אפור" to 0x7F7F7F)
 
+/**
+ * What is marked by the arrows of a phone with keys, clearer than the library's (.1). The other three are the library's own.
+ * Nothing is marked while a finger is used, so without keys it is never seen.
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+private val Marks = RippleConfiguration(rippleAlpha = RippleAlpha(draggedAlpha = .16f, focusedAlpha = .3f, hoveredAlpha = .08f, pressedAlpha = .1f))
+
 /** The colors and the direction (right to left) of every window of the app. */
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun BridgeTheme(content: @Composable () -> Unit) {
     MaterialTheme(colorScheme = if (isSystemInDarkTheme()) Dark else Light) {
-        CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) { content() }
+        CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl, LocalRippleConfiguration provides Marks) { content() }
     }
 }

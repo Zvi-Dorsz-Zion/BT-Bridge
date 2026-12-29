@@ -37,6 +37,13 @@ import androidx.compose.runtime.MutableFloatState
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.snapshots.SnapshotStateList
+import androidx.compose.ui.composed
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.pointer.pointerInput
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
@@ -126,9 +133,28 @@ import java.util.concurrent.atomic.AtomicInteger
 /** Above this, ask for a fast link (Wi-Fi or the direct network) before transferring. */
 const val BIG = 5L * 1024 * 1024
 
+/** A tap, and a long press. On a phone with keys, holding OK is a long press too: Compose itself knows only a short one there. */
 @OptIn(ExperimentalFoundationApi::class)
-fun Modifier.combinedClick(onClick: () -> Unit, onLongClick: () -> Unit): Modifier =
-    this.combinedClickable(onClick = onClick, onLongClick = onLongClick)
+fun Modifier.combinedClick(onClick: () -> Unit, onLongClick: () -> Unit): Modifier = composed {
+    // Of the OK key. 0: up, 1: down, 2: held, and dealt with already.
+    val ok = remember { intArrayOf(0) }
+    // A button inside the row gets its own keys.
+    val here = remember { booleanArrayOf(false) }
+    onFocusChanged { here[0] = it.isFocused; if (!it.isFocused) ok[0] = 0 }
+        .onPreviewKeyEvent { e ->
+            if (!here[0] || e.key != Key.DirectionCenter && e.key != Key.Enter && e.key != Key.NumPadEnter) return@onPreviewKeyEvent false
+            if (e.type == KeyEventType.KeyDown) {
+                if (e.nativeKeyEvent.repeatCount == 0) ok[0] = 1
+                else if (ok[0] == 1) { ok[0] = 2; onLongClick() }
+            } else if (e.type == KeyEventType.KeyUp) {
+                val was = ok[0]
+                ok[0] = 0
+                if (was == 1) onClick()
+            }
+            true
+        }
+        .combinedClickable(onClick = onClick, onLongClick = onLongClick)
+}
 
 private val dateFmt = SimpleDateFormat("dd/MM/yyyy HH:mm", Locale.US)
 
