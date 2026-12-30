@@ -63,7 +63,7 @@ public static class OpenHere
                 {
                     1223 => new RemoteException("cancelled", "הפתיחה בוטלה במחשב"),
                     1155 => new RemoteException("unsupported", "אין במחשב תוכנה שפותחת קבצים כאלה"),
-                    _ => new RemoteException("io", "הקובץ לא נפתח במחשב"),
+                    _ => new RemoteException("io", target.StartsWith("http", StringComparison.Ordinal) ? "הקישור לא נפתח במחשב" : "הקובץ לא נפתח במחשב"),
                 };
             }
         });
