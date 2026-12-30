@@ -21,6 +21,9 @@ class SearchResult(val items: List<RemoteItem>, val more: Boolean)
 /** What [RemoteFs.readPart] brings. */
 class FilePart(val size: Long, val mtime: Long, val data: ByteArray)
 
+/** A profile of an everyday browser on the computer. [mail]: the account it is signed in to, or empty. */
+data class BrowserProfile(val id: String, val browser: String, val name: String, val mail: String)
+
 class RemoteListing(val items: List<RemoteItem>, val parent: String?)
 
 /**
@@ -165,8 +168,17 @@ object RemoteFs {
         s.request(JSONObject().put("op", "open").put("path", path).apply { if (run) put("run", true) })
     }
 
-    /** Opens a site in the computer's everyday browser. */
-    fun openLink(s: Session, url: String) { s.request(JSONObject().put("op", "open").put("url", url)) }
+    /** Opens a site in the computer's everyday browser: in its [profile] (capability `profiles`), or as links open there usually. */
+    fun openLink(s: Session, url: String, profile: BrowserProfile? = null) {
+        s.request(JSONObject().put("op", "open").put("url", url).apply { if (profile != null) put("profile", profile.id) })
+    }
+
+    /** The profiles of the everyday browsers of the computer, the last used first (PROTOCOL.md section 4, "browser-profiles"). */
+    fun browserProfiles(s: Session): List<BrowserProfile> {
+        val a = s.request(JSONObject().put("op", "browser-profiles")).optJSONArray("items") ?: return emptyList()
+        return (0 until a.length()).mapNotNull { a.optJSONObject(it) }
+            .map { BrowserProfile(it.optString("id"), it.optString("browser"), it.optString("name"), it.optString("mail")) }.filter { it.id.isNotEmpty() }
+    }
 
     fun join(s: Session, dir: String, name: String): String {
         val sep = if (s.peerOs == "windows") '\\' else '/'

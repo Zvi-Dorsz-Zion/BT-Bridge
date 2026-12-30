@@ -1391,7 +1391,7 @@ fun RemoteScreen(s: Session, target: RemoteTarget?, start: String? = null, sides
                 else if (opensHere(url)) client.input(if (newTab && s.has("tabs") && tabs.size < BrowserTab.MOST) "tab-new" else "navigate", extra = { put("url", url) })
             }, onClose = { pages = null })
         }
-        if (scanning) CodeScanScreen(onBack = { scanning = false }, onOpen = { url ->
+        if (scanning) CodeScanScreen(onBack = { scanning = false }, computer = s, onOpen = { url ->
             scanning = false
             if (over === client) openAgain(url) else if (opensHere(url)) client.input("navigate", extra = { put("url", url) })
         })

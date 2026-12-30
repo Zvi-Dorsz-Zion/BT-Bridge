@@ -25,12 +25,12 @@
     </shortcut>
 
     <shortcut
-        android:icon="@drawable/quick_screen"
-        android:shortcutId="screen"
-        android:shortcutLongLabel="@string/quick_screen"
-        android:shortcutShortLabel="@string/quick_screen">
+        android:icon="@drawable/quick_scan"
+        android:shortcutId="scan"
+        android:shortcutLongLabel="@string/quick_scan"
+        android:shortcutShortLabel="@string/quick_scan">
         <intent
-            android:action="com.btbridge.app.quick.SCREEN"
+            android:action="com.btbridge.app.quick.SCAN"
             android:targetClass="com.btbridge.app.QuickActivity"
             android:targetPackage="com.btbridge.app" />
     </shortcut>
@@ -47,12 +47,12 @@
     </shortcut>
 
     <shortcut
-        android:icon="@drawable/quick_scan"
-        android:shortcutId="scan"
-        android:shortcutLongLabel="@string/quick_scan"
-        android:shortcutShortLabel="@string/quick_scan">
+        android:icon="@drawable/quick_screen"
+        android:shortcutId="screen"
+        android:shortcutLongLabel="@string/quick_screen"
+        android:shortcutShortLabel="@string/quick_screen">
         <intent
-            android:action="com.btbridge.app.quick.SCAN"
+            android:action="com.btbridge.app.quick.SCREEN"
             android:targetClass="com.btbridge.app.QuickActivity"
             android:targetPackage="com.btbridge.app" />
     </shortcut>

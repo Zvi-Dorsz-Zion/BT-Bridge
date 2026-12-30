@@ -681,6 +681,16 @@ class InteropTest {
             assertTrue("$openedThere", openedThere[0].endsWith("מסמך.txt") && openedThere[1].endsWith("sub\\") &&
                 openedThere[2] == "OPEN https://example.com/a?b=1" && openedThere[3].endsWith("תוכנה.bat"))
 
+            // A link in a chosen profile of the everyday browser. The two profiles are the test's own.
+            assertTrue("caps ${s.peerCaps}", s.has("profiles"))
+            val profiles = RemoteFs.browserProfiles(s)
+            assertEquals(listOf(BrowserProfile("chrome|Profile 1", "כרום", "עבודה", "work@example.com"), BrowserProfile("edge|Default", "אדג'", "בית", "")), profiles)
+            RemoteFs.openLink(s, "https://example.com/c d", profiles[0])
+            assertEquals("bad", code { RemoteFs.openLink(s, "--no-sandbox", profiles[0]) })
+            assertEquals("notfound", code { RemoteFs.openLink(s, "https://example.com/", BrowserProfile("chrome|..", "", "", "")) })
+            repeat(50) { if (winOut.none { it.startsWith("OPENIN ") }) Thread.sleep(50) }
+            assertEquals(listOf("OPENIN chrome|Profile 1 https://example.com/c%20d"), winOut.filter { it.startsWith("OPENIN ") })
+
             // The computer keeps a copy of the list of sites, and both count its tag the same way.
             assertTrue("caps ${s.peerCaps}", s.has("sites"))
             fun sites(put: JSONObject.() -> Unit) = s.request(JSONObject().put("op", "sites").apply(put))

@@ -94,6 +94,8 @@ public static class Handshake
         "bye",
         // 0.15: opens a file, a folder or a link here, because the other device asked ("open").
         "open",
+        // 0.21: opens a link in a chosen profile of the everyday browser ("browser-profiles", and "profile" in "open").
+        "profiles",
         // 0.15: keeps a copy of the phone's list of sites with a way of their own ("sites").
         "sites",
         // 0.16: news of a newer version, and that "what's new" was already seen here ("news", "news-seen", "news-answer").

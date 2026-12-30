@@ -53,6 +53,9 @@ public sealed class Bridge : IRequestHandler
     public ITileCodec Codec { get; } = new GdiTileCodec();
     /// <summary>Opens a file, a folder or a link on this computer. Tests replace it.</summary>
     public Action<string> Opener { get; set; } = OpenHere.Start;
+    /// <summary>The profiles of the everyday browsers, and opening a link in one of them. Tests replace both.</summary>
+    public Func<IReadOnlyList<EverydayProfiles.Profile>> Profiles { get; set; } = EverydayProfiles.List;
+    public Action<EverydayProfiles.Profile, string> ProfileOpener { get; set; } = EverydayProfiles.Start;
     /// <summary>Which addresses the phone's pages may reach through this computer. Tests replace it, to use a site on this computer.</summary>
     public Func<IPAddress, bool> MayReach { get; set; } = NetAddress.MayReach;
     /// <summary>Requests to sites, for apps on the phone (PROTOCOL.md section 12).</summary>
@@ -801,10 +804,20 @@ public sealed class Bridge : IRequestHandler
                 if (!Settings.AllowControl)
                     throw new RemoteException("denied", "השליטה במחשב הזה כבויה בהגדרות של גשר בלוטוס במחשב");
                 var (target, name) = OpenHere.Check(req);
-                await OpenHere.StartAsync(Opener, target);
+                if (req["url"] != null && req["profile"]?.GetValue<string>() is { } wanted)
+                {
+                    var p = Profiles().FirstOrDefault(x => x.Id == wanted) ?? throw new RemoteException("notfound", "הפרופיל הזה כבר לא נמצא במחשב");
+                    await OpenHere.StartAsync(url => ProfileOpener(p, url), target);
+                    name += $" ({p.Browser}, {p.Name})";
+                }
+                else await OpenHere.StartAsync(Opener, target);
                 Notice?.Invoke(NoticeKind.Control, $"נפתח כאן, לבקשת {DisplayName(s)}: {name}");
                 return new JsonObject { ["ok"] = true };
             }
+            case "browser-profiles":
+                if (!Settings.AllowControl)
+                    throw new RemoteException("denied", "השליטה במחשב הזה כבויה בהגדרות של גשר בלוטוס במחשב");
+                return EverydayProfiles.Json(Profiles());
             case "settings-get":
                 if (!Settings.AllowControl)
                     throw new RemoteException("denied", "השליטה במחשב הזה כבויה בהגדרות של גשר בלוטוס במחשב");

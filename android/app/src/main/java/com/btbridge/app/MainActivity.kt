@@ -221,7 +221,8 @@ private fun AppRoot(resumed: Int) {
                 onScanCode = { screen = Screen.ScanCode(s.fp) })
         }
         is Screen.ScanCode -> CodeScanScreen(onBack = { screen = Screen.Device(s.fp) },
-            onOpen = { url -> Links.pending.value = PendingLink(s.fp, url, inside = true) }, onConnected = { screen = device(it) })
+            onOpen = { url -> Links.pending.value = PendingLink(s.fp, url, inside = true) }, computer = sessions.firstOrNull { it.peerFp == s.fp },
+            onConnected = { screen = device(it) })
         is Screen.Explorer -> {
             val session = sessions.firstOrNull { it.peerFp == s.fp }
             if (session == null) LaunchedEffect(Unit) { screen = Screen.Home }

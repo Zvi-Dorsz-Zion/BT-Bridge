@@ -383,7 +383,7 @@ fun FastBrowserScreen(fp: String, s: Session?, sides: Browsers, onClose: () -> U
                 }, onClose = { pages = null })
             }
         }
-        if (scanning) CodeScanScreen(onBack = { scanning = false }, onOpen = { url ->
+        if (scanning) CodeScanScreen(onBack = { scanning = false }, computer = on, onOpen = { url ->
             scanning = false
             shown?.let { if (!opensThere(it, url)) go(it, url) }
         })

@@ -62,6 +62,12 @@ if (!bridge.Settings.HasPassword) bridge.Settings.SetPassword(Password);
 bridge.Grabber = () => new FakeGrabber();
 bridge.Input = new PrintInput();
 bridge.Opener = target => Console.WriteLine("OPEN " + target);
+bridge.Profiles = () => new[]
+{
+    new EverydayProfiles.Profile("chrome|Profile 1", "כרום", "עבודה", "work@example.com", "chrome.exe", "Profile 1", 2),
+    new EverydayProfiles.Profile("edge|Default", "אדג'", "בית", "", "msedge.exe", "Default", 1),
+};
+bridge.ProfileOpener = (p, url) => Console.WriteLine($"OPENIN {p.Id} {url}");
 bridge.Received += (_, p) => Console.WriteLine("RECEIVED " + p);
 bridge.ClipboardReceived += (_, text) => Console.WriteLine("CLIP " + text);
 bridge.Wifi.Start();
